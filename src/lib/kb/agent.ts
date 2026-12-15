@@ -19,12 +19,12 @@ import {
   resolveJobKbContext,
 } from './job-context'
 import { resolveProjectKbContext } from '@/lib/projects/service'
-import { STAGE_MAP } from '@/lib/projects/constants'
+import { CONSTRUCT_STATUS_MAP, STAGE_MAP } from '@/lib/projects/constants'
 
 export type KbSourceScope = 'all' | 'public_db' | 'internal_exp'
 
 const PUBLIC_SOURCE_TYPES = ['uniprot_profile', 'uniprot_features', 'pdb_conditions', 'emdb_map', 'pdbe_kb_sites', 'pubmed_abstract', 'pmc_methods', 'europe_pmc_methods', 'chembl_ligands', 'alphafold_domains', 'string_ppi', 'open_targets']
-const INTERNAL_SOURCE_TYPES = ['internal_note', 'eval_table', 'report_chapter', 'project_overview', 'project_execution', 'project_delivery']
+const INTERNAL_SOURCE_TYPES = ['internal_note', 'eval_table', 'report_chapter', 'project_overview', 'project_constructs', 'project_execution', 'project_delivery']
 
 export interface KbChatTurn {
   role: 'user' | 'assistant'
@@ -574,6 +574,12 @@ ${relevantMd}` : ''}`,
         snippet: `阶段: ${stageLabel} · 客户: ${prj.clientOrg || '—'} · 负责人: ${prj.owner || '—'} · 实验节点 ${prj.milestones.length} 条 · 交付物 ${prj.deliverables.length} 项`,
       })
 
+      const constructLines = (prj.constructs ?? []).slice(0, 20).map(c =>
+        `- [${CONSTRUCT_STATUS_MAP[c.status] ?? c.status}] ${c.name}${c.targetId ? ` (${c.targetId})` : ''}`
+        + [c.range ? `区间:${c.range}` : '', c.mutation ? `突变:${c.mutation}` : '', c.vector ? `载体:${c.vector}` : '', c.tag ? `标签:${c.tag}` : '', c.host ? `宿主:${c.host}` : '', c.expressionLevel ? `表达:${c.expressionLevel}` : '', c.solubility ? `可溶性:${c.solubility}` : ''].filter(Boolean).map(s => ` | ${s}`).join('')
+        + (c.notes ? ` | 备注: ${c.notes}` : ''),
+      ).join('\n')
+
       const milestoneLines = prj.milestones.slice(0, 12).map(m =>
         `- [${STAGE_MAP[m.stage]?.label ?? m.stage} · ${m.status}] ${m.title}（${m.recordedAt || ''}）`
         + (m.paramsJson ? ` 参数: ${m.paramsJson}` : '')
@@ -589,10 +595,20 @@ ${relevantMd}` : ''}`,
 
       preloadedEvidence.push(
         `### 当前限定项目全生命周期档案 ${prjAnchor}\n编号: ${prj.code} | 名称: ${prj.name} | 阶段: ${stageLabel} | 优先级: ${prj.priority}\n客户: ${prj.clientOrg || '—'} ${prj.clientContact || ''} | 负责人: ${prj.owner || '—'} | 目标路线: ${prj.methodGoal || '—'}\n背景摘要: ${prj.summary || '—'}`
+        + (constructLines ? `\n\n【构建体设计与筛选矩阵 [项目构建体:${prj.code}]】\n${constructLines}` : '')
         + (milestoneLines ? `\n\n【实验进展与避坑复盘 [项目实验:${prj.code}]】\n${milestoneLines}` : '')
         + (delivLines ? `\n\n【项目交付物清单 [项目交付:${prj.code}]】\n${delivLines}` : '')
         + (jobLines ? `\n\n【关联前期评估任务】\n${jobLines}` : ''),
       )
+      if (constructLines) {
+        citationMap.set(`[项目构建体:${prj.code}]`, {
+          anchor: `[项目构建体:${prj.code}]`,
+          entityType: 'project_note',
+          entityId: prj.id,
+          title: `${prj.code} 构建体设计与筛选矩阵`,
+          snippet: constructLines.slice(0, 260),
+        })
+      }
       if (milestoneLines) {
         citationMap.set(`[项目实验:${prj.code}]`, {
           anchor: `[项目实验:${prj.code}]`,

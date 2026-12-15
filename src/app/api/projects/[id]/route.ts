@@ -1,10 +1,12 @@
 /**
- * GET /api/projects/[id]
+ * GET /api/projects/[id]（查看详情时自动清除 unreadChanges 未读徽标）
  * PATCH /api/projects/[id]
- * DELETE /api/projects/[id]
+ * DELETE /api/projects/[id]（校验角色权限，仅管理员可删除项目）
  */
 import { NextResponse } from 'next/server'
+import { db } from '@/lib/db'
 import { deleteProject, getProjectDetail, updateProject, type CreateProjectInput } from '@/lib/projects/service'
+import { canDeleteProject, parseRoleHeader } from '@/lib/projects/role'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +16,10 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     const project = await getProjectDetail(id)
     if (!project) {
       return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
+    }
+    if (project.unreadChanges > 0) {
+      await db.project.update({ where: { id }, data: { unreadChanges: 0 } }).catch(() => undefined)
+      project.unreadChanges = 0
     }
     return NextResponse.json({ ok: true, project })
   } catch (e) {
@@ -41,8 +47,15 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
 }
 
-export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
+    const role = parseRoleHeader(req)
+    if (!canDeleteProject(role)) {
+      return NextResponse.json(
+        { ok: false, error: '仅管理员角色可删除项目，请在顶栏切换角色后再试' },
+        { status: 403 },
+      )
+    }
     const { id } = await ctx.params
     const ok = await deleteProject(id)
     if (!ok) {

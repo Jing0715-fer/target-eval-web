@@ -108,7 +108,7 @@ export interface KbActiveJobScope {
 /** 将正文中的引用锚点 [PDB:8KFX] / [PMC:PMCxxx] / [PMID:xxx] / [UniProt:xxx] / [评估任务:xxx] 转为可点击内联胶囊链接 */
 function linkifyCitationAnchors(md: string): string {
   return md.replace(
-    /\[(PDB:[0-9A-Z]{4}|PMC:PMC\d+|PMID:\d+|UniProt:[A-Z0-9]{6,10}|Ligand:[A-Z0-9]{1,5}|ChEMBL:CHEMBL\d+|AlphaFold:[A-Z0-9]+|EMDB:EMD-\d+|PDBe-KB:[A-Z0-9]+|STRING:[A-Z0-9]+|EuropePMC:[A-Z0-9_-]+|OpenTargets:[A-Z0-9]+|内部记录:[a-zA-Z0-9_-]+|评估表:[a-zA-Z0-9_-]+|评估任务:[a-zA-Z0-9_-]+|报告:[a-zA-Z0-9_-]+|合并报告:[a-zA-Z0-9_-]+|项目:[a-zA-Z0-9_-]+|项目实验:[a-zA-Z0-9_-]+|项目交付:[a-zA-Z0-9_-]+)\](?!\()/gi,
+    /\[(PDB:[0-9A-Z]{4}|PMC:PMC\d+|PMID:\d+|UniProt:[A-Z0-9]{6,10}|Ligand:[A-Z0-9]{1,5}|ChEMBL:CHEMBL\d+|AlphaFold:[A-Z0-9]+|EMDB:EMD-\d+|PDBe-KB:[A-Z0-9]+|STRING:[A-Z0-9]+|EuropePMC:[A-Z0-9_-]+|OpenTargets:[A-Z0-9]+|内部记录:[a-zA-Z0-9_-]+|评估表:[a-zA-Z0-9_-]+|评估任务:[a-zA-Z0-9_-]+|报告:[a-zA-Z0-9_-]+|合并报告:[a-zA-Z0-9_-]+|项目:[a-zA-Z0-9_-]+|项目构建体:[a-zA-Z0-9_-]+|项目实验:[a-zA-Z0-9_-]+|项目交付:[a-zA-Z0-9_-]+)\](?!\()/gi,
     (_m, inner: string) => `[\[${inner}\]](#kb-cite-${encodeURIComponent(`[${inner}]`)})`,
   )
 }

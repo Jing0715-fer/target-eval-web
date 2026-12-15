@@ -189,6 +189,20 @@ export default function Home() {
     void fetchLlmConfig().catch(() => undefined)
   }, [])
 
+  // Phase 5：支持从项目管理页等外部入口通过 /?jobId=... 或 /?batchReportId=... 直达评估报告
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const jid = params.get('jobId')?.trim()
+    const bid = params.get('batchReportId')?.trim()
+    if (jid) {
+      void flow.loadJob(jid)
+    } else if (bid) {
+      void flow.loadBatchReport(bid)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const handleEngineChange = useCallback((summary: string, isBuiltin: boolean) => {
     setEngine({ summary, isBuiltin })
   }, [])

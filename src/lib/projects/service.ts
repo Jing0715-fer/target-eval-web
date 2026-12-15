@@ -1,17 +1,18 @@
 /**
- * 全生命周期项目管理服务与知识库双向闭环（Phase 4C）。
+ * 全生命周期项目管理服务与知识库双向闭环（Phase 4C + Phase 5 实战增强）。
  *
- * - 支持手动创建项目，或从任意 EvaluationJob / BatchReport 一键转立项（自动带入客户/靶点/评估结论）
- * - 管理项目阶段流转、结构化实验进展记录（含成功条件与踩坑复盘）、交付物清单与操作时间线
- * - 每次创建/更新项目、实验节点或交付物后自动调用 syncProjectToKb()：
- *   把项目总览、实验参数/避坑复盘、交付说明同步切片写入 KbChunk（并刷新 FTS5），
- *   让项目执行经验无缝沉淀到团队知识库中，可供后续靶点评估与项目专属问答直接检索引用。
+ * - 项目全字段 CRUD + 一键由 EvaluationJob / BatchReport 转立项 + 后续动态关联/解绑评估任务
+ * - 构建体（ProjectConstruct）追踪：载体/标签/宿主/截短突变/表达量/可溶性/优选与淘汰原因
+ * - 实验进展（ProjectMilestone）完整编辑/状态流转/删除 + 交付物（ProjectDeliverable）完整编辑与附件管理
+ * - 所有变更自动同步至知识库（project_overview / project_constructs / project_execution / project_delivery）
+ * - 支持一键生成结构化项目进展周报/结题报告（Markdown）
  */
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
 import { safeJson, upsertSingleKbChunk } from '@/lib/kb/chunk-utils'
 import { resolveJobKbContext, type JobKbContext } from '@/lib/kb/job-context'
 import {
+  CONSTRUCT_STATUS_MAP,
   DELIVERABLE_KINDS,
   DELIVERABLE_STATUSES,
   MILESTONE_STATUSES,
@@ -35,12 +36,13 @@ async function generateProjectCode(): Promise<string> {
   return `${prefix}${Date.now().toString(36).toUpperCase().slice(-5)}`
 }
 
-/** 将项目的总览、实验进展（含踩坑复盘）与交付清单同步入库到 KbChunk */
+/** 将项目的总览、构建体矩阵、实验进展（含踩坑复盘）与交付清单同步入库到 KbChunk */
 export async function syncProjectToKb(projectId: string): Promise<{ chunksUpserted: number }> {
   await ensureKbSchema()
   const project = await db.project.findUnique({
     where: { id: projectId },
     include: {
+      constructs: { orderBy: { createdAt: 'desc' } },
       milestones: { orderBy: { createdAt: 'desc' } },
       deliverables: { orderBy: { createdAt: 'desc' } },
     },
@@ -49,7 +51,6 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
 
   const targetIds = safeJson<string[]>(project.targetIdsJson, []).filter(Boolean)
   const jobIds = safeJson<string[]>(project.jobIdsJson, []).filter(Boolean)
-  // 若关联的首个 targetId 存在于 KbTarget 表中则绑定外键，否则置 null 避免外键约束失败
   let primaryTargetId: string | null = null
   if (targetIds[0]) {
     const exists = await db.kbTarget.findUnique({
@@ -74,6 +75,7 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
     jobIds.length ? `关联评估作业: ${jobIds.join(', ')}` : '',
     project.startDate || project.dueDate ? `计划周期: ${project.startDate || '未定'} ~ ${project.dueDate || '未定'}` : '',
     project.deliveredAt ? `交付日期: ${project.deliveredAt}` : '',
+    project.geniusCode || project.geniusServiceId ? `Genius LIMS 绑定: ${project.geniusCode || project.geniusServiceId}` : '',
     project.summary ? `\n【项目背景与目标】\n${project.summary}` : '',
   ].filter(Boolean)
 
@@ -92,7 +94,39 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
     chunksUpserted++
   }
 
-  // 2) 实验进展与踩坑复盘 chunk
+  // 2) 构建体矩阵 chunk（Constructs）
+  if (project.constructs.length > 0) {
+    const cLines: string[] = [`项目 ${project.code}（${project.name}）构建体设计及筛选结果（共 ${project.constructs.length} 个）：`]
+    for (const c of project.constructs) {
+      const st = CONSTRUCT_STATUS_MAP[c.status] ?? c.status
+      const attrs = [
+        c.range ? `区间 ${c.range}` : '',
+        c.mutation ? `突变/截短: ${c.mutation}` : '',
+        c.vector ? `载体: ${c.vector}` : '',
+        c.tag ? `标签: ${c.tag}` : '',
+        c.host ? `宿主: ${c.host}` : '',
+        c.expressionLevel ? `表达量: ${c.expressionLevel}` : '',
+        c.solubility ? `可溶性: ${c.solubility}` : '',
+      ].filter(Boolean)
+      cLines.push(`- [${st}] ${c.name}${c.targetId ? ` (${c.targetId})` : ''}：${attrs.join(' | ') || '基础设计'}${c.notes ? `\n  结论/备注：${c.notes}` : ''}`)
+    }
+    if (await upsertSingleKbChunk({
+      id: `project:${project.id}:constructs`,
+      targetId: primaryTargetId,
+      entityType: 'project_note',
+      entityId: project.id,
+      sourceType: 'project_constructs',
+      section: 'constructs',
+      citationAnchor: `[项目构建体:${project.code}]`,
+      title: `${project.code} · ${project.name}（构建体设计与筛选结果）`,
+      content: cLines.join('\n').slice(0, 10_000),
+      metadata: { projectId: project.id, code: project.code, constructCount: project.constructs.length, targetIds },
+    })) {
+      chunksUpserted++
+    }
+  }
+
+  // 3) 实验进展与踩坑复盘 chunk
   if (project.milestones.length > 0) {
     const mLines: string[] = [`项目 ${project.code}（${project.name}）共记录 ${project.milestones.length} 条实验进展与复盘：`]
     for (const m of project.milestones) {
@@ -134,14 +168,14 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
     }
   }
 
-  // 3) 交付物清单 chunk
+  // 4) 交付物清单 chunk
   if (project.deliverables.length > 0) {
     const dLines: string[] = [`项目 ${project.code}（${project.name}）交付物清单（共 ${project.deliverables.length} 项）：`]
     for (const d of project.deliverables) {
       const kLabel = KIND_LABEL[d.kind] ?? d.kind
       const sLabel = DSTATUS_LABEL[d.status] ?? d.status
       dLines.push(
-        `- [${kLabel} · ${sLabel}] ${d.title}${d.version ? ` (${d.version})` : ''}${d.deliveredAt ? ` · 交付于 ${d.deliveredAt}` : ''}${d.fileRef ? ` · 路径/链接: ${d.fileRef}` : ''}${d.notes ? `\n  说明：${d.notes}` : ''}`,
+        `- [${kLabel} · ${sLabel}] ${d.title}${d.version ? ` (${d.version})` : ''}${d.deliveredAt ? ` · 交付于 ${d.deliveredAt}` : ''}${d.fileRef ? ` · ${d.fileRef.startsWith('local-dir://') ? `本地目录: ${d.fileRef.slice('local-dir://'.length)}` : `路径/链接: ${d.fileRef}`}` : ''}${d.notes ? `\n  说明：${d.notes}` : ''}`,
       )
     }
     if (await upsertSingleKbChunk({
@@ -185,7 +219,7 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
     },
     orderBy: { updatedAt: 'desc' },
     include: {
-      _count: { select: { milestones: true, deliverables: true, activities: true } },
+      _count: { select: { constructs: true, milestones: true, deliverables: true, activities: true } },
     },
     take: 100,
   })
@@ -194,6 +228,8 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
     ...p,
     targetIds: safeJson<string[]>(p.targetIdsJson, []),
     jobIds: safeJson<string[]>(p.jobIdsJson, []),
+    geniusLastSyncedAt: p.geniusLastSyncedAt ? p.geniusLastSyncedAt.toISOString() : null,
+    shareExpiresAt: p.shareExpiresAt ? p.shareExpiresAt.toISOString() : null,
     createdAt: p.createdAt.toISOString(),
     updatedAt: p.updatedAt.toISOString(),
   }))
@@ -204,16 +240,36 @@ export async function getProjectDetail(id: string) {
   const p = await db.project.findUnique({
     where: { id },
     include: {
+      constructs: { orderBy: { createdAt: 'desc' } },
       milestones: { orderBy: { createdAt: 'desc' } },
       deliverables: { orderBy: { createdAt: 'desc' } },
-      activities: { orderBy: { createdAt: 'desc' }, take: 40 },
+      activities: { orderBy: { createdAt: 'desc' }, take: 50 },
     },
   })
   if (!p) return null
+
+  const jobIds = safeJson<string[]>(p.jobIdsJson, []).filter(Boolean)
+  const linkedJobs = jobIds.length > 0
+    ? await db.evaluationJob.findMany({
+        where: { id: { in: jobIds } },
+        select: { id: true, title: true, uniprotId: true, mode: true, status: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+      })
+    : []
+
   return {
     ...p,
     targetIds: safeJson<string[]>(p.targetIdsJson, []),
-    jobIds: safeJson<string[]>(p.jobIdsJson, []),
+    jobIds,
+    linkedJobs: linkedJobs.map(j => ({
+      ...j,
+      createdAt: j.createdAt.toISOString(),
+    })),
+    constructs: p.constructs.map(c => ({
+      ...c,
+      createdAt: c.createdAt.toISOString(),
+      updatedAt: c.updatedAt.toISOString(),
+    })),
     milestones: p.milestones.map(m => ({
       ...m,
       params: safeJson<MilestoneParams>(m.paramsJson, {}),
@@ -229,6 +285,8 @@ export async function getProjectDetail(id: string) {
       ...a,
       createdAt: a.createdAt.toISOString(),
     })),
+    geniusLastSyncedAt: p.geniusLastSyncedAt ? p.geniusLastSyncedAt.toISOString() : null,
+    shareExpiresAt: p.shareExpiresAt ? p.shareExpiresAt.toISOString() : null,
     createdAt: p.createdAt.toISOString(),
     updatedAt: p.updatedAt.toISOString(),
   }
@@ -248,10 +306,11 @@ export interface CreateProjectInput {
   summary?: string
   startDate?: string
   dueDate?: string
-  /** 一键从单靶点评估任务转立项 */
   fromJobId?: string
-  /** 一键从合并评估报告转立项 */
   fromBatchReportId?: string
+  geniusServiceId?: string | null
+  geniusOrderId?: string | null
+  geniusCode?: string | null
 }
 
 export async function createProject(input: CreateProjectInput) {
@@ -266,7 +325,6 @@ export async function createProject(input: CreateProjectInput) {
   let clientContact = input.clientContact?.trim() || null
   let methodGoal = input.methodGoal?.trim() || null
 
-  // 若从单评估任务一键转立项，自动提取标题、靶点、客户信息与评估摘要
   if (input.fromJobId?.trim()) {
     const job = await db.evaluationJob.findUnique({ where: { id: input.fromJobId.trim() } })
     if (job) {
@@ -282,7 +340,6 @@ export async function createProject(input: CreateProjectInput) {
       if (!summary) {
         summary = [job.goal ? `评估目标：${job.goal}` : '', job.title ? `来源评估：${job.title}` : ''].filter(Boolean).join('\n')
       }
-      // 尝试从常见命名格式 "单位-联系人-方法-..." 中提取客户单位和联系人
       if (!clientOrg && job.title && job.title.includes('-')) {
         const segs = job.title.split('-').map(s => s.trim()).filter(Boolean)
         if (segs.length >= 2 && /医院|大学|研究所|学院|生物|医药|药业|科技|中心/.test(segs[0])) {
@@ -296,7 +353,6 @@ export async function createProject(input: CreateProjectInput) {
     }
   }
 
-  // 若从合并评估报告一键转立项
   if (input.fromBatchReportId?.trim()) {
     const batch = await db.batchReport.findUnique({ where: { id: input.fromBatchReportId.trim() } })
     if (batch) {
@@ -336,10 +392,12 @@ export async function createProject(input: CreateProjectInput) {
       summary: summary || null,
       startDate: input.startDate || today,
       dueDate: input.dueDate || null,
+      geniusServiceId: input.geniusServiceId?.trim() || null,
+      geniusOrderId: input.geniusOrderId?.trim() || null,
+      geniusCode: input.geniusCode?.trim() || null,
     },
   })
 
-  // 自动创建初始活动日志与默认评估报告交付物（若由评估任务转化）
   await db.projectActivity.create({
     data: {
       projectId: project.id,
@@ -361,7 +419,7 @@ export async function createProject(input: CreateProjectInput) {
         title: input.fromBatchReportId ? '多靶点可行性合并评估报告' : '靶点结构解析可行性评估报告',
         version: 'v1.0',
         status: 'delivered',
-        fileRef: input.fromJobId ? `job:${input.fromJobId}` : `batch:${input.fromBatchReportId}`,
+        fileRef: input.fromJobId ? `/?jobId=${input.fromJobId}` : `batch:${input.fromBatchReportId}`,
         deliveredAt: today,
         notes: '立项前自动关联的评估报告交付物',
       },
@@ -397,6 +455,9 @@ export async function updateProject(id: string, patch: Partial<CreateProjectInpu
       ...(patch.summary !== undefined ? { summary: patch.summary?.trim() || null } : {}),
       ...(patch.startDate !== undefined ? { startDate: patch.startDate || null } : {}),
       ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate || null } : {}),
+      ...(patch.geniusServiceId !== undefined ? { geniusServiceId: patch.geniusServiceId?.trim() || null } : {}),
+      ...(patch.geniusOrderId !== undefined ? { geniusOrderId: patch.geniusOrderId?.trim() || null } : {}),
+      ...(patch.geniusCode !== undefined ? { geniusCode: patch.geniusCode?.trim() || null } : {}),
       deliveredAt,
     },
   })
@@ -407,6 +468,15 @@ export async function updateProject(id: string, patch: Partial<CreateProjectInpu
         projectId: id,
         action: 'stage_changed',
         detail: `项目阶段变更：${STAGE_MAP[prev.stage]?.label ?? prev.stage} → ${STAGE_MAP[nextStage]?.label ?? nextStage}`,
+        actor: patch.owner?.trim() || prev.owner || '成员',
+      },
+    })
+  } else {
+    await db.projectActivity.create({
+      data: {
+        projectId: id,
+        action: 'updated',
+        detail: '更新项目基础信息并同步知识库',
         actor: patch.owner?.trim() || prev.owner || '成员',
       },
     })
@@ -421,14 +491,140 @@ export async function deleteProject(id: string): Promise<boolean> {
   const prev = await db.project.findUnique({ where: { id }, select: { id: true } })
   if (!prev) return false
   await db.project.delete({ where: { id } })
-  // 同步清理该项目的知识库切块
-  const chunkIds = [`project:${id}:overview`, `project:${id}:execution`, `project:${id}:delivery`]
+  const chunkIds = [
+    `project:${id}:overview`,
+    `project:${id}:constructs`,
+    `project:${id}:execution`,
+    `project:${id}:delivery`,
+  ]
   await db.kbChunk.deleteMany({ where: { id: { in: chunkIds } } }).catch(() => undefined)
   for (const cid of chunkIds) {
     await db.$executeRawUnsafe(`DELETE FROM "KbChunkFts" WHERE "chunkId" = ?`, cid).catch(() => undefined)
   }
   return true
 }
+
+/* ---------------- 动态关联/解绑评估任务 ---------------- */
+
+export async function linkJobToProject(projectId: string, jobId: string) {
+  await ensureKbSchema()
+  const [project, job] = await Promise.all([
+    db.project.findUnique({ where: { id: projectId } }),
+    db.evaluationJob.findUnique({ where: { id: jobId }, select: { id: true, title: true, uniprotId: true } }),
+  ])
+  if (!project || !job) return null
+
+  const jobIds = new Set(safeJson<string[]>(project.jobIdsJson, []))
+  const targetIds = new Set(safeJson<string[]>(project.targetIdsJson, []))
+  jobIds.add(job.id)
+  if (job.uniprotId) targetIds.add(job.uniprotId.toUpperCase())
+
+  await db.project.update({
+    where: { id: projectId },
+    data: {
+      jobIdsJson: JSON.stringify([...jobIds]),
+      targetIdsJson: JSON.stringify([...targetIds]),
+    },
+  })
+  await db.projectActivity.create({
+    data: {
+      projectId,
+      action: 'job_linked',
+      detail: `关联评估任务「${job.title || job.uniprotId || job.id.slice(0, 8)}」(#${job.id.slice(0, 8)})`,
+      actor: project.owner || '成员',
+    },
+  })
+  await syncProjectToKb(projectId)
+  return getProjectDetail(projectId)
+}
+
+export async function unlinkJobFromProject(projectId: string, jobId: string) {
+  await ensureKbSchema()
+  const project = await db.project.findUnique({ where: { id: projectId } })
+  if (!project) return null
+  const nextJobIds = safeJson<string[]>(project.jobIdsJson, []).filter(id => id !== jobId)
+  await db.project.update({
+    where: { id: projectId },
+    data: { jobIdsJson: JSON.stringify(nextJobIds) },
+  })
+  await syncProjectToKb(projectId)
+  return getProjectDetail(projectId)
+}
+
+/* ---------------- 构建体（ProjectConstruct）CRUD ---------------- */
+
+export interface ConstructInput {
+  name: string
+  targetId?: string
+  range?: string
+  mutation?: string
+  vector?: string
+  tag?: string
+  host?: string
+  status?: string
+  expressionLevel?: string
+  solubility?: string
+  notes?: string
+}
+
+export async function addProjectConstruct(projectId: string, input: ConstructInput) {
+  await ensureKbSchema()
+  const c = await db.projectConstruct.create({
+    data: {
+      projectId,
+      name: input.name.trim(),
+      targetId: input.targetId?.trim().toUpperCase() || null,
+      range: input.range?.trim() || null,
+      mutation: input.mutation?.trim() || null,
+      vector: input.vector?.trim() || null,
+      tag: input.tag?.trim() || null,
+      host: input.host?.trim() || null,
+      status: input.status || 'designing',
+      expressionLevel: input.expressionLevel?.trim() || null,
+      solubility: input.solubility?.trim() || null,
+      notes: input.notes?.trim() || null,
+    },
+  })
+  await db.projectActivity.create({
+    data: {
+      projectId,
+      action: 'construct_added',
+      detail: `新增构建体「${c.name}」（${c.host || '待定宿主'} · ${CONSTRUCT_STATUS_MAP[c.status] ?? c.status}），已同步知识库`,
+      actor: '成员',
+    },
+  })
+  await syncProjectToKb(projectId)
+  return c
+}
+
+export async function updateProjectConstruct(projectId: string, constructId: string, patch: Partial<ConstructInput>) {
+  await ensureKbSchema()
+  await db.projectConstruct.updateMany({
+    where: { id: constructId, projectId },
+    data: {
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      ...(patch.targetId !== undefined ? { targetId: patch.targetId?.trim().toUpperCase() || null } : {}),
+      ...(patch.range !== undefined ? { range: patch.range?.trim() || null } : {}),
+      ...(patch.mutation !== undefined ? { mutation: patch.mutation?.trim() || null } : {}),
+      ...(patch.vector !== undefined ? { vector: patch.vector?.trim() || null } : {}),
+      ...(patch.tag !== undefined ? { tag: patch.tag?.trim() || null } : {}),
+      ...(patch.host !== undefined ? { host: patch.host?.trim() || null } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.expressionLevel !== undefined ? { expressionLevel: patch.expressionLevel?.trim() || null } : {}),
+      ...(patch.solubility !== undefined ? { solubility: patch.solubility?.trim() || null } : {}),
+      ...(patch.notes !== undefined ? { notes: patch.notes?.trim() || null } : {}),
+    },
+  })
+  await syncProjectToKb(projectId)
+}
+
+export async function deleteProjectConstruct(projectId: string, constructId: string) {
+  await ensureKbSchema()
+  await db.projectConstruct.deleteMany({ where: { id: constructId, projectId } })
+  await syncProjectToKb(projectId)
+}
+
+/* ---------------- 实验节点（ProjectMilestone）CRUD ---------------- */
 
 export async function addProjectMilestone(
   projectId: string,
@@ -469,11 +665,44 @@ export async function addProjectMilestone(
   return m
 }
 
+export async function updateProjectMilestone(
+  projectId: string,
+  milestoneId: string,
+  patch: {
+    stage?: string
+    title?: string
+    status?: string
+    owner?: string
+    params?: MilestoneParams
+    notes?: string
+    lessonsLearned?: string
+    recordedAt?: string
+  },
+) {
+  await ensureKbSchema()
+  await db.projectMilestone.updateMany({
+    where: { id: milestoneId, projectId },
+    data: {
+      ...(patch.stage !== undefined && STAGE_MAP[patch.stage] ? { stage: patch.stage } : {}),
+      ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.owner !== undefined ? { owner: patch.owner?.trim() || null } : {}),
+      ...(patch.params !== undefined ? { paramsJson: JSON.stringify(patch.params) } : {}),
+      ...(patch.notes !== undefined ? { notes: patch.notes?.trim() || null } : {}),
+      ...(patch.lessonsLearned !== undefined ? { lessonsLearned: patch.lessonsLearned?.trim() || null } : {}),
+      ...(patch.recordedAt !== undefined ? { recordedAt: patch.recordedAt || null } : {}),
+    },
+  })
+  await syncProjectToKb(projectId)
+}
+
 export async function deleteProjectMilestone(projectId: string, milestoneId: string) {
   await ensureKbSchema()
   await db.projectMilestone.deleteMany({ where: { id: milestoneId, projectId } })
   await syncProjectToKb(projectId)
 }
+
+/* ---------------- 交付物（ProjectDeliverable）CRUD ---------------- */
 
 export async function addProjectDeliverable(
   projectId: string,
@@ -512,13 +741,29 @@ export async function addProjectDeliverable(
   return d
 }
 
-export async function updateProjectDeliverableStatus(projectId: string, deliverableId: string, status: string) {
+export async function updateProjectDeliverable(
+  projectId: string,
+  deliverableId: string,
+  patch: {
+    kind?: string
+    title?: string
+    version?: string
+    status?: string
+    fileRef?: string
+    notes?: string
+  },
+) {
   await ensureKbSchema()
   await db.projectDeliverable.updateMany({
     where: { id: deliverableId, projectId },
     data: {
-      status,
-      ...(status === 'delivered' || status === 'accepted' ? { deliveredAt: new Date().toISOString().slice(0, 10) } : {}),
+      ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
+      ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+      ...(patch.version !== undefined ? { version: patch.version?.trim() || null } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.fileRef !== undefined ? { fileRef: patch.fileRef?.trim() || null } : {}),
+      ...(patch.notes !== undefined ? { notes: patch.notes?.trim() || null } : {}),
+      ...(patch.status === 'delivered' || patch.status === 'accepted' ? { deliveredAt: new Date().toISOString().slice(0, 10) } : {}),
     },
   })
   await syncProjectToKb(projectId)
@@ -528,6 +773,89 @@ export async function deleteProjectDeliverable(projectId: string, deliverableId:
   await ensureKbSchema()
   await db.projectDeliverable.deleteMany({ where: { id: deliverableId, projectId } })
   await syncProjectToKb(projectId)
+}
+
+/* ---------------- 结构化客户进展汇报生成（Markdown） ---------------- */
+
+export async function buildProjectMarkdownReport(projectId: string): Promise<{ code: string; markdown: string } | null> {
+  const detail = await getProjectDetail(projectId)
+  if (!detail) return null
+
+  const stageLabel = STAGE_MAP[detail.stage]?.label ?? detail.stage
+  const progress = STAGE_MAP[detail.stage]?.progress ?? 0
+  const today = new Date().toISOString().slice(0, 10)
+
+  const lines: string[] = [
+    `# ${detail.name} — 项目进展与交付汇报`,
+    ``,
+    `- **项目编号**：\`${detail.code}\``,
+    `- **汇报日期**：${today}`,
+    `- **当前阶段**：${stageLabel}（总体进度约 ${progress}%）`,
+    detail.clientOrg ? `- **客户/合作单位**：${detail.clientOrg}${detail.clientContact ? `（联系人：${detail.clientContact}）` : ''}` : '',
+    detail.owner ? `- **项目负责人**：${detail.owner}` : '',
+    detail.methodGoal ? `- **目标技术路线**：${detail.methodGoal}` : '',
+    detail.targetIds.length ? `- **关联靶点**：${detail.targetIds.join(', ')}` : '',
+    detail.geniusCode ? `- **Genius LIMS 编号**：\`${detail.geniusCode}\`${detail.geniusLastSyncedAt ? `（同步于 ${detail.geniusLastSyncedAt.slice(0, 16).replace('T', ' ')}）` : ''}` : '',
+    detail.startDate || detail.dueDate ? `- **项目周期**：${detail.startDate || '—'} 至 ${detail.dueDate || '—'}` : '',
+    ``,
+  ].filter(v => v !== '')
+
+  if (detail.summary) {
+    lines.push(`## 一、项目背景与核心策略`, ``, detail.summary, ``)
+  }
+
+  if (detail.constructs.length > 0) {
+    lines.push(
+      `## 二、构建体设计与筛选矩阵（共 ${detail.constructs.length} 个）`,
+      ``,
+      `| 构建体 | 区间 / 突变 | 载体 / 标签 | 宿主 | 表达量 / 可溶性 | 当前状态 | 备注 |`,
+      `| --- | --- | --- | --- | --- | --- | --- |`,
+    )
+    for (const c of detail.constructs) {
+      const r = [c.range, c.mutation].filter(Boolean).join(' / ') || '—'
+      const v = [c.vector, c.tag].filter(Boolean).join(' / ') || '—'
+      const e = [c.expressionLevel, c.solubility].filter(Boolean).join(' / ') || '—'
+      lines.push(`| ${c.name} | ${r} | ${v} | ${c.host || '—'} | ${e} | ${CONSTRUCT_STATUS_MAP[c.status] ?? c.status} | ${(c.notes || '—').replace(/\|/g, ' ')} |`)
+    }
+    lines.push(``)
+  }
+
+  if (detail.milestones.length > 0) {
+    lines.push(`## 三、关键实验进展与技术复盘（共 ${detail.milestones.length} 条）`, ``)
+    for (const m of detail.milestones) {
+      const st = STAGE_MAP[m.stage]?.label ?? m.stage
+      const ms = MSTATUS_LABEL[m.status] ?? m.status
+      lines.push(`### ${m.recordedAt || ''} · [${st} · ${ms}] ${m.title}`)
+      const pPairs = [
+        m.params.constructRange ? `构建: ${m.params.constructRange}` : '',
+        m.params.host ? `宿主: ${m.params.host}` : '',
+        m.params.detergent ? `去垢剂: ${m.params.detergent}` : '',
+        m.params.buffer ? `缓冲液: ${m.params.buffer}` : '',
+        m.params.yieldMgPerL ? `产率: ${m.params.yieldMgPerL}` : '',
+        m.params.gridType ? `载网: ${m.params.gridType}` : '',
+        m.params.resolutionA ? `分辨率: ${m.params.resolutionA} Å` : '',
+      ].filter(Boolean)
+      if (pPairs.length) lines.push(`- **实验参数**：${pPairs.join(' | ')}`)
+      if (m.notes) lines.push(`- **过程与结果**：${m.notes}`)
+      if (m.lessonsLearned) lines.push(`- **风险复盘与优化建议**：${m.lessonsLearned}`)
+      lines.push(``)
+    }
+  }
+
+  if (detail.deliverables.length > 0) {
+    lines.push(
+      `## 四、交付物清单与验收状态`,
+      ``,
+      `| 类别 | 交付物名称 | 版本 | 状态 | 交付日期 | 说明 |`,
+      `| --- | --- | --- | --- | --- | --- |`,
+    )
+    for (const d of detail.deliverables) {
+      lines.push(`| ${KIND_LABEL[d.kind] ?? d.kind} | ${d.title} | ${d.version || 'v1.0'} | ${DSTATUS_LABEL[d.status] ?? d.status} | ${d.deliveredAt || '—'} | ${(d.notes || (d.fileRef?.startsWith('local-dir://') ? `本地目录: ${d.fileRef.slice('local-dir://'.length)}` : d.fileRef) || '—').replace(/\|/g, ' ')} |`)
+    }
+    lines.push(``)
+  }
+
+  return { code: detail.code, markdown: lines.join('\n') }
 }
 
 /** 解析单个项目的完整知识库上下文（供 KbAgent 锁定 projectId 问答使用） */

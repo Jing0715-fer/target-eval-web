@@ -194,6 +194,14 @@ const KB_DDL_STATEMENTS: string[] = [
     "startDate" TEXT,
     "dueDate" TEXT,
     "deliveredAt" TEXT,
+    "geniusServiceId" TEXT,
+    "geniusOrderId" TEXT,
+    "geniusCode" TEXT,
+    "geniusLastSyncedAt" DATETIME,
+    "unreadChanges" INTEGER NOT NULL DEFAULT 0,
+    "shareToken" TEXT,
+    "sharePasscode" TEXT,
+    "shareExpiresAt" DATETIME,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
@@ -244,6 +252,26 @@ const KB_DDL_STATEMENTS: string[] = [
     FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE
   )`,
   `CREATE INDEX IF NOT EXISTS "ProjectActivity_projectId_createdAt_idx" ON "ProjectActivity"("projectId", "createdAt")`,
+
+  `CREATE TABLE IF NOT EXISTS "ProjectConstruct" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "projectId" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "targetId" TEXT,
+    "range" TEXT,
+    "mutation" TEXT,
+    "vector" TEXT,
+    "tag" TEXT,
+    "host" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'designing',
+    "expressionLevel" TEXT,
+    "solubility" TEXT,
+    "notes" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS "ProjectConstruct_projectId_createdAt_idx" ON "ProjectConstruct"("projectId", "createdAt")`,
 ]
 
 export function ensureKbSchema(): Promise<{ fts5: boolean }> {
@@ -264,6 +292,24 @@ export function ensureKbSchema(): Promise<{ fts5: boolean }> {
       for (const [col, colType] of litMigrations) {
         if (!litColSet.has(col)) {
           await db.$executeRawUnsafe(`ALTER TABLE "KbLiterature" ADD COLUMN "${col}" ${colType}`)
+        }
+      }
+      // 自愈补列：已存在的本地 SQLite 升级时自动补齐 Project Genius LIMS 绑定字段
+      const prjCols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("Project")`)
+      const prjColSet = new Set(prjCols.map(c => String(c.name)))
+      const prjMigrations: Array<[string, string]> = [
+        ['geniusServiceId', 'TEXT'],
+        ['geniusOrderId', 'TEXT'],
+        ['geniusCode', 'TEXT'],
+        ['geniusLastSyncedAt', 'DATETIME'],
+        ['unreadChanges', 'INTEGER NOT NULL DEFAULT 0'],
+        ['shareToken', 'TEXT'],
+        ['sharePasscode', 'TEXT'],
+        ['shareExpiresAt', 'DATETIME'],
+      ]
+      for (const [col, colType] of prjMigrations) {
+        if (!prjColSet.has(col)) {
+          await db.$executeRawUnsafe(`ALTER TABLE "Project" ADD COLUMN "${col}" ${colType}`)
         }
       }
       let fts5 = false

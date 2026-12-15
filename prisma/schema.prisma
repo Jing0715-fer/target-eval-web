@@ -350,18 +350,28 @@ model Project {
   jobIdsJson    String?  // JSON: string[]（关联 EvaluationJob ID）
   batchReportId String?  // 关联 BatchReport ID
   summary       String?  // 项目目标、策略与背景
-  startDate     String?
-  dueDate       String?
-  deliveredAt   String?
+  startDate          String?
+  dueDate            String?
+  deliveredAt        String?
+  geniusServiceId    String?
+  geniusOrderId      String?
+  geniusCode         String?
+  geniusLastSyncedAt DateTime?
+  unreadChanges      Int       @default(0)
+  shareToken         String?   @unique
+  sharePasscode      String?
+  shareExpiresAt     DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  constructs    ProjectConstruct[]
   milestones    ProjectMilestone[]
   deliverables  ProjectDeliverable[]
   activities    ProjectActivity[]
 
   @@index([stage])
   @@index([updatedAt])
+  @@index([geniusServiceId])
 }
 
 model ProjectMilestone {
@@ -410,6 +420,28 @@ model ProjectActivity {
   createdAt DateTime @default(now())
 
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
+
+model ProjectConstruct {
+  id              String   @id @default(cuid())
+  projectId       String
+  name            String   // 构建体编号/名称，如 TGFB1_29-390_C77S
+  targetId        String?  // 对应 UniProt / 靶点标识
+  range           String?  // 残基区间，如 29-390
+  mutation        String?  // 点突变/截短/融合说明
+  vector          String?  // 表达载体，如 pCAG / pFastBac1 / pET28a
+  tag             String?  // 亲和/助溶标签，如 N-Strep-TEV / C-His8-GFP
+  host            String?  // 表达宿主，如 HEK293F / Sf9 / E. coli
+  status          String   @default("designing") // designing | cloning | expressing | purifying | screening | selected | dropped
+  expressionLevel String?  // 表达量，如 1.2 mg/L
+  solubility      String?  // 可溶性/增溶情况
+  notes           String?  // 备注与淘汰/入选原因
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, createdAt])
 }
