@@ -14,6 +14,7 @@ import { MergedReportView } from '@/components/eval/merged-report-view'
 import { BatchBar } from '@/components/eval/batch-bar'
 import { HistoryDialog, RecentEvaluations } from '@/components/eval/history'
 import { LlmConfigPanel } from '@/components/eval/llm-config-panel'
+import { KbChatDrawer } from '@/components/eval/kb-chat-drawer'
 import { useEvaluationFlow } from '@/components/eval/use-evaluation-flow'
 import { useHighThroughputFlow } from '@/components/eval/use-high-throughput-flow'
 import { HighThroughputView } from '@/components/eval/high-throughput-progress'
@@ -75,7 +76,7 @@ function StudioHero() {
           className="anim-fade-up mt-3.5 flex flex-wrap items-center gap-1.5"
           style={{ animationDelay: '180ms' }}
         >
-          {['多靶点批量', '高通量逐组', 'Word 评估表导入', 'LLM 综合分析', '报告原文内嵌'].map((chip) => (
+          {['多靶点批量', '高通量逐组', 'Word 评估表导入', 'LLM 综合分析', '报告原文内嵌', '知识库问答'].map((chip) => (
             <span
               key={chip}
               className="rounded-md border border-border bg-card/80 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground shadow-[0_1px_2px_rgb(22_23_29/0.03)] dark:bg-card/60"
@@ -169,6 +170,7 @@ export default function Home() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyKey, setHistoryKey] = useState(0)
   const [llmConfigOpen, setLlmConfigOpen] = useState(false)
+  const [kbOpen, setKbOpen] = useState(false)
   const [engine, setEngine] = useState<{ summary: string; isBuiltin: boolean }>({
     summary: 'Z.ai GLM-4.6（内置）',
     isBuiltin: true,
@@ -214,6 +216,11 @@ export default function Home() {
           : isAnalysisStage(flow.job?.progress?.stage)
             ? 2
             : 1
+
+  const activeTargetId =
+    flow.phase === 'done'
+      ? (flow.job?.summary?.uniprot?.uniprotId || flow.job?.uniprotId || null)
+      : null
 
   const handleNewEvaluation = () => {
     ht.exitToIdle()
@@ -261,6 +268,7 @@ export default function Home() {
         onHome={handleNewEvaluation}
         canGoHome={flow.phase !== 'idle' && !flow.loadingHistoryJob}
         onOpenLlmConfig={() => setLlmConfigOpen(true)}
+        onOpenKb={() => setKbOpen(true)}
         engineIsBuiltin={engine.isBuiltin}
         isIdle={flow.phase === 'idle'}
       />
@@ -419,6 +427,12 @@ export default function Home() {
         open={llmConfigOpen}
         onOpenChange={setLlmConfigOpen}
         onEngineChange={handleEngineChange}
+      />
+
+      <KbChatDrawer
+        open={kbOpen}
+        onOpenChange={setKbOpen}
+        activeTargetId={activeTargetId}
       />
     </div>
   )

@@ -1,0 +1,226 @@
+/**
+ * 知识库 SQLite 表与 FTS5 全文索引自愈初始化。
+ *
+ * 与项目中 ensureHtDashboardProgressColumn / ensurePinnedColumns 同口径：
+ * 本地已部署的 SQLite 即使尚未执行 `bun run db:push`，首次访问 KB API 或
+ * 评估完成自动入库时也能自动建表并初始化 FTS5 虚表，避免运行时缺表报错。
+ */
+import { db } from '@/lib/db'
+
+let kbSchemaEnsured: Promise<{ fts5: boolean }> | null = null
+
+const KB_DDL_STATEMENTS: string[] = [
+  `CREATE TABLE IF NOT EXISTS "KbTarget" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "uniprotId" TEXT,
+    "entryName" TEXT,
+    "proteinName" TEXT NOT NULL,
+    "geneNamesJson" TEXT,
+    "organism" TEXT,
+    "sequenceLength" INTEGER,
+    "sequence" TEXT,
+    "functionText" TEXT,
+    "subunitText" TEXT,
+    "tissueSpecificity" TEXT,
+    "subcellularJson" TEXT,
+    "featuresJson" TEXT,
+    "diseasesJson" TEXT,
+    "catalyticJson" TEXT,
+    "ptmNotesJson" TEXT,
+    "isoformsJson" TEXT,
+    "crossRefsJson" TEXT,
+    "oligomerJson" TEXT,
+    "mwAugmentJson" TEXT,
+    "afSummaryJson" TEXT,
+    "rawLakePath" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "KbTarget_uniprotId_key" ON "KbTarget"("uniprotId")`,
+  `CREATE INDEX IF NOT EXISTS "KbTarget_proteinName_idx" ON "KbTarget"("proteinName")`,
+  `CREATE INDEX IF NOT EXISTS "KbTarget_updatedAt_idx" ON "KbTarget"("updatedAt")`,
+
+  `CREATE TABLE IF NOT EXISTS "KbStructure" (
+    "pdbId" TEXT NOT NULL PRIMARY KEY,
+    "method" TEXT,
+    "resolution" REAL,
+    "title" TEXT,
+    "releaseDate" TEXT,
+    "journal" TEXT,
+    "doi" TEXT,
+    "pubmedId" TEXT,
+    "rWork" REAL,
+    "rFree" REAL,
+    "sourceOrganismsJson" TEXT,
+    "hostOrganismsJson" TEXT,
+    "mutationsJson" TEXT,
+    "crystallizationJson" TEXT,
+    "emInfoJson" TEXT,
+    "assembliesJson" TEXT,
+    "rawLakePath" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "KbStructure_method_resolution_idx" ON "KbStructure"("method", "resolution")`,
+  `CREATE INDEX IF NOT EXISTS "KbStructure_pubmedId_idx" ON "KbStructure"("pubmedId")`,
+
+  `CREATE TABLE IF NOT EXISTS "KbTargetStructure" (
+    "targetId" TEXT NOT NULL,
+    "pdbId" TEXT NOT NULL,
+    "isDirect" BOOLEAN NOT NULL DEFAULT 1,
+    "chainRanges" TEXT,
+    "identity" REAL,
+    "evalue" REAL,
+    "queryCoverage" INTEGER,
+    "queryFrom" INTEGER,
+    "queryTo" INTEGER,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY ("targetId", "pdbId"),
+    FOREIGN KEY ("targetId") REFERENCES "KbTarget"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    FOREIGN KEY ("pdbId") REFERENCES "KbStructure"("pdbId") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS "KbTargetStructure_pdbId_idx" ON "KbTargetStructure"("pdbId")`,
+
+  `CREATE TABLE IF NOT EXISTS "KbLigand" (
+    "compId" TEXT NOT NULL PRIMARY KEY,
+    "name" TEXT,
+    "formula" TEXT,
+    "molecularWeight" REAL,
+    "smiles" TEXT,
+    "inchiKey" TEXT,
+    "pubchemCid" TEXT,
+    "propertiesJson" TEXT,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "KbLigand_name_idx" ON "KbLigand"("name")`,
+  `CREATE INDEX IF NOT EXISTS "KbLigand_inchiKey_idx" ON "KbLigand"("inchiKey")`,
+
+  `CREATE TABLE IF NOT EXISTS "KbStructureLigand" (
+    "pdbId" TEXT NOT NULL,
+    "compId" TEXT NOT NULL,
+    "chainsJson" TEXT,
+    PRIMARY KEY ("pdbId", "compId"),
+    FOREIGN KEY ("pdbId") REFERENCES "KbStructure"("pdbId") ON DELETE CASCADE ON UPDATE CASCADE,
+    FOREIGN KEY ("compId") REFERENCES "KbLigand"("compId") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS "KbStructureLigand_compId_idx" ON "KbStructureLigand"("compId")`,
+
+  `CREATE TABLE IF NOT EXISTS "KbLiterature" (
+    "pmid" TEXT NOT NULL PRIMARY KEY,
+    "title" TEXT NOT NULL,
+    "journal" TEXT,
+    "year" TEXT,
+    "doi" TEXT,
+    "pmcid" TEXT,
+    "authorsJson" TEXT,
+    "abstractFull" TEXT,
+    "meshTermsJson" TEXT,
+    "keywordsJson" TEXT,
+    "methodsFull" TEXT,
+    "methodsSectionsJson" TEXT,
+    "pmcFetchedAt" DATETIME,
+    "pmcStatus" TEXT,
+    "rawLakePath" TEXT,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "KbLiterature_year_idx" ON "KbLiterature"("year")`,
+
+  `CREATE TABLE IF NOT EXISTS "KbTargetLiterature" (
+    "targetId" TEXT NOT NULL,
+    "pmid" TEXT NOT NULL,
+    "fromPdb" BOOLEAN NOT NULL DEFAULT 0,
+    "linkedPdbsJson" TEXT,
+    PRIMARY KEY ("targetId", "pmid"),
+    FOREIGN KEY ("targetId") REFERENCES "KbTarget"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    FOREIGN KEY ("pmid") REFERENCES "KbLiterature"("pmid") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS "KbTargetLiterature_pmid_idx" ON "KbTargetLiterature"("pmid")`,
+
+  `CREATE TABLE IF NOT EXISTS "KbProjectNote" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "jobId" TEXT NOT NULL,
+    "targetId" TEXT NOT NULL,
+    "ownerKey" TEXT,
+    "goal" TEXT,
+    "scientificQuestionsJson" TEXT,
+    "experimentalSummary" TEXT,
+    "sequenceNotes" TEXT,
+    "keyConcernsJson" TEXT,
+    "assetsJson" TEXT,
+    "reportMarkdown" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY ("targetId") REFERENCES "KbTarget"("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "KbProjectNote_jobId_key" ON "KbProjectNote"("jobId")`,
+  `CREATE INDEX IF NOT EXISTS "KbProjectNote_targetId_idx" ON "KbProjectNote"("targetId")`,
+  `CREATE INDEX IF NOT EXISTS "KbProjectNote_ownerKey_idx" ON "KbProjectNote"("ownerKey")`,
+
+  `CREATE TABLE IF NOT EXISTS "KbChunk" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "targetId" TEXT,
+    "entityType" TEXT NOT NULL,
+    "entityId" TEXT NOT NULL,
+    "sourceType" TEXT NOT NULL,
+    "section" TEXT,
+    "citationAnchor" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "content" TEXT NOT NULL,
+    "metadataJson" TEXT,
+    "embeddingJson" TEXT,
+    "embeddingModel" TEXT,
+    "contentSha" TEXT NOT NULL,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY ("targetId") REFERENCES "KbTarget"("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS "KbChunk_targetId_sourceType_idx" ON "KbChunk"("targetId", "sourceType")`,
+  `CREATE INDEX IF NOT EXISTS "KbChunk_entityType_entityId_idx" ON "KbChunk"("entityType", "entityId")`,
+  `CREATE INDEX IF NOT EXISTS "KbChunk_contentSha_idx" ON "KbChunk"("contentSha")`,
+]
+
+export function ensureKbSchema(): Promise<{ fts5: boolean }> {
+  if (!kbSchemaEnsured) {
+    kbSchemaEnsured = (async () => {
+      for (const sql of KB_DDL_STATEMENTS) {
+        await db.$executeRawUnsafe(sql)
+      }
+      // 自愈补列：已存在的本地 SQLite 升级时自动补齐 KbLiterature PMC Methods 字段
+      const litCols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("KbLiterature")`)
+      const litColSet = new Set(litCols.map(c => String(c.name)))
+      const litMigrations: Array<[string, string]> = [
+        ['methodsFull', 'TEXT'],
+        ['methodsSectionsJson', 'TEXT'],
+        ['pmcFetchedAt', 'DATETIME'],
+        ['pmcStatus', 'TEXT'],
+      ]
+      for (const [col, colType] of litMigrations) {
+        if (!litColSet.has(col)) {
+          await db.$executeRawUnsafe(`ALTER TABLE "KbLiterature" ADD COLUMN "${col}" ${colType}`)
+        }
+      }
+      let fts5 = false
+      try {
+        await db.$executeRawUnsafe(
+          `CREATE VIRTUAL TABLE IF NOT EXISTS "KbChunkFts" USING fts5(
+            "chunkId" UNINDEXED,
+            "targetId" UNINDEXED,
+            "sourceType" UNINDEXED,
+            "citationAnchor" UNINDEXED,
+            "title",
+            "content",
+            tokenize = 'unicode61'
+          )`,
+        )
+        fts5 = true
+      } catch {
+        // 极少数 SQLite 构建未启用 FTS5 时自动回落 LIKE 检索
+        fts5 = false
+      }
+      return { fts5 }
+    })().catch((err: unknown) => {
+      kbSchemaEnsured = null
+      throw err
+    })
+  }
+  return kbSchemaEnsured
+}

@@ -3,13 +3,12 @@
  * 公网加固：按创建者归属键（cookie/IP 哈希）过滤，他人记录不可见；
  * v1.14：批量评估产生的子作业不单独展示（合并报告已作为一条记录展示），
  *        通过反查当前用户所有 BatchReport.jobIds 排除；
- * 顺带触发终态作业 TTL 清理（防 DB / 磁盘无限膨胀）。
  */
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { reapOrphanJobs } from '@/lib/eval/job-manager'
 import { getOwner, ownerListFilter } from '@/lib/eval/request-guard'
-import { scheduleJobTtlCleanup } from '@/lib/eval/gatekeeper'
+import { ensurePinnedColumns } from '@/lib/eval/gatekeeper'
 import type { JobSummary, JobStatus } from '@/lib/eval/types'
 
 export const runtime = 'nodejs'
@@ -17,8 +16,8 @@ export const dynamic = 'force-dynamic'
 
 export async function GET(req: Request) {
   const owner = getOwner(req)
+  await ensurePinnedColumns().catch(() => undefined)
   await reapOrphanJobs()
-  scheduleJobTtlCleanup()
 
   // v1.14：查出当前用户所有合并报告包含的 jobIds，这些子作业不单独展示
   const batchReports = await db.batchReport.findMany({
@@ -37,7 +36,7 @@ export async function GET(req: Request) {
     where: { ...ownerListFilter(owner), id: { notIn: [...excludedJobIds] } },
     orderBy: { createdAt: 'desc' },
     take: 20,
-    select: { id: true, status: true, title: true, uniprotId: true, summary: true, createdAt: true },
+    select: { id: true, status: true, title: true, uniprotId: true, summary: true, pinned: true, createdAt: true },
   })
   const list = rows.map(r => {
     let summary: JobSummary | null = null
@@ -54,6 +53,7 @@ export async function GET(req: Request) {
       coverage: summary?.coverage ?? null,
       pdbCount: summary?.directPdbCount ?? null,
       overallScore: summary?.scores?.overall?.score ?? null,
+      pinned: Boolean(r.pinned),
     }
   })
   return NextResponse.json(list)

@@ -82,6 +82,22 @@ export interface UniprotInfo {
    *  features；聚合蛋白的蛋白酶切割产物区段，如 P0DTD1 的 nsp1-16，不含覆盖全长的
    *  条目自身链）。评估区间据此标注 nsp 归属 — 报告题目区分同名截短靶点 */
   processingChains?: UniprotProcessingChain[]
+  /** P1 完整元数据：未截断的 FUNCTION / SUBUNIT 注释 */
+  functionFull?: string
+  subunitFull?: string
+  /** 疾病关联注释（DISEASE comments） */
+  diseases?: Array<{ name: string; acronym?: string; description?: string; mimId?: string }>
+  /** 催化活性与辅因子（CATALYTIC ACTIVITY / COFACTOR comments） */
+  catalyticActivities?: string[]
+  cofactors?: string[]
+  /** 翻译后修饰说明（PTM comments） */
+  ptmNotes?: string[]
+  /** 组织表达特异性（TISSUE SPECIFICITY） */
+  tissueSpecificity?: string
+  /** 剪接异构体列表（ALTERNATIVE PRODUCTS） */
+  isoforms?: Array<{ id: string; name: string; note?: string }>
+  /** 药化/结构域/通路交叉引用（ChEMBL / DrugBank / BindingDB / Pfam / InterPro / Reactome / GO / EMDB） */
+  crossRefs?: Record<string, string[]>
 }
 
 /** v2.31：PTM/Processing 分子加工条目（聚合蛋白蛋白酶切割产物区段） */
@@ -112,6 +128,14 @@ export interface PdbEntry {
   isNmr: boolean
   /** 该结构覆盖的 UniProt 残基编号范围（来自 UniProt 交叉引用 Chains 属性，如 "A=695-1022"） */
   chainRanges?: string
+  /** P1 完整实验元数据（RCSB 富字段 GraphQL） */
+  hostOrganisms?: string[]
+  mutations?: string[]
+  crystallization?: { method?: string; pH?: number | null; temp?: number | null; details?: string }
+  emInfo?: { emdbIds?: string[]; aggregationState?: string; reconstructionMethod?: string; numParticles?: number | null }
+  quality?: { rWork?: number | null; rFree?: number | null }
+  assemblies?: Array<{ stoichiometry?: string[]; symmetry?: string; oligomericDetails?: string }>
+  ligandDetails?: Array<{ compId: string; name?: string; formula?: string; molecularWeight?: number | null; smiles?: string; inchiKey?: string; chains?: string[] }>
 }
 
 export interface PdbsResult {
@@ -242,6 +266,12 @@ export interface LiteratureItem {
   abstractExcerpt?: string
   /** 来源为 PDB 结构主引文（结构解析文献，与结构条目直接关联） */
   fromPdb?: boolean
+  /** P1 完整文献元数据：未截断全文摘要、作者、MeSH 词、关键词、PMC ID */
+  abstractFull?: string
+  authors?: string[]
+  meshTerms?: string[]
+  keywords?: string[]
+  pmcid?: string
 }
 
 // ─── 评分 ─────────────────────────────────────────────────────────────────────

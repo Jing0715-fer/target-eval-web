@@ -1111,7 +1111,7 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
             <ul className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-xs leading-relaxed text-muted-foreground">
               <li>· 生成成功后在线展示与下载文件同步更新为新一版</li>
               <li>· 生成失败时保留当前版本内容（不影响现有报告）</li>
-              <li>· 历史靶点作业已被服务器清理（超 30 天）时无法重生成</li>
+              <li>· 历史靶点作业已被手动删除或磁盘丢失时无法重生成</li>
             </ul>
             <div className="flex flex-col gap-1.5">
               <label htmlFor="regen-goal" className="text-xs font-medium text-foreground">

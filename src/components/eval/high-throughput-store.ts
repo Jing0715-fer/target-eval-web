@@ -17,10 +17,8 @@
 import type { HTRunState } from './types'
 
 const KEY = 'te_ht_runs_v1'
-/** 保留的运行历史份数上限（30 天窗口内的硬上限 — 防 localStorage 配额溢出） */
+/** 保留的运行历史份数上限（防浏览器 localStorage 配额溢出，不按时间过期淘汰） */
 const MAX_STORED_RUNS = 20
-/** 运行结构保留窗口：与服务端作业/报告 TTL 同口径（30 天） */
-const RUN_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
 interface HTStore {
   runs: HTRunState[]
@@ -42,11 +40,8 @@ function readStore(): HTStore {
 function writeStore(store: HTStore): void {
   if (typeof window === 'undefined') return
   try {
-    // v2.41：30 天窗口保留（与服务端结果 TTL 同口径）+ 份数硬上限（最新在前）
-    const retentionCutoff = Date.now() - RUN_RETENTION_MS
-    const runs = store.runs
-      .filter((r) => (r.createdAt ?? 0) > retentionCutoff)
-      .slice(0, MAX_STORED_RUNS)
+    // 永久保留运行历史，仅受浏览器 localStorage 份数上限约束（最新在前）
+    const runs = store.runs.slice(0, MAX_STORED_RUNS)
     window.localStorage.setItem(KEY, JSON.stringify({ runs }))
   } catch {
     // 配额满（罕见）：逐步丢弃最旧的再试一次

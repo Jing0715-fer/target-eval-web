@@ -3,6 +3,7 @@
  * 内存策略：一次请求取回整个 JSON，提取小字段后即释放；apiCache 缓存。
  */
 import { cachedJsonFetch } from './cache'
+import { saveRawSnapshot } from '@/lib/kb/raw-lake'
 import type { UniprotInfo, UniprotFeature, UniprotProcessingChain } from './types'
 import { cleanSequence, looksLikeProteinSequence } from './types'
 
@@ -54,6 +55,8 @@ export async function fetchUniprotInfo(uniprotId: string): Promise<UniprotInfo |
     { timeoutMs: 20_000 },
   )
   if (!raw || !raw.primaryAccession) return null
+  // P1 Raw Lake：异步落盘完整原始 UniProt JSON（不阻塞主流程）
+  void saveRawSnapshot('uniprot', raw.primaryAccession, raw)
 
   const desc = raw.proteinDescription ?? {}
   const proteinName =
@@ -101,6 +104,9 @@ export async function fetchUniprotInfo(uniprotId: string): Promise<UniprotInfo |
     'Site', 'Modified residue', 'Disulfide bond', 'Calcium binding',
     'Motif', 'Compositionally biased region', 'Intramembrane',
     'Topological domain',
+    // P1 扩展结构生物学关键特征（糖基化/突变/临床变异/脂质化/交联/前肽/卷曲螺旋）
+    'Glycosylation', 'Mutagenesis', 'Natural variant', 'Lipidation',
+    'Cross-link', 'Propeptide', 'Transit peptide', 'Coiled coil',
   ])
   const features: UniprotFeature[] = []
   for (const f of raw.features ?? []) {
@@ -109,26 +115,83 @@ export async function fetchUniprotInfo(uniprotId: string): Promise<UniprotInfo |
     const end = f.location?.end?.value ?? 0
     if (!begin || !end) continue
     features.push({ type: f.type, description: f.description ?? '', begin, end })
-    if (features.length >= 120) break // 防超长蛋白撑爆 prompt
+    if (features.length >= 400) break // P1 提高上限供知识库查询；报告摘要层仍独立裁剪
   }
 
   let functionText = ''
+  let functionFull = ''
   let subcellularLocations: string[] = []
   let subunitText = ''
+  let subunitFull = ''
+  const diseases: Array<{ name: string; acronym?: string; description?: string; mimId?: string }> = []
+  const catalyticActivities: string[] = []
+  const cofactors: string[] = []
+  const ptmNotes: string[] = []
+  let tissueSpecificity = ''
+  const isoforms: Array<{ id: string; name: string; note?: string }> = []
   const interactions: Array<{ accession: string; geneName?: string; selfInteraction: boolean }> = []
   for (const c of raw.comments ?? []) {
-    if (c.commentType === 'FUNCTION' && !functionText) {
-      functionText = (c.texts ?? []).map(t => t.value ?? '').join(' ').slice(0, 1500)
+    if (c.commentType === 'FUNCTION') {
+      const full = (c.texts ?? []).map(t => t.value ?? '').filter(Boolean).join(' ')
+      if (full) {
+        functionFull = functionFull ? `${functionFull}
+${full}` : full
+        if (!functionText) functionText = full.slice(0, 1500)
+      }
     }
     if (c.commentType === 'SUBCELLULAR LOCATION') {
-      subcellularLocations = (c.subcellularLocations ?? [])
+      const locs = (c.subcellularLocations ?? [])
         .map(l => l.location?.value ?? '')
         .filter(Boolean)
-        .slice(0, 8)
+      subcellularLocations = [...new Set([...subcellularLocations, ...locs])].slice(0, 16)
     }
     // v1.24：SUBUNIT 亚基结构注释 — 聚集形式（寡聚态）分析的核心注释证据
-    if (c.commentType === 'SUBUNIT' && !subunitText) {
-      subunitText = (c.texts ?? []).map(t => t.value ?? '').join(' ').slice(0, 1200)
+    if (c.commentType === 'SUBUNIT') {
+      const full = (c.texts ?? []).map(t => t.value ?? '').filter(Boolean).join(' ')
+      if (full) {
+        subunitFull = subunitFull ? `${subunitFull}
+${full}` : full
+        if (!subunitText) subunitText = full.slice(0, 1200)
+      }
+    }
+    if (c.commentType === 'DISEASE') {
+      const dis = c.disease as { diseaseId?: string; acronym?: string; description?: string; diseaseCrossReference?: { id?: string } } | undefined
+      if (dis?.diseaseId) {
+        diseases.push({
+          name: dis.diseaseId,
+          acronym: dis.acronym || undefined,
+          description: dis.description || undefined,
+          mimId: dis.diseaseCrossReference?.id || undefined,
+        })
+      }
+    }
+    if (c.commentType === 'CATALYTIC ACTIVITY') {
+      const rxn = (c.reaction as { name?: string } | undefined)?.name
+      if (rxn) catalyticActivities.push(rxn)
+    }
+    if (c.commentType === 'COFACTOR') {
+      const list = (c.cofactors as Array<{ name?: string }> | undefined) ?? []
+      for (const cf of list) if (cf.name) cofactors.push(cf.name)
+    }
+    if (c.commentType === 'PTM') {
+      for (const t of c.texts ?? []) if (t.value) ptmNotes.push(t.value)
+    }
+    if (c.commentType === 'TISSUE SPECIFICITY' && !tissueSpecificity) {
+      tissueSpecificity = (c.texts ?? []).map(t => t.value ?? '').filter(Boolean).join(' ')
+    }
+    if (c.commentType === 'ALTERNATIVE PRODUCTS') {
+      const isoList = (c.isoforms as Array<{ isoformIds?: string[]; name?: { value?: string }; note?: { texts?: Array<{ value?: string }> } }> | undefined) ?? []
+      for (const iso of isoList) {
+        const id = iso.isoformIds?.[0]
+        const name = iso.name?.value
+        if (id && name) {
+          isoforms.push({
+            id,
+            name,
+            note: iso.note?.texts?.map(t => t.value ?? '').filter(Boolean).join(' ') || undefined,
+          })
+        }
+      }
     }
     // v1.24：INTERACTION binary 互作 — 自相互作用（id1 === id2）为同源寡聚证据
     // v1.26：兼容新版 REST 格式（interactantOne/Two），旧版（id1/id2/gene2）一并保留
@@ -169,24 +232,42 @@ export async function fetchUniprotInfo(uniprotId: string): Promise<UniprotInfo |
     if (chains) pdbChainRanges[pdbId] = chains
     if (Object.keys(pdbChainRanges).length >= 500) break // 防御上限
   }
+  const XREF_KEEP = new Set(['ChEMBL', 'DrugBank', 'BindingDB', 'Pfam', 'InterPro', 'Reactome', 'GO', 'EMDB', 'AlphaFoldDB'])
+  const crossRefs: Record<string, string[]> = {}
   for (const x of raw.uniProtKBCrossReferences ?? []) {
-    if (x.database !== 'ComplexPortal') continue
-    const cpx = (x.id ?? '').trim().toUpperCase()
-    if (/^CPX-\d+$/.test(cpx) && !complexPortalIds.includes(cpx)) complexPortalIds.push(cpx)
-    if (complexPortalIds.length >= 6) break
+    if (x.database === 'ComplexPortal') {
+      const cpx = (x.id ?? '').trim().toUpperCase()
+      if (/^CPX-\d+$/.test(cpx) && !complexPortalIds.includes(cpx) && complexPortalIds.length < 12) {
+        complexPortalIds.push(cpx)
+      }
+      continue
+    }
+    if (x.database && XREF_KEEP.has(x.database) && x.id) {
+      const arr = (crossRefs[x.database] ??= [])
+      if (arr.length < 30 && !arr.includes(x.id)) arr.push(x.id)
+    }
   }
 
   return {
     uniprotId: raw.primaryAccession,
     entryName: raw.uniProtkbId ?? uniprotId,
     proteinName,
-    geneNames: [...new Set(geneNames)].slice(0, 6),
+    geneNames: [...new Set(geneNames)].slice(0, 12),
     organism,
     sequenceLength,
     sequence,
     functionText,
+    functionFull: functionFull || undefined,
     subcellularLocations,
     subunitText: subunitText || undefined,
+    subunitFull: subunitFull || undefined,
+    diseases: diseases.length ? diseases : undefined,
+    catalyticActivities: catalyticActivities.length ? [...new Set(catalyticActivities)] : undefined,
+    cofactors: cofactors.length ? [...new Set(cofactors)] : undefined,
+    ptmNotes: ptmNotes.length ? ptmNotes : undefined,
+    tissueSpecificity: tissueSpecificity || undefined,
+    isoforms: isoforms.length ? isoforms : undefined,
+    crossRefs: Object.keys(crossRefs).length ? crossRefs : undefined,
     interactions: interactions.length ? interactions : undefined,
     complexPortalIds: complexPortalIds.length ? complexPortalIds : undefined,
     features,

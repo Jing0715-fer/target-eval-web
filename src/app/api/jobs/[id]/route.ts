@@ -13,6 +13,7 @@ import * as path from 'node:path'
 import { db } from '@/lib/db'
 import { doneProgress, getJobSnapshot, markStatus } from '@/lib/eval/job-manager'
 import { getOwner, isOwnedBy, notFound } from '@/lib/eval/request-guard'
+import { ensurePinnedColumns } from '@/lib/eval/gatekeeper'
 import type { BlastHit, InputMode, JobStatus, JobSummary, LiteratureItem, ParsedImage, PdbEntry } from '@/lib/eval/types'
 
 export const runtime = 'nodejs'
@@ -21,6 +22,7 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const owner = getOwner(req)
+  await ensurePinnedColumns().catch(() => undefined)
   const job = await db.evaluationJob.findUnique({
     where: { id },
     include: { assets: { orderBy: { order: 'asc' } } },
@@ -97,8 +99,36 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     reportMarkdown: job.reportMarkdown ?? null,
     /** v1.31 单靶点 HTML 报告已生成（结果页内嵌同一份 HTML — 与下载样式完全一致） */
     reportAvailable: Boolean(job.reportPath) && status === 'done',
+    pinned: Boolean(job.pinned),
     error: job.error,
   })
+}
+
+/** PATCH /api/jobs/[id] — 切换作业永久保留（归档）状态，pinned=true 时豁免 TTL 自动清理 */
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  const owner = getOwner(req)
+  await ensurePinnedColumns().catch(() => undefined)
+  const job = await db.evaluationJob.findUnique({ where: { id }, select: { id: true, ownerKey: true, ownerMask: true } })
+  if (!job) return notFound()
+  if (!isOwnedBy(job, owner)) return notFound()
+
+  let body: { pinned?: unknown }
+  try {
+    body = (await req.json()) as { pinned?: unknown }
+  } catch {
+    return NextResponse.json({ ok: false, error: '请求体不是合法 JSON' }, { status: 400 })
+  }
+  if (typeof body.pinned !== 'boolean') {
+    return NextResponse.json({ ok: false, error: 'pinned 必须为布尔值' }, { status: 400 })
+  }
+
+  const updated = await db.evaluationJob.update({
+    where: { id },
+    data: { pinned: body.pinned },
+    select: { id: true, pinned: true },
+  })
+  return NextResponse.json({ ok: true, id: updated.id, pinned: updated.pinned })
 }
 
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {

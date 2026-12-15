@@ -8,14 +8,11 @@
  *  - 每 IP 24h 创建作业 / 上传文档滑动窗口配额 → 429
  *  - docx 解析（mammoth + sharp + VLM）全局并发 ≤ PARSE_CONCURRENCY，
  *    等待队列也设上限 → 429（解析持有 20MB 缓冲 + 图片中间态，是内存峰值主源）
- *  - 终态作业 TTL 清理（≤ 每小时一次）：done/error/canceled 超过 JOB_TTL_DAYS
- *    的记录连同磁盘报告目录一并删除，防 SQLite / db/reports 无限膨胀
+ *  - 终态作业与报告数据永久保留，不再执行 30 天 TTL 自动清理
  *
  * 计数来源：作业配额查 DB（权威、重启安全）；上传配额与解析信号量在内存
  * （globalThis 挂载，HMR / 多 worker 间共享同一实例时成立）。
  */
-import * as fs from 'node:fs/promises'
-import * as path from 'node:path'
 import { db } from '@/lib/db'
 
 // ─── 配额常量（公网默认档；可通过环境变量覆盖） ────────────────────────────────
@@ -41,10 +38,6 @@ export const MAX_UPLOADS_PER_DAY = num(process.env.EVAL_MAX_UPLOADS_PER_DAY, 20)
 export const PARSE_CONCURRENCY = num(process.env.EVAL_PARSE_CONCURRENCY, 2)
 /** 解析等待队列上限（并发满且排队 ≥ 此值 → 直接 429） */
 export const PARSE_WAIT_LIMIT = num(process.env.EVAL_PARSE_WAIT_LIMIT, 4)
-/** 终态作业保留天数（v1.17：7 → 30，历史记录持久保存） */
-export const JOB_TTL_DAYS = num(process.env.EVAL_JOB_TTL_DAYS, 30)
-/** 清理最小间隔（ms） */
-const CLEANUP_INTERVAL_MS = 60 * 60 * 1000
 
 function num(v: string | undefined, dflt: number): number {
   const n = Number(v)
@@ -121,7 +114,6 @@ export async function checkJobQuota(ownerKey: string): Promise<JobQuotaCheck> {
 const g = globalThis as unknown as {
   __evalUploadWindow?: Map<string, number[]>
   __evalParseSem?: { active: number; waiting: number }
-  __evalLastCleanup?: number
 }
 
 const uploadWindow: Map<string, number[]> = (g.__evalUploadWindow ??= new Map())
@@ -222,59 +214,24 @@ async function acquireParseSlot(waitLimit: number | null): Promise<() => void> {
   return release
 }
 
-// ─── 终态作业 TTL 清理 ─────────────────────────────────────────────────────────
+// ─── 归档标记自愈补列 ──────────────────────────────────────────────────────────
 
-/**
- * 惰性清理：删除超过 TTL 的终态作业（DB 行 + db/reports/{jobId} 目录）
- * 与过期的合并报告（BatchReport 行 + db/reports/{batchId} 目录，v1.8+）。
- * v2.41：高通量汇总看板（HtDashboard 行 + 目录）同样按 30 天 TTL 回收 —
- * 与用户约定的「已完成任务结果和数据保留 30 天」对齐（此前看板行永不清理，
- * 既不符合保留语义也让 SQLite 无限膨胀）。
- * 每小时最多执行一次（globalThis 时间戳闸门）；单次最多删 80 条防长尾。
- * fire-and-forget：调用方不 await、失败静默。
- */
-export function scheduleJobTtlCleanup(): void {
-  void (async () => {
-    const last = g.__evalLastCleanup ?? 0
-    if (Date.now() - last < CLEANUP_INTERVAL_MS) return
-    g.__evalLastCleanup = Date.now()
-    try {
-      const cutoff = new Date(Date.now() - JOB_TTL_DAYS * 24 * 60 * 60 * 1000)
-      const stale = await db.evaluationJob.findMany({
-        where: { status: { in: ['done', 'error', 'canceled'] }, updatedAt: { lt: cutoff } },
-        select: { id: true },
-        take: 80,
-      })
-      for (const j of stale) {
-        try {
-          await fs.rm(path.join(process.cwd(), 'db', 'reports', j.id), { recursive: true, force: true })
-        } catch { /* 磁盘清理失败不阻塞 */ }
-        await db.evaluationJob.delete({ where: { id: j.id } }).catch(() => undefined)
+let pinnedColumnsEnsured: Promise<void> | null = null
+
+/** 自愈补列：本地 SQLite 尚未执行 db:push 时自动补齐 pinned 列，避免旧库升级报错 */
+export function ensurePinnedColumns(): Promise<void> {
+  if (!pinnedColumnsEnsured) {
+    pinnedColumnsEnsured = (async () => {
+      for (const table of ['EvaluationJob', 'BatchReport', 'HtDashboard'] as const) {
+        const cols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("${table}")`)
+        if (!cols.some(c => c.name === 'pinned')) {
+          await db.$executeRawUnsafe(`ALTER TABLE "${table}" ADD COLUMN "pinned" BOOLEAN NOT NULL DEFAULT 0`)
+        }
       }
-      // 过期合并报告（目录 + 行；参与作业删除后合并报告亦随 TTL 回收）
-      const staleReports = await db.batchReport.findMany({
-        where: { createdAt: { lt: cutoff } },
-        select: { id: true },
-        take: 40,
-      })
-      for (const r of staleReports) {
-        try {
-          await fs.rm(path.join(process.cwd(), 'db', 'reports', r.id), { recursive: true, force: true })
-        } catch { /* 磁盘清理失败不阻塞 */ }
-        await db.batchReport.delete({ where: { id: r.id } }).catch(() => undefined)
-      }
-      // v2.41：过期高通量汇总看板（目录 + 行）— 与作业/合并报告同一 30 天口径
-      const staleDashboards = await db.htDashboard.findMany({
-        where: { createdAt: { lt: cutoff } },
-        select: { id: true },
-        take: 40,
-      })
-      for (const d of staleDashboards) {
-        try {
-          await fs.rm(path.join(process.cwd(), 'db', 'reports', d.id), { recursive: true, force: true })
-        } catch { /* 磁盘清理失败不阻塞 */ }
-        await db.htDashboard.delete({ where: { id: d.id } }).catch(() => undefined)
-      }
-    } catch { /* DB 不可用时忽略 */ }
-  })()
+    })().catch((err: unknown) => {
+      pinnedColumnsEnsured = null
+      throw err
+    })
+  }
+  return pinnedColumnsEnsured
 }

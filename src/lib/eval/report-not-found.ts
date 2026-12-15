@@ -102,7 +102,7 @@ export function notFoundPageHtml(opts: NotFoundPageOptions = {}): string {
     <p class="reason">${esc(reason)}</p>
     <div class="divider" aria-hidden="true"></div>
     <ul class="tips">
-      <li>服务器上的评估记录与报告文件为运行数据：按保留策略定期清理（约 30 天），运行环境重置时也会被一并清空。</li>
+      <li>该报告文件可能已被手动删除，或因部署环境磁盘重置而丢失。</li>
       <li>报告生成完成时会自动下载 HTML 文件到本机下载目录（高通量运行的报告按运行归入同一文件夹）——请先在本机查收。</li>
       <li>如仍需该靶点的评估结果，请在首页重新发起评估。</li>
     </ul>

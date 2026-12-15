@@ -52,7 +52,8 @@ import { extractLigandsFromText, extractLigandCandidatesFromText, fetchLigandStr
 import { isBiologicMention, isLikelyCloneNumber } from './ligand-parse'
 import { alphafoldStructureFor, alphafoldFigureCached, alphafoldMetaFor, extractAfDomains } from './alphafold'
 import { cleanEsmfoldSequence, esmfoldStructureFor, esmfoldFailNote, loadCachedEsmfoldModel, ESMFOLD_MAX_AA, ESMFOLD_EMBED_MAX_BYTES } from './esmfold'
-import { isValidUniprotId, MAX_PDB_UNLIMITED, describeTargetIdentitySource, type BlastGroup, type BlastHit, type BlastStatusInfo, type EvaluationOptions, type FormInsights, type InputMode, type InteractionAnalysis, type JobSummary, type LiteratureItem, type MwAugmentAnalysis, type OligomerAnalysis, type ParsedImage, type PdbEntry, type PdbeCoverageResult, type AlphafoldSummaryInfo, type EsmfoldSummaryInfo, type SequenceComparison, type TargetIdentityInfo, type UniprotInfo } from './types'
+import { ingestEvaluationToKb } from '@/lib/kb/ingest'
+import { isValidUniprotId, MAX_PDB_UNLIMITED, describeTargetIdentitySource, type BlastGroup, type BlastHit, type BlastStatusInfo, type EvaluationOptions, type FormInsights, type InputMode, type InteractionAnalysis, type JobSummary, type LiteratureItem, type MwAugmentAnalysis, type OligomerAnalysis, type ParsedImage, type PdbEntry, type PdbeCoverageResult, type AlphafoldSummaryInfo, type EsmfoldSummaryInfo, type SequenceComparison, type TargetIdentityInfo, type UniprotFeature, type UniprotInfo } from './types'
 
 /** v2.4 无状态（函数计算）部署：评估表数据由前端内联携带（服务器磁盘不跨请求保留） */
 export interface InlineEvalTable {
@@ -2305,7 +2306,22 @@ class SegmentRunner {
     const pdbIds = await fetchPdbIdsForUniprot(info.uniprotId, this.maxPdb >= MAX_PDB_UNLIMITED ? 1000 : 500)
     st.totalPdbFound = pdbIds.length
     if (pdbIds.length) {
-      const r = await fetchPdbEntries(pdbIds, this.maxPdb, (d, t) => this.report('rcsb', `补拉 PDB 详情 ${d}/${t}`, t > 0 ? d / t : 0), this.signal)
+      const r = await fetchPdbEntries(
+        pdbIds,
+        this.maxPdb,
+        (d, t) => this.report('rcsb', `补拉 PDB 详情 ${d}/${t}`, t > 0 ? d / t : 0),
+        this.signal,
+        { deadline: this.cb.deadline },
+      )
+      if (r.partial) {
+        r.entries.sort((a, b) => {
+          if (a.resolution == null && b.resolution == null) return a.pdbId.localeCompare(b.pdbId)
+          if (a.resolution == null) return 1
+          if (b.resolution == null) return -1
+          return a.resolution - b.resolution
+        })
+        this.log(`回填 PDB 详情触达段预算，已保留并排序 ${r.entries.length}/${Math.min(pdbIds.length, this.maxPdb)} 个条目`, 'warn')
+      }
       st.directPdbs = r.entries
       st.pdbCompletedIds = r.entries.map(e => e.pdbId)
       st.pdbFinalized = true
@@ -2444,6 +2460,23 @@ class SegmentRunner {
     return st.uniprotInfo?.sequenceLength ?? st.sequence.length
   }
 
+  /** 评估口径序列长度：存在有效评估区间（截短构建/结构域）时按区间跨度计，
+   *  否则按 UniProt 全长或输入序列长度计 — 避免截短构建仍按全长受长度惩罚。 */
+  private effectiveSequenceLength(): number {
+    const er = this.effectiveRange()
+    if (er) return er[1] - er[0] + 1
+    return this.st.uniprotInfo?.sequenceLength ?? this.st.sequence.length
+  }
+
+  /** 评估口径特征列表：存在有效评估区间时仅保留与区间重叠的 UniProt 特征
+   *  （避免区间外的跨膜区/无序区误导可溶结构域或截短构建的可行性评分）。 */
+  private effectiveFeatures(): UniprotFeature[] {
+    const all = this.st.uniprotInfo?.features ?? []
+    const er = this.effectiveRange()
+    if (!er) return all
+    return all.filter(f => f.end >= er[0] && f.begin <= er[1])
+  }
+
   // ─── 阶段 7：聚集形式（寡聚态）分析 + 评分 + LLM 复核 ──────────────────────
   //
   // v2.18：phaseAnalysis 改为幂等可重入（子步骤守卫）并新增 LLM 评分复核子步骤 —
@@ -2469,7 +2502,7 @@ class SegmentRunner {
       this.report('score', '分析分子量与增重策略（小分子量靶点）…', 0.35)
       st.mwAugment = await analyzeMwAugmentation({
         uniprot: st.uniprotInfo,
-        sequenceLength: st.uniprotInfo?.sequenceLength ?? st.sequence.length,
+        sequenceLength: this.effectiveSequenceLength(),
         oligomer: st.oligomer,
         directPdbs: st.directPdbs,
         blastHits: st.blastHits,
@@ -2487,8 +2520,8 @@ class SegmentRunner {
     if (!st.scores) {
       this.report('score', '计算可行性评分…', 0.5)
       st.scores = computeScores({
-        sequenceLength: st.uniprotInfo?.sequenceLength ?? st.sequence.length,
-        features: st.uniprotInfo?.features ?? [],
+        sequenceLength: this.effectiveSequenceLength(),
+        features: this.effectiveFeatures(),
         directPdbs: st.directPdbs,
         blastHits: st.blastHits,
         coveragePercent: st.coverage?.coveragePercent ?? 0,
@@ -2521,8 +2554,8 @@ class SegmentRunner {
       const timeoutMs = Math.max(6_000, Math.min(30_000, budget - 1_500))
       this.report('score', 'AI 复核评分（LLM 专家修正，±2 以内）…', 0.75)
       const out = await reviewScoresWithLlm({
-        sequenceLength: st.uniprotInfo?.sequenceLength ?? st.sequence.length,
-        features: st.uniprotInfo?.features ?? [],
+        sequenceLength: this.effectiveSequenceLength(),
+        features: this.effectiveFeatures(),
         directPdbs: st.directPdbs,
         blastHits: st.blastHits,
         coveragePercent: st.coverage?.coveragePercent ?? 0,
@@ -3037,6 +3070,30 @@ class SegmentRunner {
         }).catch(() => undefined)
       }
     }
+
+    // P2：自动沉淀到独立结构生物学知识库（失败静默，绝不阻塞评估交付）
+    try {
+      const kbRes = await ingestEvaluationToKb({
+        jobId: this.input.jobId,
+        uniprot: st.uniprotInfo,
+        sequence: st.sequence,
+        proteinNameFallback: summary.uniprot.proteinName,
+        goal: st.goal || null,
+        directPdbs: st.directPdbs,
+        rangeOutsidePdbs: st.rangeOutsidePdbs,
+        blastHits: st.blastHits,
+        literature: st.literature,
+        ligands: st.ligandResolved,
+        oligomer: st.oligomer,
+        mwAugment: st.mwAugment,
+        afSummary: st.afSummary,
+        esmSummary: st.esmSummary,
+        insights: st.insights,
+        images: st.images,
+        reportMarkdown: st.reportMarkdown,
+      })
+      this.log(`知识库入库完成：靶点 ${kbRes.targetId}（结构 ${kbRes.structuresUpserted} / 配体 ${kbRes.ligandsUpserted} / 文献 ${kbRes.literatureUpserted} / 检索块 ${kbRes.chunksUpserted}）`)
+    } catch { /* 无状态/只读环境跳过知识库写入 */ }
 
     this.log(`评估完成：总耗时 ${(durationMs / 1000).toFixed(1)}s${deferReport ? '（单独评估报告已生成 — 展示并入合并评估报告的靶点单独评估页）' : '，报告已生成'}`)
 

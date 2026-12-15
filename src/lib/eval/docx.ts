@@ -57,6 +57,75 @@ const MIN_BARE_LEN = 30
 const WRAP_MIN = 55
 const WRAP_MAX = 110
 
+/** 通用表格字段名（不应误当作某条序列的专属构建名） */
+const GENERIC_FIELD_LABEL_RE = /^(?:uniprot|数据库编码|蛋白序列|氨基酸序列|序列信息|序列|目标序列|样品信息|samples?|sequences?)/i
+
+/** 行内编号/标签前缀（如 "1.LSTCK..." / "2、MKT..." / "(3) MWGR..." / "多肽：MWGR..." / "Chain A: MKT..."） */
+const INLINE_SEQ_PREFIX_RE = /^(?:((?:\d{1,2}\s*[.、．)\）]|[(（]\d{1,2}[)）]|[①②③④⑤⑥⑦⑧⑨⑩]))\s*|([^:：=\n]{1,40}?)\s*[:：=]\s*)([A-Z][A-Za-z\s]{13,}\*{0,2})$/
+
+/**
+ * 预处理多条同段拼接的带编号序列（典型场景：Word 单元格内用空格或软换行连写
+ * "1.LSTCK...SCKCS 2.LSTCK...SCKCS 3.MWGR...WGG"），拆成独立行后再交给逐行扫描。
+ */
+function splitInlineNumberedSequences(text: string): string[] {
+  const expanded: string[] = []
+  for (const rawLine of text.split(/\r?\n/)) {
+    const trimmed = rawLine.trim()
+    if (!trimmed) {
+      expanded.push('')
+      continue
+    }
+    // 在空格后的编号标记（后跟 ≥15 个连续大写氨基酸字母）前插入换行
+    const split = trimmed.replace(
+      /\s+(?=(?:\d{1,2}\s*[.、．)\）]|[(（]\d{1,2}[)）]|[①②③④⑤⑥⑦⑧⑨⑩])\s*[ACDEFGHIKLMNPQRSTVWYBZX]{15,})/g,
+      '\n',
+    )
+    if (split !== trimmed) {
+      expanded.push(...split.split('\n'))
+    } else {
+      expanded.push(rawLine)
+    }
+  }
+  return expanded
+}
+
+/** 识别带显式编号或标签前缀的单行序列（返回剥离后的标签与序列文本） */
+function parsePrefixedSequenceLine(raw: string): { label: string; seq: string; explicit: boolean } | null {
+  const s = raw.trim()
+  if (!s || s.startsWith('>')) return null
+  const m = s.match(INLINE_SEQ_PREFIX_RE)
+  const rawNum = m?.[1]
+  const rawLbl = m?.[2]
+  const rawSeq = m?.[3]
+  if (!rawSeq) return null
+  const seqCandidate = rawSeq.replace(/\s+/g, '')
+  if (!/^[A-Za-z]+\*{0,2}$/.test(seqCandidate)) return null
+  const cleanUpper = seqCandidate.replace(/\*+$/, '')
+  // 显式编号/标签序列要求以全大写标准氨基酸为主（防误匹配 "1. Introduction to ..." 等英文句子）
+  const upperRatio = (cleanUpper.match(/[A-Z]/g)?.length ?? 0) / Math.max(1, cleanUpper.length)
+  if (upperRatio < 0.85) return null
+  if (rawNum) {
+    const numDigit = rawNum.replace(/[^0-9①②③④⑤⑥⑦⑧⑨⑩]/g, '')
+    return { label: numDigit ? `序列 ${numDigit}` : '', seq: rawSeq, explicit: true }
+  }
+  const lbl = (rawLbl ?? '').trim()
+  // 排除完整中文句子后恰好跟长英文词的情况，要求标签短且不含句号
+  if (lbl.length > 40 || /[。！？!?]/.test(lbl)) return null
+  return {
+    label: GENERIC_FIELD_LABEL_RE.test(lbl) ? '' : lbl,
+    seq: rawSeq,
+    explicit: true,
+  }
+}
+
+/** 短多肽合法性判定（仅用于显式标注/编号/FASTA 头的 15–29 aa 多肽，防误命中普通英文单词） */
+function looksLikeShortPeptide(seq: string): boolean {
+  if (seq.length < 15 || seq.length >= 30) return false
+  if (!/^[ACDEFGHIKLMNPQRSTVWY]+$/.test(seq)) return false
+  const uniqueAa = new Set(seq.split('')).size
+  return uniqueAa >= 6
+}
+
 /**
  * 裸序列候选行：仅字母 + 空格，允许结尾 1-2 个 `*`（终止符标记）。
  * 数字/标点/CJK 出现即排除 —— 防止英文句子、构建描述（"EBOV GPΔMuc 33-308;490-656"）混入。
@@ -71,30 +140,35 @@ function isBareSequenceLine(raw: string): boolean {
 
 /**
  * 序列标签：取序列行上方最近的非空行。
- * 合格标签：≤60 字、自身不是序列行、不含句读（。.！!？?）。
+ * 合格标签：≤60 字、自身不是序列行、不含句读（。.！!？?）、不是通用表单字段名。
  * 如 "1C9-Fc"、"EBOV GPΔMuc 33-308;490-656 -GCN 4 -His-SA"、"GP序列："。
  */
 function findSequenceLabel(lines: string[], seqIdx: number): string {
   for (let k = seqIdx - 1; k >= 0 && k >= seqIdx - 2; k--) {
     const s = lines[k]?.trim()
     if (!s) continue
-    if (isBareSequenceLine(s) || s.startsWith('>')) return ''
+    if (isBareSequenceLine(s) || parsePrefixedSequenceLine(s) || s.startsWith('>')) return ''
     if (s.length > 60 || /[.。！!？?]/.test(s)) return ''
-    return s.replace(/[：:]\s*$/, '').slice(0, 60)
+    const cleaned = s.replace(/[：:]\s*$/, '').slice(0, 60)
+    if (GENERIC_FIELD_LABEL_RE.test(cleaned)) return ''
+    return cleaned
   }
   return ''
 }
 
-/** 提取 FASTA / 裸蛋白序列块（支持多条、折行合并、`*` 终止符、重复去重） */
+/** 提取 FASTA / 编号序列 / 行内标签序列 / 裸蛋白序列块（支持多条、同段多编号拆分、折行合并、`*` 终止符、重复去重） */
 export function extractSequences(text: string): ParsedSequence[] {
   const out: ParsedSequence[] = []
-  const seen = new Set<string>() // 完整序列去重（文档重复粘贴）
-  const lines = text.split(/\r?\n/)
+  const seen = new Set<string>() // 完整序列去重（文档重复粘贴或同源二聚体重复链）
+  const lines = splitInlineNumberedSequences(text)
 
-  const emit = (header: string, seqRaw: string): boolean => {
+  const emit = (header: string, seqRaw: string, allowShortPeptide = false): boolean => {
     // 去掉结尾终止符/间隔符（BLAST 与比对均不接受 `*`）
     const seq = seqRaw.toUpperCase().replace(/[\s]+/g, '').replace(/[*-]+$/, '')
-    if (seq.length < 30 || !looksLikeProteinSequence(seq)) return false
+    const valid = seq.length >= 30
+      ? looksLikeProteinSequence(seq)
+      : (allowShortPeptide && looksLikeShortPeptide(seq))
+    if (!valid) return false
     if (seen.has(seq)) return true // 重复序列：视为已处理，不再入列
     seen.add(seq)
     // 序列角色标记：抗体序列（Fab/Fc/scFv/VHH 等）自动跳过 BLAST，UI 徽标展示
@@ -125,13 +199,34 @@ export function extractSequences(text: string): ParsedSequence[] {
         j++
         if (body.join('').replace(/\s/g, '').length > 60000) break
       }
-      if (!emit(header, body.join(''))) {
+      if (!emit(header, body.join(''), true)) {
         i = i + 1 // body 无效 → 逐行重扫（body 内可能有裸序列）
         continue
       }
       i = j
       continue
     }
+
+    // 带编号/行内标签前缀的序列（如 "1.LSTCK..."、"3.MWGR..."、"多肽：MWGR..."），支持后续折行延续
+    const prefixed = parsePrefixedSequenceLine(line)
+    if (prefixed) {
+      const block: string[] = [prefixed.seq]
+      let j = i + 1
+      while (j < lines.length && out.length < MAX_SEQUENCES) {
+        const nxt = lines[j].trim()
+        if (!nxt || parsePrefixedSequenceLine(nxt) || nxt.startsWith('>') || !isBareSequenceLine(nxt)) break
+        const prevLen = block[block.length - 1].replace(/\s/g, '').length
+        if (prevLen < WRAP_MIN || prevLen > WRAP_MAX) break
+        block.push(nxt)
+        j++
+      }
+      const label = prefixed.label || findSequenceLabel(lines, i)
+      if (emit(label, block.join(''), prefixed.explicit)) {
+        i = j
+        continue
+      }
+    }
+
     if (isBareSequenceLine(line)) {
       // 裸序列块：连续候选行，若上一行长度是典型折行宽度（55-110）则视为同一序列折行合并；
       // 更长的行（如完整序列）之后的候选行按新序列处理（防表格相邻单元格两条独立序列被误合并）
@@ -453,7 +548,7 @@ export async function parseDocx(buffer: Buffer, opts: DocxParseOptions = {}): Pr
 function stripHtml(html: string): string {
   return html
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|h[1-6]|tr|li)>/gi, '\n')
+    .replace(/<\/(p|div|h[1-6]|tr|td|th|li)>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')          // 完整标签
     .replace(/<[a-zA-Z][^>]*$/g, ' ')  // 末尾未闭合标签片段（如 '<img src="'）
     .replace(/^\s*"[^"]*"\s*\/?>/g, ' ') // 开头残留属性尾巴（如 '" />'）

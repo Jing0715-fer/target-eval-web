@@ -29,10 +29,10 @@ export function AppFooter({ engineSummary }: { engineSummary?: string }) {
         <span className="hidden h-3 w-px bg-border sm:block" aria-hidden />
         <p
           className="flex items-center gap-1 text-[11px] text-muted-foreground"
-          title="服务器端评估记录与报告为运行数据：按保留策略定期清理（约 30 天），运行环境重置时会被一并清空；报告生成完成时会自动下载 HTML 到本机下载目录"
+          title="评估记录、报告与知识库数据永久保存在本地服务器数据库；报告生成完成时仍会自动下载 HTML 到本机下载目录"
         >
           <ShieldCheck className="size-3 text-emerald-600/80 dark:text-emerald-500/80" aria-hidden />
-          记录仅本人可见 · 服务器数据保留约 30 天（环境重置后清空），重要报告请及时下载到本机
+          记录仅本人可见 · 数据永久保存在本地服务器与知识库，重要报告可随时下载备份
         </p>
       </div>
     </footer>

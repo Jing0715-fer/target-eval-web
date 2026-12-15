@@ -1,7 +1,7 @@
 /**
  * POST /api/evaluate — 创建评估作业（串行队列执行）
  * 公网加固：记录创建者归属（IP 哈希）、创建前配额检查（全局排队上限 /
- * 每 IP 活跃与日配额）、上传目录归属校验、触发终态作业 TTL 清理。
+ * 每 IP 活跃与日配额）、上传目录归属校验。
  */
 import { NextResponse } from 'next/server'
 import { createHash } from 'node:crypto'
@@ -10,7 +10,7 @@ import { createJobSnapshot, enqueueJob, getJobSnapshot, makeReporter, setJobRunn
 import { runPipeline } from '@/lib/eval/pipeline'
 import { getOwner } from '@/lib/eval/request-guard'
 import { runWithLlmOverride, sanitizeLlmOverride } from '@/lib/eval/llm-provider'
-import { checkJobQuota, quotaResponse, scheduleJobTtlCleanup, QuotaError } from '@/lib/eval/gatekeeper'
+import { checkJobQuota, quotaResponse, QuotaError } from '@/lib/eval/gatekeeper'
 import { isUploadId, uploadOwnedBy } from '@/lib/eval/upload-owner'
 import { isYearSpan } from '@/lib/eval/construct-range'
 import { MAX_PDB_UNLIMITED, type BlastGroup, type EvaluationOptions, type InputMode } from '@/lib/eval/types'
@@ -205,8 +205,6 @@ export async function POST(req: Request) {
     },
   })
 
-  // 惰性触发终态作业 TTL 清理（fire-and-forget）
-  scheduleJobTtlCleanup()
 
   // v2.40：登记指纹 → 本作业活跃期间同靶点重复提交直接接上
   rememberDedup(owner.key, dedupFp, job.id)

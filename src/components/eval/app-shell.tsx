@@ -3,6 +3,7 @@
 import { useTheme } from 'next-themes'
 import {
   ArrowLeft,
+  Database,
   Github,
   History,
   Moon,
@@ -86,6 +87,7 @@ export interface AppHeaderProps {
   onHome: () => void
   canGoHome: boolean
   onOpenLlmConfig: () => void
+  onOpenKb?: () => void
   engineIsBuiltin?: boolean
   /** idle 视图才显示的新建态 */
   isIdle: boolean
@@ -93,13 +95,14 @@ export interface AppHeaderProps {
 
 /**
  * 顶部应用栏（全断点）：玻璃拟态画布 + 渐变发丝线底边；
- * 品牌 + 返回 + 历史评估 / LLM 引擎 / GitHub / 主题切换。
+ * 品牌 + 返回 + 知识库问答 / LLM 引擎 / 历史评估 / GitHub / 主题切换。
  */
 export function AppHeader({
   onOpenHistory,
   onHome,
   canGoHome,
   onOpenLlmConfig,
+  onOpenKb,
   engineIsBuiltin = true,
   isIdle,
 }: AppHeaderProps) {
@@ -121,8 +124,20 @@ export function AppHeader({
       <BrandMark onClick={onHome} canHome={canGoHome} compact={!isIdle} />
       <span className="mx-1 hidden h-4 w-px bg-border md:block" aria-hidden />
 
-      {/* 右侧功能组：历史评估 · LLM 引擎 · GitHub · 主题 */}
+      {/* 右侧功能组：知识库问答 · LLM 引擎 · 历史评估 · GitHub · 主题 */}
       <div className="ml-auto flex items-center gap-0.5 sm:gap-1">
+        {onOpenKb && (
+          <button
+            type="button"
+            onClick={onOpenKb}
+            aria-label="靶点知识库问答"
+            title="靶点知识库问答"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium text-muted-foreground outline-none transition-all duration-200 hover:bg-accent hover:text-foreground active:scale-[0.97] focus-visible:ring-[3px] focus-visible:ring-ring/30 sm:px-2.5"
+          >
+            <Database className="size-4 shrink-0 text-primary/85" aria-hidden />
+            <span className="hidden sm:inline">知识库</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenLlmConfig}

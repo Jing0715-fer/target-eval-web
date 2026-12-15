@@ -5,6 +5,7 @@
  * 内存策略：分批处理，详情立即映射为精简 PdbEntry 后丢弃原始 JSON。
  */
 import type { PdbEntry, PdbsResult } from './types'
+import { saveRawSnapshot } from '@/lib/kb/raw-lake'
 
 const SEARCH_URL = 'https://search.rcsb.org/rcsbsearch/v2/query'
 const DATA_URL = 'https://data.rcsb.org/rest/v1/core/entry'
@@ -336,6 +337,231 @@ export interface FetchPdbEntriesOpts {
   priorEntries?: PdbEntry[]
 }
 
+
+// ─── P1：富字段 GraphQL 批量拉取（表达宿主/突变/结晶条件/电镜/质量/组装体/配体描述符）───
+
+interface RichGqlEntryNode {
+  rcsb_id?: string
+  exptl?: Array<{ method?: string }>
+  rcsb_entry_info?: { resolution_combined?: number[]; experimental_method?: string[] }
+  rcsb_entry_container_identifiers?: { entry_id?: string; emdb_ids?: string[] }
+  struct?: { title?: string }
+  rcsb_accession_info?: { initial_release_date?: string }
+  citation?: Array<{
+    id?: string
+    rcsb_is_primary?: string
+    pdbx_database_id_PubMed?: number | string
+    pdbx_database_id_DOI?: string
+    rcsb_journal_abbrev?: string
+  }>
+  refine?: Array<{ ls_R_factor_R_work?: number | null; ls_R_factor_R_free?: number | null }>
+  exptl_crystal_grow?: Array<{ method?: string; pH?: number | null; temp?: number | null; pdbx_details?: string }>
+  em_experiment?: { aggregation_state?: string; reconstruction_method?: string }
+  em_3d_reconstruction?: Array<{ resolution?: number | null; num_particles?: number | null }>
+  polymer_entities?: Array<{
+    rcsb_polymer_entity?: { pdbx_mutation?: string; pdbx_description?: string }
+    rcsb_entity_source_organism?: Array<{ ncbi_scientific_name?: string }>
+    rcsb_entity_host_organism?: Array<{ ncbi_scientific_name?: string; ncbi_common_name?: string }>
+  }>
+  nonpolymer_entities?: Array<{
+    rcsb_nonpolymer_entity_container_identifiers?: { auth_asym_ids?: string[] }
+    nonpolymer_comp?: {
+      rcsb_id?: string
+      chem_comp?: { name?: string; formula?: string; formula_weight?: number | null }
+      rcsb_chem_comp_descriptor?: { SMILES?: string; InChIKey?: string }
+    }
+  }>
+  assemblies?: Array<{
+    pdbx_struct_assembly?: { oligomeric_details?: string }
+    rcsb_struct_symmetry?: Array<{ symbol?: string; stoichiometry?: string[] }>
+  }>
+}
+
+const RICH_ENTRY_QUERY = `query($ids:[String!]!){
+  entries(entry_ids:$ids){
+    rcsb_id
+    rcsb_entry_container_identifiers { entry_id emdb_ids }
+    exptl { method }
+    rcsb_entry_info { resolution_combined experimental_method }
+    struct { title }
+    rcsb_accession_info { initial_release_date }
+    citation { id rcsb_is_primary pdbx_database_id_PubMed pdbx_database_id_DOI rcsb_journal_abbrev }
+    refine { ls_R_factor_R_work ls_R_factor_R_free }
+    exptl_crystal_grow { method pH temp pdbx_details }
+    em_experiment { aggregation_state reconstruction_method }
+    em_3d_reconstruction { resolution num_particles }
+    polymer_entities {
+      rcsb_polymer_entity { pdbx_mutation pdbx_description }
+      rcsb_entity_source_organism { ncbi_scientific_name }
+      rcsb_entity_host_organism { ncbi_scientific_name ncbi_common_name }
+    }
+    nonpolymer_entities {
+      rcsb_nonpolymer_entity_container_identifiers { auth_asym_ids }
+      nonpolymer_comp {
+        rcsb_id
+        chem_comp { name formula formula_weight }
+        rcsb_chem_comp_descriptor { SMILES InChIKey }
+      }
+    }
+    assemblies {
+      pdbx_struct_assembly { oligomeric_details }
+      rcsb_struct_symmetry { symbol stoichiometry }
+    }
+  }
+}`
+
+function parseRichGqlNode(e: RichGqlEntryNode): PdbEntry | null {
+  const entryId = String(e.rcsb_id ?? e.rcsb_entry_container_identifiers?.entry_id ?? '').toUpperCase()
+  if (!/^[0-9A-Z]{4}$/.test(entryId)) return null
+  const method = e.exptl?.[0]?.method ?? e.rcsb_entry_info?.experimental_method?.[0] ?? ''
+  const resArr = e.rcsb_entry_info?.resolution_combined ?? []
+  const resolution = typeof resArr[0] === 'number' ? resArr[0] : null
+  const primary = (e.citation ?? []).find(c => c.rcsb_is_primary === 'Y' || c.id === 'primary') ?? (e.citation ?? [])[0]
+  const organisms = [...new Set(
+    (e.polymer_entities ?? [])
+      .flatMap(pe => pe.rcsb_entity_source_organism ?? [])
+      .map(o => o.ncbi_scientific_name ?? '')
+      .filter(Boolean),
+  )].slice(0, 6)
+  const hostOrganisms = [...new Set(
+    (e.polymer_entities ?? [])
+      .flatMap(pe => pe.rcsb_entity_host_organism ?? [])
+      .map(o => o.ncbi_scientific_name || o.ncbi_common_name || '')
+      .filter(Boolean),
+  )].slice(0, 6)
+  const mutations = [...new Set(
+    (e.polymer_entities ?? [])
+      .map(pe => (pe.rcsb_polymer_entity?.pdbx_mutation ?? '').trim())
+      .filter(m => m && !/^(none|no|n\/a|-)$/i.test(m)),
+  )].slice(0, 12)
+
+  const grow = e.exptl_crystal_grow?.[0]
+  const crystallization = grow && (grow.method || grow.pH != null || grow.temp != null || grow.pdbx_details)
+    ? {
+        method: grow.method || undefined,
+        pH: typeof grow.pH === 'number' ? grow.pH : null,
+        temp: typeof grow.temp === 'number' ? grow.temp : null,
+        details: grow.pdbx_details ? grow.pdbx_details.slice(0, 500) : undefined,
+      }
+    : undefined
+
+  const emdbIds = (e.rcsb_entry_container_identifiers?.emdb_ids ?? []).filter(Boolean)
+  const recon = e.em_3d_reconstruction?.[0]
+  const emInfo = (emdbIds.length || e.em_experiment?.aggregation_state || e.em_experiment?.reconstruction_method || recon?.num_particles != null)
+    ? {
+        emdbIds: emdbIds.length ? emdbIds : undefined,
+        aggregationState: e.em_experiment?.aggregation_state || undefined,
+        reconstructionMethod: e.em_experiment?.reconstruction_method || undefined,
+        numParticles: typeof recon?.num_particles === 'number' ? recon.num_particles : null,
+      }
+    : undefined
+
+  const ref = e.refine?.[0]
+  const quality = ref && (typeof ref.ls_R_factor_R_work === 'number' || typeof ref.ls_R_factor_R_free === 'number')
+    ? {
+        rWork: typeof ref.ls_R_factor_R_work === 'number' ? ref.ls_R_factor_R_work : null,
+        rFree: typeof ref.ls_R_factor_R_free === 'number' ? ref.ls_R_factor_R_free : null,
+      }
+    : undefined
+
+  const assemblies: NonNullable<PdbEntry['assemblies']> = []
+  for (const a of (e.assemblies ?? []).slice(0, 4)) {
+    const sym = a.rcsb_struct_symmetry?.[0]
+    const olig = a.pdbx_struct_assembly?.oligomeric_details
+    if (sym?.symbol || sym?.stoichiometry?.length || olig) {
+      assemblies.push({
+        stoichiometry: sym?.stoichiometry?.length ? sym.stoichiometry : undefined,
+        symmetry: sym?.symbol || undefined,
+        oligomericDetails: olig || undefined,
+      })
+    }
+  }
+
+  const ligandsSet = new Set<string>()
+  const ligandDetailsMap = new Map<string, NonNullable<PdbEntry['ligandDetails']>[number]>()
+  for (const np of e.nonpolymer_entities ?? []) {
+    const cid = String(np.nonpolymer_comp?.rcsb_id ?? '').toUpperCase()
+    if (!cid || LIGAND_JUNK.has(cid)) continue
+    const name = String(np.nonpolymer_comp?.chem_comp?.name ?? '').trim()
+    ligandsSet.add(name ? `${cid} (${name.slice(0, 40)})` : cid)
+    if (!ligandDetailsMap.has(cid)) {
+      ligandDetailsMap.set(cid, {
+        compId: cid,
+        name: name || undefined,
+        formula: np.nonpolymer_comp?.chem_comp?.formula || undefined,
+        molecularWeight: typeof np.nonpolymer_comp?.chem_comp?.formula_weight === 'number'
+          ? np.nonpolymer_comp.chem_comp.formula_weight : null,
+        smiles: np.nonpolymer_comp?.rcsb_chem_comp_descriptor?.SMILES || undefined,
+        inchiKey: np.nonpolymer_comp?.rcsb_chem_comp_descriptor?.InChIKey || undefined,
+        chains: np.rcsb_nonpolymer_entity_container_identifiers?.auth_asym_ids?.filter(Boolean),
+      })
+    }
+  }
+
+  const isXray = /x-ray/i.test(method)
+  const isCryoem = /electron microscopy|cryo/i.test(method)
+  const isNmr = /nmr|nuclear magnetic/i.test(method)
+
+  return {
+    pdbId: entryId,
+    method,
+    resolution,
+    title: e.struct?.title ?? '',
+    releaseDate: (e.rcsb_accession_info?.initial_release_date ?? '').slice(0, 10),
+    ligands: [...ligandsSet].slice(0, 12),
+    journal: primary?.rcsb_journal_abbrev ?? '',
+    doi: primary?.pdbx_database_id_DOI ?? '',
+    pubmedId: primary?.pdbx_database_id_PubMed != null ? String(primary.pdbx_database_id_PubMed) : '',
+    organisms,
+    isXray,
+    isCryoem,
+    isNmr,
+    hostOrganisms: hostOrganisms.length ? hostOrganisms : undefined,
+    mutations: mutations.length ? mutations : undefined,
+    crystallization,
+    emInfo,
+    quality,
+    assemblies: assemblies.length ? assemblies : undefined,
+    ligandDetails: ligandDetailsMap.size ? [...ligandDetailsMap.values()] : undefined,
+  }
+}
+
+/** 批量拉取富字段 PDB 详情（每批 ≤25 条，一次请求涵盖宿主/突变/结晶/电镜/质量/配体） */
+export async function fetchRichEntriesChunk(
+  pdbIds: string[],
+  signal?: AbortSignal,
+): Promise<Map<string, PdbEntry>> {
+  const out = new Map<string, PdbEntry>()
+  const ids = [...new Set(pdbIds.map(i => i.toUpperCase()).filter(i => /^[0-9A-Z]{4}$/.test(i)))]
+  if (!ids.length || signal?.aborted) return out
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 20_000)
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    const res = await fetch(GRAPHQL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: RICH_ENTRY_QUERY, variables: { ids } }),
+      signal: controller.signal,
+    })
+    if (!res.ok) return out
+    const data = (await res.json()) as { data?: { entries?: RichGqlEntryNode[] } }
+    for (const node of data.data?.entries ?? []) {
+      const parsed = parseRichGqlNode(node)
+      if (!parsed) continue
+      out.set(parsed.pdbId, parsed)
+      void saveRawSnapshot('rcsb_entry', parsed.pdbId, node)
+    }
+  } catch {
+    /* 失败时由调用方回落单条 REST */
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+  return out
+}
+
 export async function fetchPdbEntries(
   ids: string[],
   maxDetail: number,
@@ -348,17 +574,38 @@ export async function fetchPdbEntries(
   const priorEntries = opts.priorEntries ?? []
   const doneSet = new Set((opts.completedIds ?? []).map(x => x.toUpperCase()))
   const entries: PdbEntry[] = [...priorEntries]
-  const CONCURRENCY = 5
-  let next = 0
-  let done = 0
+  // P1：优先按 25 条/批走富字段 GraphQL（单次拿全表达宿主/突变/结晶/电镜/质量/配体），
+  // GraphQL 缺失或失败的条目自动回落单条 REST 兜底，并兼容分段 deadline 预算。
+  const GQL_CHUNK = 25
+  const pendingIds = detailIds.filter(id => !doneSet.has(id.toUpperCase()))
+  let done = detailIds.length - pendingIds.length
+  let hitDeadline = false
+  const needLigandBackfill: PdbEntry[] = []
 
-  async function worker() {
-    while (next < detailIds.length && !signal?.aborted) {
-      // v2.6 分段预算：到点停止拉取（已完成的 entries 增量保存，下一段续跑）
-      if (opts.deadline != null && opts.deadline > 0 && Date.now() > opts.deadline) return
-      const i = next++
-      const pdbId = detailIds[i]
-      if (doneSet.has(pdbId.toUpperCase())) { done++; continue }
+  for (let i = 0; i < pendingIds.length && !signal?.aborted; i += GQL_CHUNK) {
+    if (opts.deadline != null && opts.deadline > 0 && Date.now() > opts.deadline) {
+      hitDeadline = true
+      break
+    }
+    const chunk = pendingIds.slice(i, i + GQL_CHUNK)
+    const richMap = await fetchRichEntriesChunk(chunk, signal)
+    const missing: string[] = []
+    for (const pdbId of chunk) {
+      const rich = richMap.get(pdbId.toUpperCase())
+      if (rich) {
+        entries.push(rich)
+        done++
+      } else {
+        missing.push(pdbId)
+      }
+    }
+    // GraphQL 漏掉或整批失败的条目回落单条 REST
+    for (const pdbId of missing) {
+      if (signal?.aborted) break
+      if (opts.deadline != null && opts.deadline > 0 && Date.now() > opts.deadline) {
+        hitDeadline = true
+        break
+      }
       const d = await fetchEntryDetail(pdbId, signal)
       done++
       if (d) {
@@ -375,7 +622,7 @@ export async function fetchPdbEntries(
         const isXray = /x-ray/i.test(method)
         const isCryoem = /electron microscopy|cryo/i.test(method)
         const isNmr = /nmr|nuclear magnetic/i.test(method)
-        entries.push({
+        const fallbackEntry: PdbEntry = {
           pdbId: entryId,
           method,
           resolution,
@@ -387,19 +634,22 @@ export async function fetchPdbEntries(
           pubmedId: cit.pdbx_database_id_PubMed != null ? String(cit.pdbx_database_id_PubMed) : '',
           organisms,
           isXray, isCryoem, isNmr,
-        })
-      }
-      if (onProgress) {
-        try { onProgress(done, detailIds.length) } catch { /* ignore */ }
+        }
+        entries.push(fallbackEntry)
+        needLigandBackfill.push(fallbackEntry)
+        void saveRawSnapshot('rcsb_entry', entryId, d)
       }
     }
+    if (onProgress) {
+      try { onProgress(done, detailIds.length) } catch { /* ignore */ }
+    }
+    if (hitDeadline) break
   }
 
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, detailIds.length) }, () => worker()))
   if (signal?.aborted) return { entries: [], totalFound: total }
 
   // v2.6 分段预算：未拉完 → 增量返回（partial；排序与配体回填在完成段统一做）
-  const finishedAll = doneSet.size + done >= detailIds.length
+  const finishedAll = !hitDeadline && done >= detailIds.length
   if (!finishedAll) {
     return { entries, totalFound: total, partial: true }
   }
@@ -412,10 +662,10 @@ export async function fetchPdbEntries(
     return a.resolution - b.resolution
   })
 
-  // 配体批量回填（只对已拉到的 entries）
-  if (entries.length > 0) {
-    const ligandsMap = await fetchPdbLigandsBatch(entries.map(e => e.pdbId), signal)
-    for (const e of entries) {
+  // 仅对 REST 回落条目补拉配体（GraphQL 通道已一次性带回完整配体）
+  if (needLigandBackfill.length > 0) {
+    const ligandsMap = await fetchPdbLigandsBatch(needLigandBackfill.map(e => e.pdbId), signal)
+    for (const e of needLigandBackfill) {
       const l = ligandsMap.get(e.pdbId)
       if (l) e.ligands = l.split(';').map(s => s.trim()).filter(Boolean)
     }

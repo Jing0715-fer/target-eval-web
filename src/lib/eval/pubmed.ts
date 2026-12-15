@@ -4,6 +4,7 @@
  * 内存策略：esearch retmax 20、efetch 每批 20 条、摘要截断 400 字。
  */
 import type { LiteratureItem } from './types'
+import { saveRawSnapshot } from '@/lib/kb/raw-lake'
 
 const EUTILS = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils'
 
@@ -104,9 +105,57 @@ function parseArticle(xml: string): LiteratureItem | null {
       const text = decodeEntities(mm[2].replace(/<[^>]+>/g, '').trim())
       parts.push(mm[1] ? `${mm[1]}: ${text}` : text)
     }
-    abstractExcerpt = parts.join(' ').slice(0, 400)
+    const fullText = parts.join(' ').trim()
+    abstractExcerpt = fullText.slice(0, 400)
+    // 提取作者、MeSH 主题词、关键词与 PMC ID（供知识库全量检索）
+    const authors: string[] = []
+    const authorRe = /<Author[^>]*>([\s\S]*?)<\/Author>/g
+    let am: RegExpExecArray | null
+    while ((am = authorRe.exec(xml))) {
+      const last = decodeEntities(am[1].match(/<LastName[^>]*>([\s\S]*?)<\/LastName>/)?.[1]?.trim() ?? '')
+      const init = decodeEntities(am[1].match(/<Initials[^>]*>([\s\S]*?)<\/Initials>/)?.[1]?.trim() ?? '')
+      const collective = decodeEntities(am[1].match(/<CollectiveName[^>]*>([\s\S]*?)<\/CollectiveName>/)?.[1]?.trim() ?? '')
+      const name = last ? (init ? `${last} ${init}` : last) : collective
+      if (name) authors.push(name)
+      if (authors.length >= 25) break
+    }
+    const meshTerms: string[] = []
+    const meshRe = /<DescriptorName[^>]*>([\s\S]*?)<\/DescriptorName>/g
+    let mm2: RegExpExecArray | null
+    while ((mm2 = meshRe.exec(xml))) {
+      const term = decodeEntities(mm2[1].replace(/<[^>]+>/g, '').trim())
+      if (term && !meshTerms.includes(term)) meshTerms.push(term)
+      if (meshTerms.length >= 30) break
+    }
+    const keywords: string[] = []
+    const kwRe = /<Keyword[^>]*>([\s\S]*?)<\/Keyword>/g
+    let km: RegExpExecArray | null
+    while ((km = kwRe.exec(xml))) {
+      const kw = decodeEntities(km[1].replace(/<[^>]+>/g, '').trim())
+      if (kw && !keywords.includes(kw)) keywords.push(kw)
+      if (keywords.length >= 30) break
+    }
+    const pmcid = xml.match(/<ArticleId[^>]*IdType="pmc"[^>]*>([\s\S]*?)<\/ArticleId>/)?.[1]?.trim() || undefined
+    const item: LiteratureItem = {
+      pmid,
+      title,
+      journal,
+      year,
+      doi,
+      abstractExcerpt,
+      abstractFull: fullText || undefined,
+      authors: authors.length ? authors : undefined,
+      meshTerms: meshTerms.length ? meshTerms : undefined,
+      keywords: keywords.length ? keywords : undefined,
+      pmcid,
+    }
+    void saveRawSnapshot('pubmed', pmid, item)
+    return item
   }
-  return { pmid, title, journal, year, doi, abstractExcerpt }
+  const pmcid = xml.match(/<ArticleId[^>]*IdType="pmc"[^>]*>([\s\S]*?)<\/ArticleId>/)?.[1]?.trim() || undefined
+  const item: LiteratureItem = { pmid, title, journal, year, doi, abstractExcerpt, pmcid }
+  void saveRawSnapshot('pubmed', pmid, item)
+  return item
 }
 
 /** 构造靶点结构生物学文献检索式 */

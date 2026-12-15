@@ -26,6 +26,7 @@ model EvaluationJob {
   error       String?
   ownerKey    String? // 创建者归属键（来源 IP 的 SHA-256 前 24 位；null=升级前历史记录）
   ownerMask   String? // 创建者来源 IP 掩码（如 203.0.113.*，仅排障展示）
+  pinned      Boolean       @default(false) // 归档/永久保留（true 时豁免 TTL 自动清理）
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
   assets      ReportAsset[]
@@ -79,6 +80,7 @@ model BatchReport {
   error     String? // 生成失败原因（status=error 时）
   ownerKey  String? // 创建者归属键（与 EvaluationJob 一致）
   ownerMask String? // 创建者来源 IP 掩码
+  pinned    Boolean  @default(false) // 归档/永久保留（true 时豁免 TTL 自动清理）
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -109,6 +111,7 @@ model HtDashboard {
   ownerMask String? // 创建者来源 IP 掩码
   // v2.36：原始 Excel 行快照 JSON（汇总报告「原表内容」列 — [{label, text}]，序列折叠）
   excelRows String?
+  pinned    Boolean  @default(false) // 归档/永久保留（true 时豁免 TTL 自动清理）
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -131,5 +134,200 @@ model ImportedReport {
 
   @@index([createdAt])
   @@index([ownerKey, createdAt])
+  @@index([contentSha])
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// P2 独立结构生物学知识库（实体导向，脱离 EvaluationJob 30 天 TTL 生命周期）
+// ═══════════════════════════════════════════════════════════════════════════════
+
+model KbTarget {
+  id                  String   @id // 规范主键：UniProt accession（无 UniProt 时为 seq:<sha16>）
+  uniprotId           String?  @unique
+  entryName           String?
+  proteinName         String
+  geneNamesJson       String?  // JSON: string[]
+  organism            String?
+  sequenceLength      Int?
+  sequence            String?
+  functionText        String?  // 完整未截断功能注释
+  subunitText         String?  // 完整未截断亚基注释
+  tissueSpecificity   String?
+  subcellularJson     String?  // JSON: string[]
+  featuresJson        String?  // JSON: UniprotFeature[]（含糖基化/突变/临床变异等）
+  diseasesJson        String?  // JSON: Disease[]
+  catalyticJson       String?  // JSON: { activities, cofactors }
+  ptmNotesJson        String?  // JSON: string[]
+  isoformsJson        String?  // JSON: Isoform[]
+  crossRefsJson       String?  // JSON: Record<db, ids[]>（ChEMBL/DrugBank/Pfam/InterPro/GO…）
+  oligomerJson        String?  // JSON: OligomerAnalysis
+  mwAugmentJson       String?  // JSON: MwAugmentAnalysis
+  afSummaryJson       String?  // JSON: AlphafoldSummaryInfo / EsmfoldSummaryInfo
+  rawLakePath         String?  // db/kb/raw/uniprot/{id}.json.gz
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  structures          KbTargetStructure[]
+  literatures         KbTargetLiterature[]
+  notes               KbProjectNote[]
+  chunks              KbChunk[]
+
+  @@index([proteinName])
+  @@index([updatedAt])
+}
+
+model KbStructure {
+  pdbId               String   @id
+  method              String?
+  resolution          Float?
+  title               String?
+  releaseDate         String?
+  journal             String?
+  doi                 String?
+  pubmedId            String?
+  rWork               Float?
+  rFree               Float?
+  sourceOrganismsJson String?  // JSON: string[]
+  hostOrganismsJson   String?  // JSON: string[]（表达宿主：E. coli / Sf9 / HEK293…）
+  mutationsJson       String?  // JSON: string[]（构建突变）
+  crystallizationJson String?  // JSON: { method, pH, temp, details }
+  emInfoJson          String?  // JSON: { emdbIds, aggregationState, reconstructionMethod, numParticles }
+  assembliesJson      String?  // JSON: Assembly[]
+  rawLakePath         String?  // db/kb/raw/rcsb_entry/{pdbId}.json.gz
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  targets             KbTargetStructure[]
+  ligands             KbStructureLigand[]
+
+  @@index([method, resolution])
+  @@index([pubmedId])
+}
+
+model KbTargetStructure {
+  targetId      String
+  pdbId         String
+  isDirect      Boolean  @default(true) // true=直接结构, false=BLAST 同源命中
+  chainRanges   String?  // 如 "A=695-1022"
+  identity      Float?   // BLAST 同源一致性
+  evalue        Float?
+  queryCoverage Int?
+  queryFrom     Int?
+  queryTo       Int?
+  updatedAt     DateTime @updatedAt
+
+  target        KbTarget    @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  structure     KbStructure @relation(fields: [pdbId], references: [pdbId], onDelete: Cascade)
+
+  @@id([targetId, pdbId])
+  @@index([pdbId])
+}
+
+model KbLigand {
+  compId          String   @id // RCSB CCD ID（或 pubchem:<cid>）
+  name            String?
+  formula         String?
+  molecularWeight Float?
+  smiles          String?
+  inchiKey        String?
+  pubchemCid      String?
+  propertiesJson  String?  // JSON: XLogP/TPSA/HBD/HBA 等计算性质
+  updatedAt       DateTime @updatedAt
+
+  structures      KbStructureLigand[]
+
+  @@index([name])
+  @@index([inchiKey])
+}
+
+model KbStructureLigand {
+  pdbId      String
+  compId     String
+  chainsJson String? // JSON: string[]
+
+  structure  KbStructure @relation(fields: [pdbId], references: [pdbId], onDelete: Cascade)
+  ligand     KbLigand    @relation(fields: [compId], references: [compId], onDelete: Cascade)
+
+  @@id([pdbId, compId])
+  @@index([compId])
+}
+
+model KbLiterature {
+  pmid          String   @id
+  title         String
+  journal       String?
+  year          String?
+  doi           String?
+  pmcid         String?
+  authorsJson   String?  // JSON: string[]
+  abstractFull  String?  // 完整未截断摘要
+  meshTermsJson       String?   // JSON: string[]
+  keywordsJson        String?   // JSON: string[]
+  methodsFull         String?   // PMC 开源全文 Materials & Methods 章节纯文本
+  methodsSectionsJson String?   // JSON: Array<{ heading: string; text: string }>
+  pmcFetchedAt        DateTime? // 最近一次尝试抓取 PMC 全文的时间
+  pmcStatus           String?   // ok | no_methods | not_oa | error
+  rawLakePath         String?   // db/kb/raw/pubmed/{pmid}.json.gz
+  updatedAt     DateTime @updatedAt
+
+  targets       KbTargetLiterature[]
+
+  @@index([year])
+}
+
+model KbTargetLiterature {
+  targetId       String
+  pmid           String
+  fromPdb        Boolean  @default(false)
+  linkedPdbsJson String?  // JSON: string[]
+
+  target         KbTarget     @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  literature     KbLiterature @relation(fields: [pmid], references: [pmid], onDelete: Cascade)
+
+  @@id([targetId, pmid])
+  @@index([pmid])
+}
+
+model KbProjectNote {
+  id                      String   @id @default(cuid())
+  jobId                   String   @unique
+  targetId                String
+  ownerKey                String?
+  goal                    String?
+  scientificQuestionsJson String?  // JSON: string[]
+  experimentalSummary     String?
+  sequenceNotes           String?
+  keyConcernsJson         String?  // JSON: string[]
+  assetsJson              String?  // JSON: ParsedImage[]（含 VLM 读数）
+  reportMarkdown          String?  // 完整评估报告 Markdown
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  target                  KbTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([targetId])
+  @@index([ownerKey])
+}
+
+model KbChunk {
+  id             String   @id // 确定性 ID（<targetId>:<sourceType>:<entityId>:<section>）支持幂等 upsert
+  targetId       String?
+  entityType     String   // target | structure | literature | project_note | report
+  entityId       String   // uniprotId / pdbId / pmid / jobId
+  sourceType     String   // uniprot_profile | uniprot_features | pdb_conditions | pubmed_abstract | eval_table | report_chapter
+  section        String?
+  citationAnchor String   // 如 [UniProt:P00533] / [PDB:8KFX] / [PMID:38123456] / [评估表:jobId]
+  title          String
+  content        String
+  metadataJson   String?  // JSON: 过滤元数据（method/resolution/host/year/uniprotId 等）
+  embeddingJson  String?  // JSON: number[]（配置 Embedding 模型后可选生成）
+  embeddingModel String?
+  contentSha     String
+  updatedAt      DateTime @updatedAt
+
+  target         KbTarget? @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([targetId, sourceType])
+  @@index([entityType, entityId])
   @@index([contentSha])
 }

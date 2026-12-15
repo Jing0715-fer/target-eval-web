@@ -1,0 +1,584 @@
+/**
+ * 知识库混合检索与结构化查询层（P2 — 同步服务 REST API 与 P3 LLM Tool-Calling Agent）。
+ *
+ * 为什么必须「结构化过滤 + 文本/向量混合检索」双轨并行：
+ * - 诸如「查 EGFR 分辨率 <2.0Å、Sf9/HEK293 表达、带抑制剂配体的 PDB」属于精确属性过滤，
+ *   由 queryKbStructures 直接走 SQL + 关联表回答（100% 精确、零幻觉）；
+ * - 诸如「该靶点文献里提到哪些构象变化或稳定化突变策略」属于语义/关键词检索，
+ *   由 searchKbChunks 走 FTS5 BM25 + 可选向量余弦相似度融合排序，并附带严格引用锚点。
+ */
+import { db } from '@/lib/db'
+import { ensureKbSchema } from './schema-init'
+import { computeEmbeddingsIfConfigured } from './ingest'
+import { getRawLakeStats } from './raw-lake'
+import { normalizeHostOrganisms, normalizeMethod, medianOf } from './normalize'
+
+function safeJson<T>(s: string | null | undefined, fallback: T): T {
+  if (!s) return fallback
+  try { return JSON.parse(s) as T } catch { return fallback }
+}
+
+function cosineSim(a: number[], b: number[]): number {
+  if (a.length !== b.length || a.length === 0) return 0
+  let dot = 0, na = 0, nb = 0
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i]
+    na += a[i] * a[i]
+    nb += b[i] * b[i]
+  }
+  return na > 0 && nb > 0 ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0
+}
+
+/** 构造安全的 FTS5 MATCH 查询（剥离特殊操作符，保留中英文词元） */
+function buildFtsQuery(raw: string): string {
+  const tokens = raw
+    .replace(/["'*():^+\-]/g, ' ')
+    .split(/\s+/)
+    .map(t => t.trim())
+    .filter(t => t.length >= 2)
+    .slice(0, 12)
+  if (tokens.length === 0) return ''
+  return tokens.map(t => `"${t}"`).join(' OR ')
+}
+
+export interface KbStructureFilter {
+  targetId?: string
+  method?: string          // xray | cryoem | nmr | 任意子串
+  maxResolution?: number
+  hostOrganism?: string    // 如 coli / Sf9 / HEK / Spodoptera / Homo sapiens
+  ligand?: string          // CCD ID 或名称子串
+  hasMutation?: boolean
+  directOnly?: boolean
+  limit?: number
+}
+
+/** 结构化精确筛选 PDB 结构（带表达宿主、突变、结晶/电镜条件、配体与主引文） */
+export async function queryKbStructures(filter: KbStructureFilter) {
+  await ensureKbSchema()
+  const limit = Math.min(100, Math.max(1, filter.limit ?? 30))
+
+  const links = await db.kbTargetStructure.findMany({
+    where: {
+      ...(filter.targetId ? { targetId: filter.targetId.toUpperCase() } : {}),
+      ...(filter.directOnly ? { isDirect: true } : {}),
+    },
+    include: {
+      structure: {
+        include: {
+          ligands: { include: { ligand: true } },
+        },
+      },
+    },
+    take: 500,
+  })
+
+  const methodNorm = filter.method?.trim().toLowerCase()
+  const hostNorm = filter.hostOrganism?.trim().toLowerCase()
+  const ligNorm = filter.ligand?.trim().toLowerCase()
+
+  const matched = links
+    .map(l => {
+      const s = l.structure
+      const hosts = safeJson<string[]>(s.hostOrganismsJson, [])
+      const mutations = safeJson<string[]>(s.mutationsJson, [])
+      const ligands = s.ligands.map(sl => ({
+        compId: sl.ligand.compId,
+        name: sl.ligand.name,
+        formula: sl.ligand.formula,
+        smiles: sl.ligand.smiles,
+        chains: safeJson<string[]>(sl.chainsJson, []),
+      }))
+      return {
+        targetId: l.targetId,
+        pdbId: s.pdbId,
+        isDirect: l.isDirect,
+        chainRanges: l.chainRanges,
+        identity: l.identity,
+        method: s.method,
+        normalizedMethod: normalizeMethod(s.method),
+        resolution: s.resolution,
+        title: s.title,
+        releaseDate: s.releaseDate,
+        journal: s.journal,
+        pubmedId: s.pubmedId,
+        rWork: s.rWork,
+        rFree: s.rFree,
+        hostOrganisms: hosts,
+        normalizedHosts: normalizeHostOrganisms(hosts),
+        mutations,
+        crystallization: safeJson<Record<string, unknown> | null>(s.crystallizationJson, null),
+        emInfo: safeJson<Record<string, unknown> | null>(s.emInfoJson, null),
+        assemblies: safeJson<Array<Record<string, unknown>>>(s.assembliesJson, []),
+        ligands,
+        citationAnchor: `[PDB:${s.pdbId}]`,
+      }
+    })
+    .filter(item => {
+      if (filter.maxResolution != null && (item.resolution == null || item.resolution > filter.maxResolution)) {
+        return false
+      }
+      if (methodNorm) {
+        const m = (item.method ?? '').toLowerCase()
+        if (methodNorm === 'xray' && !m.includes('x-ray')) return false
+        if (methodNorm === 'cryoem' && !(m.includes('electron') || m.includes('cryo'))) return false
+        if (methodNorm === 'nmr' && !m.includes('nmr')) return false
+        if (!['xray', 'cryoem', 'nmr'].includes(methodNorm) && !m.includes(methodNorm)) return false
+      }
+      if (hostNorm && !item.hostOrganisms.some(h => h.toLowerCase().includes(hostNorm)) && !item.normalizedHosts.some(h => h.toLowerCase().includes(hostNorm))) {
+        return false
+      }
+      if (ligNorm && !item.ligands.some(l =>
+        l.compId.toLowerCase().includes(ligNorm) || (l.name ?? '').toLowerCase().includes(ligNorm),
+      )) {
+        return false
+      }
+      if (filter.hasMutation === true && item.mutations.length === 0) return false
+      if (filter.hasMutation === false && item.mutations.length > 0) return false
+      return true
+    })
+    .sort((a, b) => {
+      if (a.resolution == null && b.resolution == null) return a.pdbId.localeCompare(b.pdbId)
+      if (a.resolution == null) return 1
+      if (b.resolution == null) return -1
+      return a.resolution - b.resolution
+    })
+    .slice(0, limit)
+
+  return { totalMatched: matched.length, items: matched }
+}
+
+/** 按 UniProt ID / 基因名 / 蛋白名检索靶点完整档案 */
+export async function getKbTargetProfile(query: string) {
+  await ensureKbSchema()
+  const q = query.trim()
+  if (!q) return null
+  const upper = q.toUpperCase()
+  const target = await db.kbTarget.findFirst({
+    where: {
+      OR: [
+        { id: upper },
+        { uniprotId: upper },
+        { entryName: { contains: q } },
+        { proteinName: { contains: q } },
+        { geneNamesJson: { contains: q } },
+      ],
+    },
+    include: {
+      _count: { select: { structures: true, literatures: true, notes: true, chunks: true } },
+    },
+  })
+  if (!target) return null
+  return {
+    id: target.id,
+    uniprotId: target.uniprotId,
+    entryName: target.entryName,
+    proteinName: target.proteinName,
+    geneNames: safeJson<string[]>(target.geneNamesJson, []),
+    organism: target.organism,
+    sequenceLength: target.sequenceLength,
+    functionText: target.functionText,
+    subunitText: target.subunitText,
+    tissueSpecificity: target.tissueSpecificity,
+    subcellularLocations: safeJson<string[]>(target.subcellularJson, []),
+    features: safeJson<Array<Record<string, unknown>>>(target.featuresJson, []),
+    diseases: safeJson<Array<Record<string, unknown>>>(target.diseasesJson, []),
+    catalytic: safeJson<Record<string, unknown> | null>(target.catalyticJson, null),
+    ptmNotes: safeJson<string[]>(target.ptmNotesJson, []),
+    isoforms: safeJson<Array<Record<string, unknown>>>(target.isoformsJson, []),
+    crossRefs: safeJson<Record<string, string[]>>(target.crossRefsJson, {}),
+    oligomer: safeJson<Record<string, unknown> | null>(target.oligomerJson, null),
+    mwAugment: safeJson<Record<string, unknown> | null>(target.mwAugmentJson, null),
+    counts: target._count,
+    updatedAt: target.updatedAt.toISOString(),
+  }
+}
+
+export interface KbSearchParams {
+  query: string
+  targetId?: string
+  sourceTypes?: string[]
+  limit?: number
+}
+
+/** 混合检索（FTS5 BM25 + 可选向量余弦融合），返回带精确引用锚点的知识分块 */
+export async function searchKbChunks(params: KbSearchParams) {
+  const { fts5 } = await ensureKbSchema()
+  const limit = Math.min(30, Math.max(1, params.limit ?? 8))
+  const q = params.query.trim()
+  if (!q) return { mode: 'empty', items: [] }
+
+  const candidateScores = new Map<string, { ftsScore: number; vecScore: number }>()
+  let mode = 'like'
+
+  // 1) FTS5 BM25 召回
+  if (fts5) {
+    const ftsQuery = buildFtsQuery(q)
+    if (ftsQuery) {
+      try {
+        const whereParts = [`"KbChunkFts" MATCH ?`]
+        const sqlParams: unknown[] = [ftsQuery]
+        if (params.targetId) {
+          whereParts.push(`"targetId" = ?`)
+          sqlParams.push(params.targetId.toUpperCase())
+        }
+        if (params.sourceTypes?.length) {
+          whereParts.push(`"sourceType" IN (${params.sourceTypes.map(() => '?').join(',')})`)
+          sqlParams.push(...params.sourceTypes)
+        }
+        sqlParams.push(limit * 4)
+        const rows = await db.$queryRawUnsafe<Array<{ chunkId: string; rank: number }>>(
+          `SELECT "chunkId", bm25("KbChunkFts") AS rank FROM "KbChunkFts" WHERE ${whereParts.join(' AND ')} ORDER BY rank LIMIT ?`,
+          ...sqlParams,
+        )
+        mode = 'fts5'
+        rows.forEach((r, idx) => {
+          // RRF 归一化（rank 越小越相关）
+          candidateScores.set(r.chunkId, { ftsScore: 1 / (10 + idx), vecScore: 0 })
+        })
+      } catch {
+        /* FTS 语法异常时回落 LIKE */
+      }
+    }
+  }
+
+  // 2) 若 FTS5 无命中，回落 Prisma LIKE 检索
+  if (candidateScores.size === 0) {
+    const fallbackRows = await db.kbChunk.findMany({
+      where: {
+        ...(params.targetId ? { targetId: params.targetId.toUpperCase() } : {}),
+        ...(params.sourceTypes?.length ? { sourceType: { in: params.sourceTypes } } : {}),
+        OR: [{ title: { contains: q } }, { content: { contains: q } }],
+      },
+      select: { id: true },
+      take: limit * 2,
+    })
+    fallbackRows.forEach((r, idx) => {
+      candidateScores.set(r.id, { ftsScore: 1 / (20 + idx), vecScore: 0 })
+    })
+  }
+
+  // 3) 可选向量召回融合（若配置了 Embedding 且库内存在向量）
+  const qEmbed = await computeEmbeddingsIfConfigured([q])
+  if (qEmbed?.vectors[0]) {
+    const qVec = qEmbed.vectors[0]
+    const embeddedRows = await db.kbChunk.findMany({
+      where: {
+        embeddingJson: { not: null },
+        ...(params.targetId ? { targetId: params.targetId.toUpperCase() } : {}),
+        ...(params.sourceTypes?.length ? { sourceType: { in: params.sourceTypes } } : {}),
+      },
+      select: { id: true, embeddingJson: true },
+      take: 400,
+    })
+    const scored = embeddedRows
+      .map(r => ({ id: r.id, sim: cosineSim(qVec, safeJson<number[]>(r.embeddingJson, [])) }))
+      .filter(x => x.sim > 0.2)
+      .sort((a, b) => b.sim - a.sim)
+      .slice(0, limit * 3)
+    if (scored.length > 0) {
+      mode = mode === 'fts5' ? 'hybrid-fts5-vector' : 'vector'
+      scored.forEach((s, idx) => {
+        const prev = candidateScores.get(s.id) ?? { ftsScore: 0, vecScore: 0 }
+        prev.vecScore = 1 / (10 + idx) + s.sim * 0.1
+        candidateScores.set(s.id, prev)
+      })
+    }
+  }
+
+  const topIds = [...candidateScores.entries()]
+    .sort((a, b) => (b[1].ftsScore + b[1].vecScore) - (a[1].ftsScore + a[1].vecScore))
+    .slice(0, limit)
+    .map(([id]) => id)
+
+  if (topIds.length === 0) return { mode, items: [] }
+
+  const chunks = await db.kbChunk.findMany({
+    where: { id: { in: topIds } },
+  })
+  const byId = new Map(chunks.map(c => [c.id, c]))
+  const items = topIds
+    .map(id => {
+      const c = byId.get(id)
+      if (!c) return null
+      const sc = candidateScores.get(id)!
+      return {
+        id: c.id,
+        targetId: c.targetId,
+        entityType: c.entityType,
+        entityId: c.entityId,
+        sourceType: c.sourceType,
+        section: c.section,
+        citationAnchor: c.citationAnchor,
+        title: c.title,
+        content: c.content,
+        metadata: safeJson<Record<string, unknown>>(c.metadataJson, {}),
+        score: Math.round((sc.ftsScore + sc.vecScore) * 10000) / 10000,
+      }
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+
+  return { mode, items }
+}
+
+/** 获取知识库总览统计（实体计数 + Raw Data Lake 磁盘占用） */
+export async function getKbStats() {
+  const { fts5 } = await ensureKbSchema()
+  const [targets, structures, ligands, literature, methodsLiterature, notes, chunks, embeddedChunks, rawLake] = await Promise.all([
+    db.kbTarget.count(),
+    db.kbStructure.count(),
+    db.kbLigand.count(),
+    db.kbLiterature.count(),
+    db.kbLiterature.count({ where: { pmcStatus: 'ok' } }),
+    db.kbProjectNote.count(),
+    db.kbChunk.count(),
+    db.kbChunk.count({ where: { embeddingJson: { not: null } } }),
+    getRawLakeStats(),
+  ])
+  return {
+    fts5Enabled: fts5,
+    embeddingConfigured: Boolean(process.env.KB_EMBEDDING_BASE_URL && process.env.KB_EMBEDDING_MODEL),
+    counts: { targets, structures, ligands, literature, methodsLiterature, notes, chunks, embeddedChunks },
+    rawLake,
+  }
+}
+
+/** 跨靶点或单靶点结构化聚合统计（按标准表达宿主、方法、分辨率档位、高频配体分组） */
+export async function aggregateKbMetrics(opts: { targetId?: string; directOnly?: boolean } = {}) {
+  await ensureKbSchema()
+  const tid = opts.targetId?.trim().toUpperCase() || undefined
+  const links = await db.kbTargetStructure.findMany({
+    where: {
+      ...(tid ? { targetId: tid } : {}),
+      ...(opts.directOnly ? { isDirect: true } : {}),
+    },
+    include: {
+      structure: {
+        include: {
+          ligands: { include: { ligand: { select: { compId: true, name: true } } } },
+        },
+      },
+    },
+  })
+
+  // 按 pdbId 去重（同一 PDB 可能关联多个靶点）
+  const targetSet = new Set<string>()
+  const pdbMap = new Map<string, (typeof links)[number]['structure']>()
+  for (const l of links) {
+    targetSet.add(l.targetId)
+    if (!pdbMap.has(l.pdbId)) pdbMap.set(l.pdbId, l.structure)
+  }
+
+  const byMethodMap = new Map<string, {
+    count: number
+    resolutions: number[]
+    withLigand: number
+    withMutation: number
+  }>()
+  const byHostMap = new Map<string, {
+    count: number
+    methods: Record<string, number>
+    resolutions: number[]
+    samplePdbs: string[]
+  }>()
+  const resBuckets: Record<string, number> = {
+    '≤1.5Å': 0,
+    '1.5-2.0Å': 0,
+    '2.0-2.5Å': 0,
+    '2.5-3.0Å': 0,
+    '3.0-4.0Å': 0,
+    '>4.0Å': 0,
+    'N/A': 0,
+  }
+  const ligandCounts = new Map<string, { compId: string; name: string | null; count: number }>()
+
+  for (const s of pdbMap.values()) {
+    const m = normalizeMethod(s.method)
+    const hosts = normalizeHostOrganisms(safeJson<string[]>(s.hostOrganismsJson, []))
+    const mutations = safeJson<string[]>(s.mutationsJson, [])
+    const hasLig = s.ligands.length > 0
+    const hasMut = mutations.length > 0
+
+    const mEntry = byMethodMap.get(m) ?? { count: 0, resolutions: [], withLigand: 0, withMutation: 0 }
+    mEntry.count++
+    if (s.resolution != null) mEntry.resolutions.push(s.resolution)
+    if (hasLig) mEntry.withLigand++
+    if (hasMut) mEntry.withMutation++
+    byMethodMap.set(m, mEntry)
+
+    const hostList = hosts.length > 0 ? hosts : ['Unspecified']
+    for (const h of hostList) {
+      const hEntry = byHostMap.get(h) ?? { count: 0, methods: {}, resolutions: [], samplePdbs: [] }
+      hEntry.count++
+      hEntry.methods[m] = (hEntry.methods[m] ?? 0) + 1
+      if (s.resolution != null) hEntry.resolutions.push(s.resolution)
+      if (hEntry.samplePdbs.length < 5) hEntry.samplePdbs.push(s.pdbId)
+      byHostMap.set(h, hEntry)
+    }
+
+    if (s.resolution == null) resBuckets['N/A']++
+    else if (s.resolution <= 1.5) resBuckets['≤1.5Å']++
+    else if (s.resolution <= 2.0) resBuckets['1.5-2.0Å']++
+    else if (s.resolution <= 2.5) resBuckets['2.0-2.5Å']++
+    else if (s.resolution <= 3.0) resBuckets['2.5-3.0Å']++
+    else if (s.resolution <= 4.0) resBuckets['3.0-4.0Å']++
+    else resBuckets['>4.0Å']++
+
+    for (const sl of s.ligands) {
+      const prev = ligandCounts.get(sl.ligand.compId) ?? { compId: sl.ligand.compId, name: sl.ligand.name, count: 0 }
+      prev.count++
+      ligandCounts.set(sl.ligand.compId, prev)
+    }
+  }
+
+  return {
+    scope: tid ?? 'ALL',
+    directOnly: Boolean(opts.directOnly),
+    totalTargets: targetSet.size,
+    totalStructures: pdbMap.size,
+    byMethod: [...byMethodMap.entries()]
+      .map(([method, v]) => ({
+        method,
+        count: v.count,
+        minResolution: v.resolutions.length ? Math.min(...v.resolutions) : null,
+        medianResolution: medianOf(v.resolutions),
+        withLigandCount: v.withLigand,
+        withMutationCount: v.withMutation,
+      }))
+      .sort((a, b) => b.count - a.count),
+    byHost: [...byHostMap.entries()]
+      .map(([host, v]) => ({
+        host,
+        count: v.count,
+        methods: v.methods,
+        minResolution: v.resolutions.length ? Math.min(...v.resolutions) : null,
+        medianResolution: medianOf(v.resolutions),
+        samplePdbs: v.samplePdbs,
+      }))
+      .sort((a, b) => b.count - a.count),
+    resolutionBuckets: resBuckets,
+    topLigands: [...ligandCounts.values()]
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 15),
+  }
+}
+
+/** 多靶点并排结构化对比矩阵（传入 2–10 个 UniProt ID/基因名/蛋白名；为空时默认对比库内结构数最多的前 8 个靶点） */
+export async function compareKbTargets(queries: string[] = []) {
+  await ensureKbSchema()
+  const cleaned = queries.map(q => q.trim()).filter(Boolean).slice(0, 10)
+  const targetIds: string[] = []
+
+  if (cleaned.length > 0) {
+    for (const q of cleaned) {
+      const upper = q.toUpperCase()
+      const hit = await db.kbTarget.findFirst({
+        where: {
+          OR: [
+            { id: upper },
+            { uniprotId: upper },
+            { geneNamesJson: { contains: q } },
+            { proteinName: { contains: q } },
+          ],
+        },
+        select: { id: true },
+      })
+      if (hit && !targetIds.includes(hit.id)) targetIds.push(hit.id)
+    }
+  } else {
+    const topTargets = await db.kbTarget.findMany({
+      orderBy: { updatedAt: 'desc' },
+      take: 8,
+      select: { id: true },
+    })
+    targetIds.push(...topTargets.map(t => t.id))
+  }
+
+  if (targetIds.length === 0) return { targets: [] }
+
+  const rows = await db.kbTarget.findMany({
+    where: { id: { in: targetIds } },
+    include: {
+      structures: {
+        include: {
+          structure: {
+            include: {
+              ligands: { include: { ligand: { select: { compId: true, name: true } } } },
+            },
+          },
+        },
+      },
+      literatures: {
+        include: {
+          literature: { select: { pmid: true, pmcStatus: true } },
+        },
+      },
+    },
+  })
+
+  const byId = new Map(rows.map(r => [r.id, r]))
+  const targets = targetIds
+    .map(id => byId.get(id))
+    .filter((r): r is NonNullable<typeof r> => Boolean(r))
+    .map(t => {
+      const direct = t.structures.filter(s => s.isDirect)
+      const homolog = t.structures.filter(s => !s.isDirect)
+      const methods: Record<string, number> = {}
+      const hosts: Record<string, number> = {}
+      const resolutions: number[] = []
+      let mutatedCount = 0
+      let ligandedCount = 0
+      const ligMap = new Map<string, number>()
+
+      for (const link of direct) {
+        const s = link.structure
+        const m = normalizeMethod(s.method)
+        methods[m] = (methods[m] ?? 0) + 1
+        if (s.resolution != null) resolutions.push(s.resolution)
+        for (const h of normalizeHostOrganisms(safeJson<string[]>(s.hostOrganismsJson, []))) {
+          hosts[h] = (hosts[h] ?? 0) + 1
+        }
+        if (safeJson<string[]>(s.mutationsJson, []).length > 0) mutatedCount++
+        if (s.ligands.length > 0) {
+          ligandedCount++
+          for (const sl of s.ligands) {
+            ligMap.set(sl.ligand.compId, (ligMap.get(sl.ligand.compId) ?? 0) + 1)
+          }
+        }
+      }
+
+      const features = safeJson<Array<{ type?: string }>>(t.featuresJson, [])
+      const featureCounts: Record<string, number> = {}
+      for (const f of features) {
+        if (f.type && ['Transmembrane', 'Glycosylation', 'Domain', 'Mutagenesis', 'Disulfide bond'].includes(f.type)) {
+          featureCounts[f.type] = (featureCounts[f.type] ?? 0) + 1
+        }
+      }
+
+      return {
+        targetId: t.id,
+        uniprotId: t.uniprotId,
+        citationAnchor: t.uniprotId ? `[UniProt:${t.uniprotId}]` : `[Target:${t.id}]`,
+        proteinName: t.proteinName,
+        geneNames: safeJson<string[]>(t.geneNamesJson, []),
+        organism: t.organism,
+        sequenceLength: t.sequenceLength,
+        directPdbCount: direct.length,
+        homologPdbCount: homolog.length,
+        methodsBreakdown: methods,
+        bestResolution: resolutions.length ? Math.min(...resolutions) : null,
+        medianResolution: medianOf(resolutions),
+        normalizedHosts: hosts,
+        mutatedStructureCount: mutatedCount,
+        ligandedStructureCount: ligandedCount,
+        topLigands: [...ligMap.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 6)
+          .map(([compId, count]) => ({ compId, count })),
+        literatureCount: t.literatures.length,
+        pmcMethodsCount: t.literatures.filter(l => l.literature.pmcStatus === 'ok').length,
+        keyFeatureCounts: featureCounts,
+      }
+    })
+
+  return { targets }
+}
