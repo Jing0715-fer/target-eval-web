@@ -1,19 +1,34 @@
 /**
- * Genius LIMS 后台定时自动增量同步调度器（Phase 7）。
+ * Genius LIMS 后台定时自动发现与增量同步调度器（Phase 8 升级）。
  * - 配置持久化在 db/genius-sync-schedule.json
- * - 单例定时器防重复启动，每次运行增量同步所有已绑定且未暂停的项目
- * - 当检测到新实验动态/交付报告/阶段推进时自动累加 Project.unreadChanges 提醒用户
+ * - 支持「按人员过滤自动发现并建项」（默认匹配当前登录人及科学家白名单，覆盖研发项目创建人/科学家、服务单参与人/订单运营）
+ * - 默认每 60 分钟自动执行，支持停滞预警天数配置（默认 7 天）
+ * - 检测到新动态、报告、构建体或阶段推进时累加 Project.unreadChanges 提醒用户
  */
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
+import { createProject } from '@/lib/projects/service'
+import {
+  searchGeniusExperimentProjects,
+  searchGeniusServicesPaged,
+  testGeniusConnection,
+  type GeniusConnConfig,
+  type GeniusServiceSummary,
+} from './client'
 import { readGeniusCreds } from './creds'
-import { syncBoundGeniusService } from './matcher'
+import {
+  importOrSyncGeniusExperimentProject,
+  syncBoundGeniusService,
+} from './matcher'
 
 export interface GeniusScheduleConfig {
   enabled: boolean
   intervalMinutes: number
+  autoDiscover: boolean
+  personFilters: string[]
+  staleDaysThreshold: number
   lastRunAt: string | null
   lastSummary: string | null
 }
@@ -22,7 +37,10 @@ const SCHEDULE_FILE = path.join(process.cwd(), 'db', 'genius-sync-schedule.json'
 
 const DEFAULT_CONFIG: GeniusScheduleConfig = {
   enabled: false,
-  intervalMinutes: 120,
+  intervalMinutes: 60,
+  autoDiscover: true,
+  personFilters: [],
+  staleDaysThreshold: 7,
   lastRunAt: null,
   lastSummary: null,
 }
@@ -37,9 +55,15 @@ export async function readGeniusSchedule(): Promise<GeniusScheduleConfig> {
   try {
     const raw = await fs.readFile(SCHEDULE_FILE, 'utf-8')
     const parsed = JSON.parse(raw) as Partial<GeniusScheduleConfig>
+    const filters = Array.isArray(parsed.personFilters)
+      ? parsed.personFilters.map(s => String(s).trim()).filter(Boolean)
+      : []
     return {
       enabled: Boolean(parsed.enabled),
-      intervalMinutes: Math.max(15, Math.min(1440, Number(parsed.intervalMinutes) || 120)),
+      intervalMinutes: Math.max(15, Math.min(1440, Number(parsed.intervalMinutes) || 60)),
+      autoDiscover: parsed.autoDiscover !== false,
+      personFilters: filters,
+      staleDaysThreshold: Math.max(1, Math.min(90, Number(parsed.staleDaysThreshold) || 7)),
       lastRunAt: typeof parsed.lastRunAt === 'string' ? parsed.lastRunAt : null,
       lastSummary: typeof parsed.lastSummary === 'string' ? parsed.lastSummary : null,
     }
@@ -53,31 +77,170 @@ async function writeGeniusSchedule(cfg: GeniusScheduleConfig): Promise<void> {
   await fs.writeFile(SCHEDULE_FILE, JSON.stringify(cfg, null, 2), 'utf-8')
 }
 
+function matchesAnyPerson(haystacks: Array<string | undefined | null>, filters: string[]): boolean {
+  if (filters.length === 0) return false
+  const joined = haystacks.filter(Boolean).join(' ').toLowerCase()
+  if (!joined) return false
+  return filters.some(f => joined.includes(f.toLowerCase()))
+}
+
+/** 按人员广义过滤自动发现 Genius 新增研发项目与服务单，并幂等建项/同步 */
+export async function discoverAndSyncProjectsForPeople(
+  creds: GeniusConnConfig,
+  personFilters: string[],
+): Promise<{
+  discoveredCount: number
+  syncedCount: number
+  milestonesAdded: number
+  deliverablesAdded: number
+  constructsAdded: number
+  jobsLinked: number
+}> {
+  let effectiveFilters = personFilters.map(s => s.trim()).filter(Boolean)
+  if (effectiveFilters.length === 0) {
+    const me = await testGeniusConnection(creds).catch(() => null)
+    if (me?.ok && me.profileName && me.profileName !== 'Genius 用户') {
+      effectiveFilters = [me.profileName]
+    }
+  }
+  if (effectiveFilters.length === 0) {
+    return { discoveredCount: 0, syncedCount: 0, milestonesAdded: 0, deliverablesAdded: 0, constructsAdded: 0, jobsLinked: 0 }
+  }
+
+  // 并行扫描进行中研发项目（前 100 条）与进行中实验服务单（前 100 条）
+  const [epRes, svcRes] = await Promise.all([
+    searchGeniusExperimentProjects(creds, { status: 'active', page: 1, size: 100 }).catch(() => ({ items: [] })),
+    searchGeniusServicesPaged(creds, { status: 'working', page: 1, size: 100, maxPages: 1 }).catch(() => ({ items: [] })),
+  ])
+
+  const matchedEpIds = new Set<string>()
+  const standaloneServices: GeniusServiceSummary[] = []
+
+  // 1) 研发项目直接匹配（创建人 / 科学家名单）
+  for (const ep of epRes.items) {
+    if (matchesAnyPerson([ep.creatorName, ...ep.scientistNames], effectiveFilters)) {
+      matchedEpIds.add(ep.id)
+    }
+  }
+
+  // 2) 服务单广义匹配（owner / orderUsers），归属研发项目的合并到 ep:<id>，否则独立建项
+  for (const svc of svcRes.items) {
+    if (!matchesAnyPerson([svc.owner, ...svc.orderUsers], effectiveFilters)) continue
+    if (svc.experimentProjectId) {
+      matchedEpIds.add(svc.experimentProjectId)
+    } else {
+      standaloneServices.push(svc)
+    }
+  }
+
+  let discoveredCount = 0
+  let syncedCount = 0
+  let milestonesAdded = 0
+  let deliverablesAdded = 0
+  let constructsAdded = 0
+  let jobsLinked = 0
+
+  for (const epId of [...matchedEpIds].slice(0, 15)) {
+    try {
+      const existed = await db.project.findFirst({ where: { geniusServiceId: `ep:${epId}` }, select: { id: true } })
+      const r = await importOrSyncGeniusExperimentProject(creds, epId)
+      if (!existed) discoveredCount++
+      syncedCount++
+      milestonesAdded += r.stats.milestonesAdded
+      deliverablesAdded += r.stats.deliverablesAdded
+      constructsAdded += r.stats.constructsAdded
+      jobsLinked += r.stats.jobsLinked ?? 0
+    } catch {
+      /* 单条失败不阻塞 */
+    }
+  }
+
+  for (const svc of standaloneServices.slice(0, 10)) {
+    try {
+      let projectId = (await db.project.findFirst({ where: { geniusServiceId: svc.serviceId }, select: { id: true } }))?.id
+      if (!projectId) {
+        const created = await createProject({
+          name: `${svc.name}${svc.code && !svc.name.includes(svc.code) ? ` (${svc.code})` : ''}`,
+          clientOrg: svc.customer || undefined,
+          clientContact: svc.contactName || undefined,
+          owner: svc.owner || undefined,
+          stage: svc.suggestedStage,
+          methodGoal: /晶体|x-ray/i.test(svc.name) ? 'X-ray' : 'Cryo-EM',
+          geniusServiceId: svc.serviceId,
+          geniusOrderId: svc.orderId || null,
+          geniusCode: svc.code,
+          summary: `自动发现自 Genius 服务单 ${svc.code}${svc.contractNo ? `（合同 ${svc.contractNo}）` : ''}`,
+        })
+        if (!created) continue
+        projectId = created.id
+        discoveredCount++
+      }
+      const r = await syncBoundGeniusService(projectId, creds, {
+        serviceId: svc.serviceId,
+        orderId: svc.orderId,
+        code: svc.code,
+        name: svc.name,
+        customer: svc.customer,
+        contactName: svc.contactName,
+        owner: svc.owner,
+        status: svc.status,
+      })
+      syncedCount++
+      milestonesAdded += r.stats.milestonesAdded
+      deliverablesAdded += r.stats.deliverablesAdded
+      constructsAdded += r.stats.constructsAdded
+      jobsLinked += r.stats.jobsLinked ?? 0
+    } catch {
+      /* 单条失败不阻塞 */
+    }
+  }
+
+  return { discoveredCount, syncedCount, milestonesAdded, deliverablesAdded, constructsAdded, jobsLinked }
+}
+
 export async function runScheduledGeniusSync(): Promise<{
   ok: boolean
   synced: number
+  discovered: number
   totalBound: number
   newChanges: number
   summary: string
 }> {
   if (g.__geniusAutoSyncRunning) {
-    return { ok: true, synced: 0, totalBound: 0, newChanges: 0, summary: '同步任务正在运行中，已跳过重复触发' }
+    return { ok: true, synced: 0, discovered: 0, totalBound: 0, newChanges: 0, summary: '同步任务正在运行中，已跳过重复触发' }
   }
   g.__geniusAutoSyncRunning = true
   try {
     await ensureKbSchema()
     const creds = await readGeniusCreds()
     if (!creds) {
-      return { ok: false, synced: 0, totalBound: 0, newChanges: 0, summary: '未配置 Genius LIMS 凭据' }
+      return { ok: false, synced: 0, discovered: 0, totalBound: 0, newChanges: 0, summary: '未配置 Genius LIMS 凭据' }
     }
+    const cfg = await readGeniusSchedule()
+
+    let discovered = 0
+    let totalMilestones = 0
+    let totalDeliverables = 0
+    let totalConstructs = 0
+    let totalJobsLinked = 0
+
+    // 1) 若启用按人员自动发现，先发现并同步相关新项目
+    if (cfg.autoDiscover) {
+      const disc = await discoverAndSyncProjectsForPeople(creds, cfg.personFilters)
+      discovered = disc.discoveredCount
+      totalMilestones += disc.milestonesAdded
+      totalDeliverables += disc.deliverablesAdded
+      totalConstructs += disc.constructsAdded
+      totalJobsLinked += disc.jobsLinked
+    }
+
+    // 2) 增量刷新所有已绑定且未暂停的项目
     const bound = await db.project.findMany({
       where: { geniusServiceId: { not: null }, stage: { notIn: ['paused'] } },
       select: { id: true, code: true },
-      take: 30,
+      take: 40,
     })
     let synced = 0
-    let totalMilestones = 0
-    let totalDeliverables = 0
     let totalChanges = 0
     for (const p of bound) {
       try {
@@ -85,17 +248,28 @@ export async function runScheduledGeniusSync(): Promise<{
         synced++
         totalMilestones += res.stats.milestonesAdded
         totalDeliverables += res.stats.deliverablesAdded
-        totalChanges += res.stats.milestonesAdded + res.stats.deliverablesAdded + (res.stats.stageAdvancedTo ? 1 : 0)
+        totalConstructs += res.stats.constructsAdded
+        totalJobsLinked += res.stats.jobsLinked ?? 0
+        totalChanges += res.stats.milestonesAdded + res.stats.deliverablesAdded + res.stats.constructsAdded + (res.stats.stageAdvancedTo ? 1 : 0)
       } catch {
         /* 单个失败不影响其他项目 */
       }
     }
-    const summary = `同步 ${synced}/${bound.length} 个项目：+${totalMilestones} 动态、+${totalDeliverables} 报告`
-    const cfg = await readGeniusSchedule()
+
+    const parts = [
+      discovered > 0 ? `新发现 ${discovered} 个项目` : '',
+      `刷新 ${synced}/${bound.length} 个项目`,
+      totalConstructs > 0 ? `+${totalConstructs} 构建体` : '',
+      `+${totalMilestones} 动态`,
+      `+${totalDeliverables} 交付物`,
+      totalJobsLinked > 0 ? `自动关联 ${totalJobsLinked} 份评估` : '',
+    ].filter(Boolean)
+    const summary = parts.join(' · ')
+
     cfg.lastRunAt = new Date().toISOString()
     cfg.lastSummary = summary
     await writeGeniusSchedule(cfg)
-    return { ok: true, synced, totalBound: bound.length, newChanges: totalChanges, summary }
+    return { ok: true, synced, discovered, totalBound: bound.length, newChanges: totalChanges + discovered, summary }
   } finally {
     g.__geniusAutoSyncRunning = false
   }
@@ -126,13 +300,23 @@ export async function ensureGeniusAutoSyncBooted(): Promise<void> {
 export async function updateGeniusSchedule(patch: {
   enabled?: boolean
   intervalMinutes?: number
+  autoDiscover?: boolean
+  personFilters?: string[]
+  staleDaysThreshold?: number
 }): Promise<GeniusScheduleConfig> {
   const cur = await readGeniusSchedule()
   const next: GeniusScheduleConfig = {
     ...cur,
     ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
     ...(patch.intervalMinutes !== undefined
-      ? { intervalMinutes: Math.max(15, Math.min(1440, Number(patch.intervalMinutes) || 120)) }
+      ? { intervalMinutes: Math.max(15, Math.min(1440, Number(patch.intervalMinutes) || 60)) }
+      : {}),
+    ...(patch.autoDiscover !== undefined ? { autoDiscover: Boolean(patch.autoDiscover) } : {}),
+    ...(patch.personFilters !== undefined
+      ? { personFilters: patch.personFilters.map(s => s.trim()).filter(Boolean) }
+      : {}),
+    ...(patch.staleDaysThreshold !== undefined
+      ? { staleDaysThreshold: Math.max(1, Math.min(90, Number(patch.staleDaysThreshold) || 7)) }
       : {}),
   }
   await writeGeniusSchedule(next)

@@ -266,6 +266,7 @@ const KB_DDL_STATEMENTS: string[] = [
     "status" TEXT NOT NULL DEFAULT 'designing',
     "expressionLevel" TEXT,
     "solubility" TEXT,
+    "sequence" TEXT,
     "notes" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -301,6 +302,7 @@ export function ensureKbSchema(): Promise<{ fts5: boolean }> {
         ['geniusServiceId', 'TEXT'],
         ['geniusOrderId', 'TEXT'],
         ['geniusCode', 'TEXT'],
+        ['geniusMetaJson', 'TEXT'],
         ['geniusLastSyncedAt', 'DATETIME'],
         ['unreadChanges', 'INTEGER NOT NULL DEFAULT 0'],
         ['shareToken', 'TEXT'],
@@ -311,6 +313,12 @@ export function ensureKbSchema(): Promise<{ fts5: boolean }> {
         if (!prjColSet.has(col)) {
           await db.$executeRawUnsafe(`ALTER TABLE "Project" ADD COLUMN "${col}" ${colType}`)
         }
+      }
+      // 自愈补列：ProjectConstruct.sequence（Phase 8）
+      const pcCols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("ProjectConstruct")`)
+      const pcColSet = new Set(pcCols.map(c => String(c.name)))
+      if (!pcColSet.has('sequence')) {
+        await db.$executeRawUnsafe(`ALTER TABLE "ProjectConstruct" ADD COLUMN "sequence" TEXT`)
       }
       let fts5 = false
       try {

@@ -274,7 +274,10 @@ export function GeniusScheduleModal({
   onSynced: (msg: string) => void
 }) {
   const [enabled, setEnabled] = useState(false)
-  const [intervalMinutes, setIntervalMinutes] = useState(120)
+  const [intervalMinutes, setIntervalMinutes] = useState(60)
+  const [autoDiscover, setAutoDiscover] = useState(true)
+  const [personFiltersText, setPersonFiltersText] = useState('')
+  const [staleDaysThreshold, setStaleDaysThreshold] = useState(7)
   const [lastRunAt, setLastRunAt] = useState<string | null>(null)
   const [lastSummary, setLastSummary] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -291,7 +294,11 @@ export function GeniusScheduleModal({
       .then(data => {
         if (data?.ok && data.schedule) {
           setEnabled(Boolean(data.schedule.enabled))
-          setIntervalMinutes(Number(data.schedule.intervalMinutes) || 120)
+          setIntervalMinutes(Number(data.schedule.intervalMinutes) || 60)
+          setAutoDiscover(data.schedule.autoDiscover !== false)
+          const filters: string[] = Array.isArray(data.schedule.personFilters) ? data.schedule.personFilters : []
+          setPersonFiltersText(filters.length > 0 ? filters.join(', ') : (data.defaultPersonName || ''))
+          setStaleDaysThreshold(Number(data.schedule.staleDaysThreshold) || 7)
           setLastRunAt(data.schedule.lastRunAt ?? null)
           setLastSummary(data.schedule.lastSummary ?? null)
         }
@@ -302,17 +309,29 @@ export function GeniusScheduleModal({
 
   if (!open) return null
 
+  function parseFilters(): string[] {
+    return personFiltersText
+      .split(/[,，、;\n]+/)
+      .map(s => s.trim())
+      .filter(Boolean)
+  }
+
   async function handleSave() {
     setSaving(true)
     setError(null)
     try {
+      const personFilters = parseFilters()
       const res = await fetch('/api/genius/schedule', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled, intervalMinutes }),
+        body: JSON.stringify({ enabled, intervalMinutes, autoDiscover, personFilters, staleDaysThreshold }),
       }).then(r => r.json())
       if (res?.ok) {
-        onSynced(enabled ? `已开启 Genius 后台定时同步（每 ${intervalMinutes} 分钟自动增量拉取）` : '已关闭 Genius 后台定时同步')
+        onSynced(
+          enabled
+            ? `已保存 Genius 自动同步策略（每 ${intervalMinutes} 分钟 · ${autoDiscover ? `按人员自动发现：${personFilters.join('、') || '当前登录人'}` : '仅增量刷新'} · 停滞阈值 ${staleDaysThreshold} 天）`
+            : '已保存配置（后台定时同步已关闭）',
+        )
         onClose()
       } else {
         setError(res?.error || '保存失败')
@@ -385,20 +404,60 @@ export function GeniusScheduleModal({
               />
             </label>
 
-            <div>
-              <label className="mb-1 block font-medium">轮询间隔</label>
-              <select
-                value={intervalMinutes}
-                onChange={e => setIntervalMinutes(Number(e.target.value))}
-                className="h-8 w-full rounded-md border border-border bg-background px-2.5 outline-none"
-              >
-                <option value={30}>每 30 分钟</option>
-                <option value={60}>每 1 小时</option>
-                <option value={120}>每 2 小时（推荐）</option>
-                <option value={360}>每 6 小时</option>
-                <option value={720}>每 12 小时</option>
-                <option value={1440}>每天一次</option>
-              </select>
+            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-border bg-muted/30 px-3 py-2.5">
+              <div>
+                <div className="font-medium">按人员自动发现并建项</div>
+                <div className="text-[11px] text-muted-foreground">广义匹配研发项目创建人/科学家、服务单参与人/订单运营，自动拉入本地项目管理</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={autoDiscover}
+                onChange={e => setAutoDiscover(e.target.checked)}
+                className="size-4 accent-primary"
+              />
+            </label>
+
+            {autoDiscover && (
+              <div>
+                <label className="mb-1 block font-medium">人员过滤白名单（逗号/顿号分隔，留空默认当前登录人）</label>
+                <input
+                  value={personFiltersText}
+                  onChange={e => setPersonFiltersText(e.target.value)}
+                  placeholder="例如：李京, 王世甜, 何丹婵"
+                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 outline-none focus:border-primary"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block font-medium">轮询间隔</label>
+                <select
+                  value={intervalMinutes}
+                  onChange={e => setIntervalMinutes(Number(e.target.value))}
+                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 outline-none"
+                >
+                  <option value={30}>每 30 分钟</option>
+                  <option value={60}>每 1 小时（推荐）</option>
+                  <option value={120}>每 2 小时</option>
+                  <option value={360}>每 6 小时</option>
+                  <option value={720}>每 12 小时</option>
+                  <option value={1440}>每天一次</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-medium">停滞预警阈值</label>
+                <select
+                  value={staleDaysThreshold}
+                  onChange={e => setStaleDaysThreshold(Number(e.target.value))}
+                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 outline-none"
+                >
+                  <option value={3}>超 3 天无进展</option>
+                  <option value={7}>超 7 天无进展（推荐）</option>
+                  <option value={14}>超 14 天无进展</option>
+                  <option value={30}>超 30 天无进展</option>
+                </select>
+              </div>
             </div>
 
             {lastRunAt && (

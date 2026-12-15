@@ -3,11 +3,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   CloudDownload,
+  FlaskConical,
   KeyRound,
+  Layers,
   LoaderCircle,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   Users,
   X,
@@ -20,25 +25,77 @@ interface GeniusConfigState {
   maskedToken?: string
   hasCookie?: boolean
   savedAt?: string
+  profileName?: string
+  roleLabel?: string
+  experimentProjectCount?: number
+  serviceCount?: number
+  orderCount?: number
+  leadCount?: number
+}
+
+interface GeniusExperimentProjectItem {
+  id: string
+  code: string
+  name: string
+  projectType: string
+  businessType: string
+  status: string
+  customerOrg: string
+  customerName: string
+  creatorName: string
+  scientistNames: string[]
+  startDate: string
+  endDate: string
+  progressPercent: number
+  experimentCount: number
+  targetCount: number
+  targetResolutionA: number | null
+  primaryTarget: {
+    name: string
+    uniprotId: string
+    proteinType: string
+    expressionSystem: string
+    expressionVector: string
+  } | null
+  updatedAt: string
+  suggestedStage: string
 }
 
 interface GeniusServiceItem {
   serviceId: string
   orderId: string
   code: string
+  contractNo: string
   name: string
+  category: string
   status: string
   customer: string
+  contactName: string
   owner: string
   sampleCount: number
+  nodeCount: number
+  experimentProjectCode: string
+  experimentProjectName: string
   updatedAt: string
   suggestedStage: string
+}
+
+interface GeniusLeadAttachment {
+  id: string
+  fileName: string
+  filePath: string
+  fileSize: number
+  fileExtension: string
+  source: 'lead' | 'feasibility'
+  isEvalForm: boolean
+  uploadedAt: string
 }
 
 interface GeniusLeadItem {
   leadId: string
   organization: string
   contactName: string
+  statusCode: string
   statusName: string
   isWon: boolean
   services: string[]
@@ -46,8 +103,13 @@ interface GeniusLeadItem {
   uniprots: string[]
   feasibilityCount: number
   feasibilityExcerpt: string
+  remark: string
+  attachments: GeniusLeadAttachment[]
+  hasEvalForm: boolean
   updatedAt: string
 }
+
+type SyncTab = 'experiment_projects' | 'services' | 'leads' | 'config'
 
 export function GeniusSyncModal({
   open,
@@ -62,7 +124,7 @@ export function GeniusSyncModal({
   onClose: () => void
   onSynced: (project: unknown, msg: string) => void
 }) {
-  const [tab, setTab] = useState<'services' | 'leads' | 'config'>('services')
+  const [tab, setTab] = useState<SyncTab>('experiment_projects')
   const [cfg, setCfg] = useState<GeniusConfigState>({ configured: false })
   const [baseUrl, setBaseUrl] = useState('')
   const [token, setToken] = useState('')
@@ -70,10 +132,20 @@ export function GeniusSyncModal({
   const [cfgSaving, setCfgSaving] = useState(false)
 
   const [q, setQ] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [projectTypeFilter, setProjectTypeFilter] = useState('all')
+  const [onlyEvalLeads, setOnlyEvalLeads] = useState(false)
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [pages, setPages] = useState(1)
+  const [boundMap, setBoundMap] = useState<Record<string, string>>({})
+
   const [loadingList, setLoadingList] = useState(false)
+  const [expProjects, setExpProjects] = useState<GeniusExperimentProjectItem[]>([])
   const [services, setServices] = useState<GeniusServiceItem[]>([])
   const [leads, setLeads] = useState<GeniusLeadItem[]>([])
   const [syncingId, setSyncingId] = useState<string | null>(null)
+  const [batchSyncing, setBatchSyncing] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   const loadConfig = useCallback(async () => {
@@ -85,12 +157,22 @@ export function GeniusSyncModal({
     }
   }, [])
 
-  const loadList = useCallback(async (type: 'services' | 'leads', keyword = '') => {
+  const loadList = useCallback(async (
+    targetTab: Exclude<SyncTab, 'config'>,
+    opts: { keyword?: string; status?: string; projectType?: string; page?: number } = {},
+  ) => {
     setLoadingList(true)
     setMsg(null)
     try {
-      const qs = new URLSearchParams({ type })
-      if (keyword.trim()) qs.set('q', keyword.trim())
+      const qs = new URLSearchParams({
+        type: targetTab,
+        page: String(opts.page ?? 1),
+        size: '40',
+      })
+      if (opts.keyword?.trim()) qs.set('q', opts.keyword.trim())
+      if (opts.status && opts.status !== 'all') qs.set('status', opts.status)
+      if (opts.projectType && opts.projectType !== 'all') qs.set('projectType', opts.projectType)
+
       const res = await fetch(`/api/genius/sync?${qs.toString()}`).then(r => r.json())
       if (res?.needConfig) {
         setTab('config')
@@ -101,7 +183,13 @@ export function GeniusSyncModal({
         setMsg({ ok: false, text: res?.error || '拉取失败' })
         return
       }
-      if (type === 'leads') setLeads(res.items ?? [])
+      setTotal(Number(res.total) || 0)
+      setPage(Number(res.page) || 1)
+      setPages(Number(res.pages) || 1)
+      setBoundMap((res.boundMap ?? {}) as Record<string, string>)
+
+      if (targetTab === 'experiment_projects') setExpProjects(res.items ?? [])
+      else if (targetTab === 'leads') setLeads(res.items ?? [])
       else setServices(res.items ?? [])
     } catch {
       setMsg({ ok: false, text: '请求 Genius LIMS 接口异常' })
@@ -113,19 +201,14 @@ export function GeniusSyncModal({
   useEffect(() => {
     if (!open) return
     setMsg(null)
-    void loadConfig().then(() => {
-      /* list loads when tab is active and configured */
-    })
+    void loadConfig()
   }, [open, loadConfig])
 
   useEffect(() => {
-    if (!open || !cfg.configured) return
-    if (tab === 'services' && services.length === 0) {
-      void loadList('services', q)
-    } else if (tab === 'leads' && leads.length === 0) {
-      void loadList('leads', q)
-    }
-  }, [open, cfg.configured, tab, services.length, leads.length, loadList, q])
+    if (!open || !cfg.configured || tab === 'config') return
+    void loadList(tab, { keyword: q, status: statusFilter, projectType: projectTypeFilter, page: 1 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, cfg.configured, tab, statusFilter, projectTypeFilter])
 
   if (!open) return null
 
@@ -148,12 +231,17 @@ export function GeniusSyncModal({
         setCfg(res)
         setToken('')
         setCookie('')
+        const summary = [
+          res.experimentProjectCount != null ? `研发项目 ${res.experimentProjectCount}` : '',
+          res.serviceCount != null ? `实验服务 ${res.serviceCount}` : '',
+          res.orderCount != null ? `合同订单 ${res.orderCount}` : '',
+          res.leadCount != null ? `CRM 线索 ${res.leadCount}` : '',
+        ].filter(Boolean).join(' · ')
         setMsg({
           ok: true,
-          text: `连接成功：${res.profileName || 'Genius 用户'}${res.serviceCount != null ? `（可访问约 ${res.serviceCount} 个服务项目）` : ''}，凭据已安全保存至服务端`,
+          text: `连接成功：${res.profileName || 'Genius 用户'}${res.roleLabel ? `（${res.roleLabel}）` : ''}${summary ? ` — ${summary}` : ''}`,
         })
-        setTab('services')
-        void loadList('services', '')
+        setTab('experiment_projects')
       } else {
         setMsg({ ok: false, text: res?.error || '连接测试失败' })
       }
@@ -166,13 +254,64 @@ export function GeniusSyncModal({
     if (!confirm('确认清除服务端保存的 Genius LIMS 凭据？')) return
     await fetch('/api/genius/config', { method: 'DELETE' })
     setCfg({ configured: false })
+    setExpProjects([])
     setServices([])
     setLeads([])
     setMsg({ ok: true, text: '已清除服务端 Genius 凭据' })
   }
 
+  async function handleImportExpProject(ep: GeniusExperimentProjectItem, targetProjectId?: string) {
+    if (syncingId || batchSyncing) return
+    setSyncingId(ep.id)
+    setMsg(null)
+    try {
+      const res = await fetch('/api/genius/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'import_experiment_project',
+          experimentProjectId: ep.id,
+          targetProjectId: targetProjectId || undefined,
+        }),
+      }).then(r => r.json())
+      if (res?.ok && res.project) {
+        const s = res.stats ?? {}
+        const text = `已同步 Genius 研发项目「${ep.code} · ${ep.name}」：+${s.constructsAdded ?? 0} 个靶点构建体、+${s.milestonesAdded ?? 0} 条动态、+${s.deliverablesAdded ?? 0} 份交付物`
+        onSynced(res.project, text)
+        onClose()
+      } else {
+        setMsg({ ok: false, text: res?.error || '同步研发项目失败' })
+      }
+    } finally {
+      setSyncingId(null)
+    }
+  }
+
+  async function handleBatchSyncActive() {
+    if (batchSyncing || syncingId) return
+    setBatchSyncing(true)
+    setMsg(null)
+    try {
+      const res = await fetch('/api/genius/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'batch_sync_experiment_projects', limit: 12 }),
+      }).then(r => r.json())
+      if (res?.ok) {
+        const text = `已批量同步 ${res.synced}/${res.totalTargeted} 个进行中研发项目（+${res.totalConstructs ?? 0} 构建体、+${res.totalMilestones ?? 0} 动态、+${res.totalDeliverables ?? 0} 交付物）`
+        setMsg({ ok: true, text })
+        if (res.project) onSynced(res.project, text)
+        void loadList('experiment_projects', { keyword: q, status: statusFilter, projectType: projectTypeFilter, page })
+      } else {
+        setMsg({ ok: false, text: res?.error || '批量同步失败' })
+      }
+    } finally {
+      setBatchSyncing(false)
+    }
+  }
+
   async function handleImportService(svc: GeniusServiceItem, targetProjectId?: string) {
-    if (syncingId) return
+    if (syncingId || batchSyncing) return
     setSyncingId(svc.serviceId)
     setMsg(null)
     try {
@@ -188,8 +327,8 @@ export function GeniusSyncModal({
       if (res?.ok && res.project) {
         const s = res.stats ?? {}
         const text = targetProjectId
-          ? `已从 Genius 同步「${svc.code}」到当前项目：+${s.milestonesAdded ?? 0} 条实验动态、+${s.deliverablesAdded ?? 0} 份报告`
-          : `已从 Genius 导入新项目「${svc.code} · ${svc.name}」（含 ${s.milestonesAdded ?? 0} 条动态、${s.deliverablesAdded ?? 0} 份报告）`
+          ? `已从 Genius 同步「${svc.code}」到当前项目：+${s.constructsAdded ?? 0} 样品、+${s.milestonesAdded ?? 0} 动态、+${s.deliverablesAdded ?? 0} 交付物`
+          : `已同步 Genius 实验服务「${svc.code} · ${svc.name}」（+${s.constructsAdded ?? 0} 样品、+${s.milestonesAdded ?? 0} 动态、+${s.deliverablesAdded ?? 0} 交付物）`
         onSynced(res.project, text)
         onClose()
       } else {
@@ -201,7 +340,7 @@ export function GeniusSyncModal({
   }
 
   async function handleImportLead(lead: GeniusLeadItem) {
-    if (syncingId) return
+    if (syncingId || batchSyncing) return
     setSyncingId(lead.leadId)
     setMsg(null)
     try {
@@ -221,17 +360,54 @@ export function GeniusSyncModal({
     }
   }
 
+  async function handleLeadEvalForm(lead: GeniusLeadItem, att: GeniusLeadAttachment) {
+    if (syncingId || batchSyncing) return
+    setSyncingId(`eval:${att.filePath}`)
+    setMsg(null)
+    try {
+      const res = await fetch('/api/genius/lead-eval', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lead,
+          filePath: att.filePath,
+          fileName: att.fileName,
+          autoStart: true,
+        }),
+      }).then(r => r.json())
+      if (res?.ok && res.project) {
+        const jobCount = Array.isArray(res.jobIds) ? res.jobIds.length : 0
+        const parsed = res.parsed ?? {}
+        onSynced(
+          res.project,
+          `已从 Genius 拉取评估表《${att.fileName}》（解析出 ${parsed.uniprots?.length ?? 0} 个 UniProt、${parsed.sequenceCount ?? 0} 条序列），已自动创建项目并入队 ${jobCount} 个靶点评估任务`,
+        )
+        onClose()
+      } else {
+        setMsg({ ok: false, text: res?.error || '拉取并解析评估表失败' })
+      }
+    } finally {
+      setSyncingId(null)
+    }
+  }
+
+  function handleSearchSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (tab === 'config') return
+    void loadList(tab, { keyword: q, status: statusFilter, projectType: projectTypeFilter, page: 1 })
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
-      <div className="flex max-h-[86vh] w-full max-w-3xl flex-col rounded-xl border border-border bg-background shadow-2xl">
+      <div className="flex max-h-[88vh] w-full max-w-4xl flex-col rounded-xl border border-border bg-background shadow-2xl">
         {/* 顶栏 */}
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
           <div className="flex items-center gap-2">
             <CloudDownload className="size-4 text-primary" />
             <div>
-              <h3 className="text-sm font-semibold">从 Genius LIMS 拉取项目与实验数据</h3>
+              <h3 className="text-sm font-semibold">从 Genius LIMS 同步项目与实验数据</h3>
               <p className="text-[11px] text-muted-foreground">
-                只读拉取 Genius 服务工作流、样品准备、实验动态与交付报告，以及 CRM 客户线索
+                直连 Genius 研发项目（含靶点/UniProt/载体/序列）、实验服务单（节点/样品/动态/报告）与全量 CRM 线索
               </p>
             </div>
           </div>
@@ -245,237 +421,449 @@ export function GeniusSyncModal({
         </div>
 
         {/* 子标签 */}
-        <div className="flex items-center gap-1 border-b border-border bg-muted/20 px-5 py-2">
+        <div className="flex flex-wrap items-center gap-1 border-b border-border bg-muted/20 px-5 py-2">
           {([
-            ['services', 'Genius 服务 / 项目', CloudDownload],
-            ['leads', 'CRM 客户线索与评估', Users],
-            ['config', cfg.configured ? '连接配置（已就绪）' : '连接配置（未配置）', KeyRound],
+            ['experiment_projects', '研发项目 (推荐)', FlaskConical],
+            ['services', '实验服务单', Layers],
+            ['leads', 'CRM 线索', Users],
+            ['config', '连接配置', KeyRound],
           ] as const).map(([k, lbl, Icon]) => (
             <button
               key={k}
               type="button"
-              onClick={() => setTab(k)}
+              onClick={() => {
+                setTab(k)
+                setPage(1)
+              }}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition',
-                tab === k ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-accent',
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                tab === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent',
               )}
             >
               <Icon className="size-3.5" />
               {lbl}
             </button>
           ))}
+          {cfg.configured && (
+            <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+              <CheckCircle2 className="size-3.5" />
+              {cfg.profileName ? `${cfg.profileName} · ` : ''}已连接 {cfg.baseUrl}
+            </span>
+          )}
         </div>
 
-        {/* 提示栏 */}
         {msg && (
-          <div className={cn(
-            'mx-5 mt-3 rounded-lg border px-3 py-2 text-xs',
-            msg.ok
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
-          )}>
+          <div
+            className={cn(
+              'mx-5 mt-3 rounded-lg border px-3 py-2 text-xs',
+              msg.ok
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                : 'border-destructive/30 bg-destructive/10 text-destructive',
+            )}
+          >
             {msg.text}
           </div>
         )}
 
         {/* 内容区 */}
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {tab === 'config' ? (
-            <form onSubmit={handleSaveConfig} className="space-y-3 text-xs">
-              <div className="rounded-lg border border-border bg-muted/20 p-3 text-[11px] leading-relaxed text-muted-foreground">
-                参考 <code className="font-mono">genius-lims-panorama</code> 只读连接方式：凭据仅加密/限权（0600）存储在本地服务端
-                <code className="mx-1 font-mono">db/genius-credentials.json</code>，绝不上传第三方或回传明文到浏览器。
-              </div>
-              {cfg.configured && (
-                <div className="flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-500/[0.06] px-3 py-2">
-                  <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
-                    <CheckCircle2 className="size-4" />
-                    <span>
-                      已配置：{cfg.baseUrl}
-                      {cfg.maskedToken ? ` · Token ${cfg.maskedToken}` : ''}
-                      {cfg.hasCookie ? ' · 含 Cookie' : ''}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleClearConfig()}
-                    className="inline-flex items-center gap-1 rounded border border-rose-500/30 px-2 py-0.5 text-[11px] text-rose-600 hover:bg-rose-500/10"
-                  >
-                    <Trash2 className="size-3" />
-                    清除凭据
-                  </button>
-                </div>
-              )}
+            <form onSubmit={handleSaveConfig} className="space-y-3">
               <div>
-                <label className="mb-1 block font-medium">Genius LIMS 站点地址（Base URL）*</label>
+                <label className="text-[11px] font-medium">Genius LIMS 站点地址 (Base URL) *</label>
                 <input
                   value={baseUrl}
                   onChange={e => setBaseUrl(e.target.value)}
+                  placeholder="例如：https://genius.shuimubio.com"
+                  className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
                   required
-                  placeholder="例如：https://genius.example.com"
-                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono outline-none focus:ring-2 focus:ring-ring/30"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium">Bearer Token（留空则沿用已保存 Token）</label>
+                <label className="text-[11px] font-medium">
+                  Bearer Token（JWT）
+                  {cfg.maskedToken && (
+                    <span className="ml-2 font-normal text-muted-foreground">当前已保存：{cfg.maskedToken}（留空保持不变）</span>
+                  )}
+                </label>
                 <input
                   type="password"
                   value={token}
                   onChange={e => setToken(e.target.value)}
-                  placeholder="粘贴浏览器 DevTools 中的 Authorization Bearer Token"
-                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono outline-none"
+                  placeholder="粘贴 Genius 请求头中的 Authorization Bearer Token（不含 Bearer 前缀）"
+                  className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium">Cookie（选填，若站点使用会话 Cookie 鉴权）</label>
+                <label className="text-[11px] font-medium">
+                  或 Session Cookie（可选）
+                  {cfg.hasCookie && <span className="ml-2 font-normal text-muted-foreground">已保存 Cookie</span>}
+                </label>
                 <input
                   type="password"
                   value={cookie}
                   onChange={e => setCookie(e.target.value)}
-                  placeholder="例如：session=..."
-                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono outline-none"
+                  placeholder="若站点使用 Cookie 会话鉴权可粘贴于此"
+                  className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
                 />
               </div>
-              <div className="flex justify-end pt-1">
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                凭据仅保存于服务端本地 <code className="font-mono">db/genius-credentials.json</code>（已加入 .gitignore），且所有接口为严格只读 GET 请求，不会修改 Genius LIMS 任何生产数据。
+              </p>
+              <div className="flex items-center justify-between pt-2">
+                {cfg.configured ? (
+                  <button
+                    type="button"
+                    onClick={handleClearConfig}
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-destructive/30 px-2.5 text-xs text-destructive hover:bg-destructive/10"
+                  >
+                    <Trash2 className="size-3.5" />
+                    清除凭据
+                  </button>
+                ) : <span />}
                 <button
                   type="submit"
-                  disabled={cfgSaving}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                  disabled={cfgSaving || !baseUrl.trim()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                 >
                   {cfgSaving && <LoaderCircle className="size-3.5 animate-spin" />}
-                  测试连接并保存凭据
+                  测试连接并保存
                 </button>
               </div>
             </form>
           ) : (
             <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              {/* 搜索与过滤栏 */}
+              <form onSubmit={handleSearchSubmit} className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[200px] flex-1">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <input
                     value={q}
                     onChange={e => setQ(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') void loadList(tab, q)
-                    }}
-                    placeholder={tab === 'services' ? '按编号、项目名、客户或负责人搜索 Genius 服务…' : '按单位、联系人、靶点或 UniProt 搜索 CRM 线索…'}
-                    className="h-8 w-full rounded-lg border border-border bg-background pr-3 pl-8 text-xs outline-none"
+                    placeholder={
+                      tab === 'experiment_projects'
+                        ? '服务端全量搜索：项目号 RP... / 靶点名 / UniProt / 客户单位…'
+                        : tab === 'services'
+                          ? '服务端全量搜索：合同号 / 服务编号 / 客户 / 冷冻制样…'
+                          : '服务端全量搜索 1600+ 线索：客户单位 / 联系人 / 靶点…'
+                    }
+                    className="h-8 w-full rounded-md border border-border bg-background pl-8 pr-2.5 text-xs outline-none focus:border-primary"
                   />
                 </div>
+
+                {tab === 'experiment_projects' && (
+                  <select
+                    value={projectTypeFilter}
+                    onChange={e => setProjectTypeFilter(e.target.value)}
+                    className="h-8 rounded-md border border-border bg-background px-2 text-xs outline-none"
+                  >
+                    <option value="all">全部类型</option>
+                    <option value="protein">蛋白表达纯化</option>
+                    <option value="electron_microscopy">冷冻电镜</option>
+                  </select>
+                )}
+
+                {tab === 'services' && (
+                  <select
+                    value={statusFilter}
+                    onChange={e => setStatusFilter(e.target.value)}
+                    className="h-8 rounded-md border border-border bg-background px-2 text-xs outline-none"
+                  >
+                    <option value="all">全部状态</option>
+                    <option value="working">进行中</option>
+                    <option value="pending">待开始</option>
+                    <option value="completed">已完成</option>
+                    <option value="paused">已暂停</option>
+                  </select>
+                )}
+
+                {tab === 'leads' && (
+                  <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={onlyEvalLeads}
+                      onChange={e => setOnlyEvalLeads(e.target.checked)}
+                      className="size-3.5 accent-primary"
+                    />
+                    仅看含评估表 / 待评估
+                  </label>
+                )}
+
                 <button
-                  type="button"
+                  type="submit"
                   disabled={loadingList}
-                  onClick={() => void loadList(tab, q)}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-3 text-xs font-medium hover:bg-accent disabled:opacity-50"
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2.5 text-xs hover:bg-accent"
                 >
                   <RefreshCw className={cn('size-3.5', loadingList && 'animate-spin')} />
-                  拉取/刷新
+                  检索
                 </button>
+
+                {tab === 'experiment_projects' && (
+                  <button
+                    type="button"
+                    disabled={batchSyncing || loadingList}
+                    onClick={handleBatchSyncActive}
+                    className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    {batchSyncing ? <LoaderCircle className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                    一键同步最新进行中项目
+                  </button>
+                )}
+              </form>
+
+              {/* 数据统计与分页条 */}
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>
+                  共匹配 <strong className="text-foreground">{total}</strong> 条记录（第 {page} / {pages} 页）
+                </span>
+                {pages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={page <= 1 || loadingList}
+                      onClick={() => void loadList(tab, { keyword: q, status: statusFilter, projectType: projectTypeFilter, page: page - 1 })}
+                      className="inline-flex h-6 items-center rounded border border-border px-1.5 hover:bg-accent disabled:opacity-40"
+                    >
+                      <ChevronLeft className="size-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={page >= pages || loadingList}
+                      onClick={() => void loadList(tab, { keyword: q, status: statusFilter, projectType: projectTypeFilter, page: page + 1 })}
+                      className="inline-flex h-6 items-center rounded border border-border px-1.5 hover:bg-accent disabled:opacity-40"
+                    >
+                      <ChevronRight className="size-3" />
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {activeProjectId && tab === 'services' && (
-                <div className="rounded-lg border border-primary/25 bg-primary/[0.05] px-3 py-1.5 text-[11px] text-primary">
-                  当前已打开项目「{activeProjectLabel}」：可直接点击「同步到当前项目」将 Genius 实验动态与交付报告合并进来，也可「导入为新项目」。
-                </div>
-              )}
-
               {loadingList ? (
-                <div className="flex items-center justify-center gap-2 py-14 text-xs text-muted-foreground">
-                  <LoaderCircle className="size-4 animate-spin text-primary" />
-                  正在从 Genius LIMS 拉取最新列表…
+                <div className="flex items-center justify-center py-12 text-xs text-muted-foreground">
+                  <LoaderCircle className="mr-2 size-4 animate-spin" />
+                  正在从 Genius LIMS 拉取最新数据…
                 </div>
-              ) : tab === 'services' ? (
-                services.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-muted-foreground">暂无匹配的 Genius 服务项目</div>
+              ) : tab === 'experiment_projects' ? (
+                expProjects.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
+                    未找到匹配的 Genius 研发项目
+                  </div>
                 ) : (
                   <div className="space-y-2">
-                    {services.map(s => (
-                      <div key={s.serviceId} className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3 text-xs">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10.5px] text-primary">{s.code}</span>
-                            <span className="font-semibold">{s.name}</span>
-                            <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">{s.status}</span>
-                          </div>
-                          <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-                            {s.customer && <span>客户: {s.customer}</span>}
-                            {s.owner && <span>负责: {s.owner}</span>}
-                            {s.sampleCount > 0 && <span>样品: {s.sampleCount}</span>}
-                            {s.updatedAt && <span className="font-mono">{s.updatedAt.slice(0, 10)}</span>}
+                    {expProjects.map(ep => {
+                      const isBound = Boolean(boundMap[`ep:${ep.id}`])
+                      return (
+                        <div key={ep.id} className="rounded-lg border border-border bg-card p-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-[10px] font-semibold text-primary">{ep.code}</span>
+                                <span className="text-xs font-semibold">{ep.name}</span>
+                                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                                  {ep.projectType === 'protein' ? '蛋白' : ep.projectType === 'electron_microscopy' ? '电镜' : ep.projectType}
+                                </span>
+                                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                                  {ep.businessType === 'self_developed' ? '内部自研' : '商业合作'}
+                                </span>
+                                {isBound && (
+                                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                                    已同步
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                                {ep.customerOrg && <span>客户：{ep.customerOrg}{ep.customerName ? ` (${ep.customerName})` : ''}</span>}
+                                {(ep.scientistNames.length > 0 || ep.creatorName) && (
+                                  <span>负责：{ep.scientistNames.join('、') || ep.creatorName}</span>
+                                )}
+                                <span>进度：{ep.progressPercent}%</span>
+                                <span>关联实验：{ep.experimentCount}</span>
+                                {ep.startDate && <span>周期：{ep.startDate} ~ {ep.endDate || '—'}</span>}
+                              </div>
+                              {ep.primaryTarget && (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                  <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
+                                    靶点：{ep.primaryTarget.name}
+                                    {ep.primaryTarget.uniprotId ? ` (${ep.primaryTarget.uniprotId})` : ''}
+                                  </span>
+                                  {ep.primaryTarget.proteinType && (
+                                    <span className="rounded bg-muted px-1.5 py-0.5">{ep.primaryTarget.proteinType}</span>
+                                  )}
+                                  {ep.primaryTarget.expressionSystem && (
+                                    <span className="rounded bg-muted px-1.5 py-0.5">{ep.primaryTarget.expressionSystem}</span>
+                                  )}
+                                  {ep.primaryTarget.expressionVector && (
+                                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono">{ep.primaryTarget.expressionVector}</span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {activeProjectId && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(syncingId)}
+                                  onClick={() => handleImportExpProject(ep, activeProjectId)}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[11px] hover:bg-accent disabled:opacity-50"
+                                  title={`绑定并同步到当前项目：${activeProjectLabel || ''}`}
+                                >
+                                  {syncingId === ep.id && <LoaderCircle className="size-3 animate-spin" />}
+                                  同步到当前项目
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={Boolean(syncingId)}
+                                onClick={() => handleImportExpProject(ep)}
+                                className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                              >
+                                {syncingId === ep.id && <LoaderCircle className="size-3 animate-spin" />}
+                                {isBound ? '增量更新' : '导入项目'}
+                              </button>
+                            </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1.5">
-                          {activeProjectId && (
-                            <button
-                              type="button"
-                              disabled={Boolean(syncingId)}
-                              onClick={() => void handleImportService(s, activeProjectId)}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/40 bg-primary/5 px-2.5 text-[11px] font-medium text-primary hover:bg-primary/15 disabled:opacity-50"
-                            >
-                              {syncingId === s.serviceId && <LoaderCircle className="size-3 animate-spin" />}
-                              同步到当前项目
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={Boolean(syncingId)}
-                            onClick={() => void handleImportService(s)}
-                            className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                          >
-                            {syncingId === s.serviceId && <LoaderCircle className="size-3 animate-spin" />}
-                            导入为新项目
-                          </button>
+                      )
+                    })}
+                  </div>
+                )
+              ) : tab === 'services' ? (
+                services.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
+                    未找到匹配的 Genius 实验服务单
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {services.map(s => {
+                      const isBound = Boolean(boundMap[s.serviceId])
+                      return (
+                        <div key={s.serviceId} className="rounded-lg border border-border bg-card p-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-[10px] font-semibold text-primary">{s.code}</span>
+                                <span className="text-xs font-semibold">{s.name}</span>
+                                {s.category && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">{s.category}</span>}
+                                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">{s.status}</span>
+                                {isBound && (
+                                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                                    已同步
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                                {s.customer && <span>客户：{s.customer}{s.contactName && s.contactName !== s.customer ? ` (${s.contactName})` : ''}</span>}
+                                {s.owner && <span>负责：{s.owner}</span>}
+                                {s.experimentProjectCode && <span className="font-mono">研发项目：{s.experimentProjectCode}</span>}
+                                {s.sampleCount > 0 && <span>样品：{s.sampleCount}</span>}
+                                {s.nodeCount > 0 && <span>节点：{s.nodeCount}</span>}
+                                {s.updatedAt && <span>更新：{s.updatedAt.slice(0, 10)}</span>}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {activeProjectId && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(syncingId)}
+                                  onClick={() => handleImportService(s, activeProjectId)}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[11px] hover:bg-accent disabled:opacity-50"
+                                >
+                                  {syncingId === s.serviceId && <LoaderCircle className="size-3 animate-spin" />}
+                                  同步到当前项目
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={Boolean(syncingId)}
+                                onClick={() => handleImportService(s)}
+                                className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                              >
+                                {syncingId === s.serviceId && <LoaderCircle className="size-3 animate-spin" />}
+                                {isBound ? '增量更新' : '导入新项目'}
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )
               ) : leads.length === 0 ? (
-                <div className="py-10 text-center text-xs text-muted-foreground">暂无匹配的 Genius CRM 线索</div>
+                <div className="rounded-lg border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
+                  未找到匹配的 CRM 线索
+                </div>
               ) : (
                 <div className="space-y-2">
-                  {leads.map(l => (
-                    <div key={l.leadId} className="flex flex-wrap items-start gap-2 rounded-lg border border-border bg-card p-3 text-xs">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-semibold">{l.organization || '未填单位'}</span>
-                          {l.contactName && <span className="text-muted-foreground">· {l.contactName}</span>}
-                          <span className={cn(
-                            'rounded border px-1.5 py-0.5 text-[10px]',
-                            l.isWon ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-border text-muted-foreground',
-                          )}>
-                            {l.statusName}
-                          </span>
-                          {l.feasibilityCount > 0 && (
-                            <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] text-indigo-700 dark:text-indigo-300">
-                              含 {l.feasibilityCount} 份评估记录
-                            </span>
-                          )}
+                  {(onlyEvalLeads
+                    ? leads.filter(l => l.hasEvalForm || /evaluation|new_active|deep_solution|await_online/i.test(l.statusCode))
+                    : leads
+                  ).map(l => {
+                    const docxAtts = (l.attachments || []).filter(a => a.fileExtension === 'docx')
+                    return (
+                      <div key={l.leadId} className="rounded-lg border border-border bg-card p-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-semibold">{l.organization || l.contactName || '未命名客户'}</span>
+                              {l.contactName && <span className="text-[11px] text-muted-foreground">· {l.contactName}</span>}
+                              <span className={cn(
+                                'rounded px-1.5 py-0.5 text-[10px]',
+                                l.isWon
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                  : l.hasEvalForm
+                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                    : 'bg-muted',
+                              )}>
+                                {l.statusName}
+                              </span>
+                              {l.uniprots.map(u => (
+                                <span key={u} className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary">
+                                  {u}
+                                </span>
+                              ))}
+                            </div>
+                            {l.services.length > 0 && (
+                              <p className="mt-1 text-[11px] text-muted-foreground">意向服务：{l.services.join('、')}</p>
+                            )}
+                            {l.remark && (
+                              <p className="mt-1 text-[11px] text-foreground/80">备注：{l.remark}</p>
+                            )}
+                            {l.feasibilityExcerpt && (
+                              <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">{l.feasibilityExcerpt}</p>
+                            )}
+                            {docxAtts.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {docxAtts.map(att => (
+                                  <button
+                                    key={att.filePath}
+                                    type="button"
+                                    disabled={Boolean(syncingId)}
+                                    onClick={() => handleLeadEvalForm(l, att)}
+                                    className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 text-[10.5px] font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
+                                    title={`从 Genius 拉取《${att.fileName}》自动解析并开始靶点评估`}
+                                  >
+                                    {syncingId === `eval:${att.filePath}`
+                                      ? <LoaderCircle className="size-3 animate-spin" />
+                                      : <Sparkles className="size-3" />}
+                                    拉取评估表并开始评估：{att.fileName.slice(0, 32)}{att.fileName.length > 32 ? '…' : ''}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={Boolean(syncingId)}
+                            onClick={() => handleImportLead(l)}
+                            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border px-2.5 text-[11px] font-medium hover:bg-accent disabled:opacity-50"
+                          >
+                            {syncingId === l.leadId && <LoaderCircle className="size-3 animate-spin" />}
+                            仅导入项目
+                          </button>
                         </div>
-                        {l.services.length > 0 && (
-                          <div className="mt-1 text-[11px] text-muted-foreground">
-                            意向服务：{l.services.join(' / ')}
-                          </div>
-                        )}
-                        {l.uniprots.length > 0 && (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {l.uniprots.map(u => (
-                              <span key={u} className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary">{u}</span>
-                            ))}
-                          </div>
-                        )}
                       </div>
-                      <button
-                        type="button"
-                        disabled={Boolean(syncingId)}
-                        onClick={() => void handleImportLead(l)}
-                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                      >
-                        {syncingId === l.leadId && <LoaderCircle className="size-3 animate-spin" />}
-                        转为项目
-                      </button>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>

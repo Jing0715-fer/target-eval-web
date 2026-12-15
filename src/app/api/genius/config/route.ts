@@ -1,6 +1,6 @@
 /**
  * GET    /api/genius/config（查看当前 Genius LIMS 凭据配置状态，脱敏返回）
- * POST   /api/genius/config（保存凭据并测试连通性）
+ * POST   /api/genius/config（保存凭据并测试连通性，返回真实用户信息与四大模块数据量）
  * DELETE /api/genius/config（清除服务端存档凭据）
  */
 import { NextResponse } from 'next/server'
@@ -60,8 +60,13 @@ export async function POST(req: Request) {
       maskedToken: maskSecret(token || undefined),
       hasCookie: Boolean(cookie),
       profileName: test.profileName,
+      email: test.email,
       organization: test.organization,
+      roleLabel: test.roleLabel,
+      experimentProjectCount: test.experimentProjectCount,
       serviceCount: test.serviceCount,
+      orderCount: test.orderCount,
+      leadCount: test.leadCount,
     })
   } catch (e) {
     return NextResponse.json(

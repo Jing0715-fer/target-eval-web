@@ -5,8 +5,12 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { readGeniusCreds } from '@/lib/genius/creds'
-import { searchGeniusServices } from '@/lib/genius/client'
-import { parseMinimalGeniusInput, syncBoundGeniusService } from '@/lib/genius/matcher'
+import { searchGeniusExperimentProjects, searchGeniusServices } from '@/lib/genius/client'
+import {
+  parseMinimalGeniusInput,
+  syncBoundGeniusExperimentProject,
+  syncBoundGeniusService,
+} from '@/lib/genius/matcher'
 import { getProjectDetail, syncProjectToKb } from '@/lib/projects/service'
 
 export const dynamic = 'force-dynamic'
@@ -57,7 +61,13 @@ export async function POST(req: Request) {
 
     const parsed = parseMinimalGeniusInput(rawInput)
 
-    // 若直接解析出了 URL 中的 serviceId，直接绑定并同步
+    // 情况 2a：直接解析出研发项目 URL 中的 experimentProjectId
+    if (parsed.experimentProjectId) {
+      const res = await syncBoundGeniusExperimentProject(projectId, creds, parsed.experimentProjectId)
+      return NextResponse.json({ ok: true, bound: true, ...res })
+    }
+
+    // 情况 2b：直接解析出服务 URL 中的 serviceId
     if (parsed.serviceId) {
       const res = await syncBoundGeniusService(projectId, creds, {
         serviceId: parsed.serviceId,
@@ -67,7 +77,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, bound: true, ...res })
     }
 
-    // 按关键词/编号在 Genius 服务列表中检索
+    // 情况 2c：输入的是 RP 研发项目编号（如 RP2026120049）→ 优先检索研发项目
+    if (/^RP\d{6,}/i.test(parsed.query)) {
+      const epRes = await searchGeniusExperimentProjects(creds, { q: parsed.query, page: 1, size: 10 })
+      const exactEp = epRes.items.find(e => e.code.toLowerCase() === parsed.query.toLowerCase()) ?? (epRes.items.length === 1 ? epRes.items[0] : null)
+      if (exactEp) {
+        const res = await syncBoundGeniusExperimentProject(projectId, creds, exactEp.id)
+        return NextResponse.json({ ok: true, bound: true, ...res })
+      }
+    }
+
+    // 按关键词/编号在 Genius 服务列表中检索（服务端全量 keyword 检索）
     const matches = await searchGeniusServices(creds, parsed.query)
     if (matches.length === 0) {
       return NextResponse.json(

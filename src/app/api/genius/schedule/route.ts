@@ -1,10 +1,12 @@
 /**
- * GET  /api/genius/schedule（获取定时同步配置 + 未读变更汇总，并确保后台定时器已启动）
- * POST /api/genius/schedule（更新定时配置，或 action: 'run_now' 立即触发全量增量同步）
+ * GET  /api/genius/schedule（获取定时同步配置、默认登录人、未读变更汇总，并确保后台定时器已启动）
+ * POST /api/genius/schedule（更新定时/人员过滤/停滞阈值配置，或 action: 'run_now' 立即执行）
  */
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
+import { testGeniusConnection } from '@/lib/genius/client'
+import { readGeniusCreds } from '@/lib/genius/creds'
 import {
   ensureGeniusAutoSyncBooted,
   readGeniusSchedule,
@@ -13,23 +15,32 @@ import {
 } from '@/lib/genius/scheduler'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 90
+export const maxDuration = 120
 
 export async function GET() {
   try {
     await ensureKbSchema()
     await ensureGeniusAutoSyncBooted()
-    const [schedule, unreadRows] = await Promise.all([
+    const [schedule, unreadRows, creds] = await Promise.all([
       readGeniusSchedule(),
       db.project.findMany({
         where: { unreadChanges: { gt: 0 } },
         select: { id: true, code: true, unreadChanges: true },
       }),
+      readGeniusCreds(),
     ])
+    let defaultPersonName = ''
+    if (creds && schedule.personFilters.length === 0) {
+      const me = await testGeniusConnection(creds).catch(() => null)
+      if (me?.ok && me.profileName && me.profileName !== 'Genius 用户') {
+        defaultPersonName = me.profileName
+      }
+    }
     const totalUnread = unreadRows.reduce((sum, r) => sum + (r.unreadChanges ?? 0), 0)
     return NextResponse.json({
       ok: true,
       schedule,
+      defaultPersonName,
       totalUnread,
       unreadProjects: unreadRows,
     })
@@ -47,6 +58,9 @@ export async function POST(req: Request) {
       action?: 'run_now' | 'update'
       enabled?: boolean
       intervalMinutes?: number
+      autoDiscover?: boolean
+      personFilters?: string[]
+      staleDaysThreshold?: number
     }
 
     if (body.action === 'run_now') {
@@ -58,6 +72,9 @@ export async function POST(req: Request) {
     const schedule = await updateGeniusSchedule({
       enabled: body.enabled,
       intervalMinutes: body.intervalMinutes,
+      autoDiscover: body.autoDiscover,
+      personFilters: body.personFilters,
+      staleDaysThreshold: body.staleDaysThreshold,
     })
     return NextResponse.json({ ok: true, schedule })
   } catch (e) {

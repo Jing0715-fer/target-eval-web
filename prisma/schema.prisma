@@ -356,6 +356,7 @@ model Project {
   geniusServiceId    String?
   geniusOrderId      String?
   geniusCode         String?
+  geniusMetaJson     String?   // JSON: { businessType, projectType, services[], lastActivityAt }
   geniusLastSyncedAt DateTime?
   unreadChanges      Int       @default(0)
   shareToken         String?   @unique
@@ -437,6 +438,7 @@ model ProjectConstruct {
   status          String   @default("designing") // designing | cloning | expressing | purifying | screening | selected | dropped
   expressionLevel String?  // 表达量，如 1.2 mg/L
   solubility      String?  // 可溶性/增溶情况
+  sequence        String?  // 完整表达氨基酸序列（如同步自 Genius 研发项目靶点）
   notes           String?  // 备注与淘汰/入选原因
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt

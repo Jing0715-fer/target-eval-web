@@ -2,10 +2,10 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 /**
  * production standalone 产物修补
- * 目的：让 .next/standalone 在任意机器/路径上都能找到 SQLite 数据库
- * 1. 复制 db/custom.db 到 standalone/db/（若存在）
- * 2. 在 server.js 开头注入 DATABASE_URL 解析（基于 server.js 所在目录），
- *    覆盖 .env 里的沙箱绝对路径
+ *
+ * 目的：确保 .next/standalone/server.js 始终直连项目根目录的持久化 SQLite 数据库
+ * （db/custom.db），绝不复制数据库副本到 .next/standalone/db/，避免每次
+ * `bun run build` 清空 .next/standalone 时覆盖/丢失运行期新增的项目与评估记录。
  */
 const path = require('path')
 const fs = require('fs')
@@ -19,44 +19,53 @@ if (!fs.existsSync(serverJs)) {
   process.exit(0)
 }
 
-// 1. 数据库文件
-const srcDb = path.join(root, 'db', 'custom.db')
-const dstDbDir = path.join(standaloneDir, 'db')
-if (fs.existsSync(srcDb)) {
-  fs.mkdirSync(dstDbDir, { recursive: true })
-  fs.copyFileSync(srcDb, path.join(dstDbDir, 'custom.db'))
-  // 运行期缓存/报告目录
-  for (const dir of ['cache', 'reports']) {
-    const s = path.join(root, 'db', dir)
-    const d = path.join(dstDbDir, dir)
-    if (fs.existsSync(s)) {
-      fs.cpSync(s, d, { recursive: true })
+// 1. 清理历史残留的 .next/standalone/db/custom.db 副本（防止误读旧副本）
+const staleStandaloneDb = path.join(standaloneDir, 'db', 'custom.db')
+if (fs.existsSync(staleStandaloneDb)) {
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    try {
+      fs.rmSync(staleStandaloneDb + suffix, { force: true })
+    } catch {
+      /* ignore */
     }
   }
-  console.log('patch-standalone: db/custom.db + cache/reports copied')
+  console.log('patch-standalone: removed stale .next/standalone/db/custom.db copy')
 }
 
-// 2. 注入 DATABASE_URL 解析（幂等）
-const INJECT_MARK = '__PATCHED_DATABASE_URL__'
+// 2. 注入 DATABASE_URL 动态解析（幂等，优先保留有效外部环境变量，否则指向项目根目录 db/custom.db）
+const INJECT_MARK = '__PATCHED_DATABASE_URL_V2__'
 let code = fs.readFileSync(serverJs, 'utf8')
 if (!code.includes(INJECT_MARK)) {
   const inject = `/* ${INJECT_MARK} */
-const __path = require('path');
-const __fs = require('fs');
-const __db = __path.join(__dirname, 'db', 'custom.db');
-if (__fs.existsSync(__db)) {
-  process.env.DATABASE_URL = 'file:' + __db;
-}
+;(function () {
+  const __path = require('path');
+  const __fs = require('fs');
+  const __toFileUrl = (p) => 'file:' + p.replace(/\\\\/g, '/');
+  const __cur = process.env.DATABASE_URL || '';
+  const __curPath = __cur.startsWith('file:') ? __cur.slice(5) : '';
+  if (__curPath && __fs.existsSync(__curPath)) return;
+  const __candidates = [
+    __path.resolve(__dirname, '..', '..', 'db', 'custom.db'),
+    __path.join(process.cwd(), 'db', 'custom.db'),
+    __path.join(__dirname, 'db', 'custom.db'),
+  ];
+  for (const __c of __candidates) {
+    if (__fs.existsSync(__c)) {
+      process.env.DATABASE_URL = __toFileUrl(__c);
+      break;
+    }
+  }
+})();
 /* end ${INJECT_MARK} */
 `
   code = inject + code
   fs.writeFileSync(serverJs, code)
-  console.log('patch-standalone: server.js patched with dynamic DATABASE_URL')
+  console.log('patch-standalone: server.js patched to use persistent root db/custom.db')
 } else {
   console.log('patch-standalone: server.js already patched')
 }
 
-// 3. standalone/.env 不再需要绝对路径（已被注入逻辑覆盖），保留其他变量
+// 3. standalone/.env 移除旧沙箱 DATABASE_URL，避免覆盖运行时解析
 const envFile = path.join(standaloneDir, '.env')
 if (fs.existsSync(envFile)) {
   const env = fs

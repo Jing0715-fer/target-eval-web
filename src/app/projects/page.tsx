@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   AlertTriangle,
+  BarChart3,
   Bell,
+  CalendarRange,
   CheckCircle2,
   Clock,
   ClipboardList,
@@ -44,7 +46,13 @@ import { LocalDirBrowser } from '@/components/projects/folder-browser'
 import { GeniusBindingBar } from '@/components/projects/genius-binding-bar'
 import { SimilarProjectsCard } from '@/components/projects/similar-projects-card'
 import { WorkloadView } from '@/components/projects/workload-view'
+import { GanttView } from '@/components/projects/gantt-view'
+import { AnalyticsView } from '@/components/projects/analytics-view'
+import { EvalVsActualCard } from '@/components/projects/eval-vs-actual-card'
+import { MultiServicePanel } from '@/components/projects/multi-service-panel'
 import { GeniusScheduleModal, ProjectShareModal } from '@/components/projects/share-schedule-modals'
+import { computeProjectRisks, type ProjectRiskKind } from '@/lib/projects/risk'
+import type { ProjectGeniusMeta, ProjectGeniusServiceMeta } from '@/lib/projects/service'
 import { PROJECT_ROLES, canDeleteProject, type ProjectRole } from '@/lib/projects/role'
 import {
   CONSTRUCT_STATUSES,
@@ -79,10 +87,15 @@ interface ProjectSummary {
   geniusServiceId?: string | null
   geniusOrderId?: string | null
   geniusCode?: string | null
+  geniusMeta?: ProjectGeniusMeta | null
   geniusLastSyncedAt?: string | null
+  hasBlockedMilestone?: boolean
+  latestMilestoneFailed?: boolean
+  latestMilestoneAt?: string | null
   unreadChanges?: number
   shareToken?: string | null
   shareExpiresAt?: string | null
+  createdAt?: string
   updatedAt: string
   _count: { constructs: number; milestones: number; deliverables: number; activities: number }
 }
@@ -99,6 +112,7 @@ interface ProjectConstructRow {
   status: string
   expressionLevel: string | null
   solubility: string | null
+  sequence?: string | null
   notes: string | null
 }
 
@@ -140,6 +154,13 @@ interface LinkedJobRow {
   mode: string
   status: string
   createdAt: string
+  proteinName?: string | null
+  overallScore?: number | null
+  overallRating?: string | null
+  cryoemScore?: number | null
+  xrayScore?: number | null
+  directPdbCount?: number | null
+  coverage?: string | null
 }
 
 interface ProjectDetail extends ProjectSummary {
@@ -205,7 +226,11 @@ function isLinkableRef(ref: string | null | undefined): boolean {
 export default function ProjectsPage() {
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [loading, setLoading] = useState(true)
-  const [viewMode, setViewMode] = useState<'kanban' | 'list' | 'workload'>('kanban')
+  const [viewMode, setViewMode] = useState<'kanban' | 'list' | 'gantt' | 'workload' | 'analytics'>('kanban')
+  const [riskFilter, setRiskFilter] = useState<'' | 'all' | ProjectRiskKind>('')
+  const [staleDaysThreshold, setStaleDaysThreshold] = useState(7)
+  const [selectedServiceCode, setSelectedServiceCode] = useState<string | null>(null)
+  const [refreshingServiceId, setRefreshingServiceId] = useState<string | null>(null)
   const [role, setRole] = useState<ProjectRole>('admin')
   const [actorName, setActorName] = useState('管理员')
   const [shareModalOpen, setShareModalOpen] = useState(false)
@@ -333,6 +358,9 @@ export default function ProjectsPage() {
       .then(data => {
         if (data?.ok && data.schedule) {
           setScheduleEnabled(Boolean(data.schedule.enabled))
+          if (Number(data.schedule.staleDaysThreshold) > 0) {
+            setStaleDaysThreshold(Number(data.schedule.staleDaysThreshold))
+          }
         }
       })
       .catch(() => undefined)
@@ -359,20 +387,38 @@ export default function ProjectsPage() {
       .catch(() => undefined)
   }, [detailTab, availableJobs.length])
 
+  const riskCounts = useMemo(() => {
+    const counts = { all: 0, overdue: 0, blocked: 0, stale: 0, no_eval: 0 }
+    for (const p of projects) {
+      const rs = computeProjectRisks(p, staleDaysThreshold)
+      if (rs.length > 0) counts.all++
+      if (rs.some(r => r.kind === 'overdue' || r.kind === 'due_soon')) counts.overdue++
+      if (rs.some(r => r.kind === 'blocked')) counts.blocked++
+      if (rs.some(r => r.kind === 'stale')) counts.stale++
+      if (rs.some(r => r.kind === 'no_eval')) counts.no_eval++
+    }
+    return counts
+  }, [projects, staleDaysThreshold])
+
   const filteredProjects = useMemo(() => {
-    if (!alertOnly) return projects
-    return projects.filter(p => {
-      const a = computeDueAlert(p.dueDate, p.stage)
-      return a.level === 'overdue' || a.level === 'soon'
-    })
-  }, [projects, alertOnly])
+    let list = projects
+    if (alertOnly) {
+      list = list.filter(p => computeProjectRisks(p, staleDaysThreshold).some(r => r.severity === 'high' || r.kind === 'due_soon'))
+    }
+    if (riskFilter) {
+      list = list.filter(p => {
+        const rs = computeProjectRisks(p, staleDaysThreshold)
+        if (riskFilter === 'all') return rs.length > 0
+        if (riskFilter === 'overdue') return rs.some(r => r.kind === 'overdue' || r.kind === 'due_soon')
+        return rs.some(r => r.kind === riskFilter)
+      })
+    }
+    return list
+  }, [projects, alertOnly, riskFilter, staleDaysThreshold])
 
   const alertCount = useMemo(
-    () => projects.filter(p => {
-      const a = computeDueAlert(p.dueDate, p.stage)
-      return a.level === 'overdue' || a.level === 'soon'
-    }).length,
-    [projects],
+    () => projects.filter(p => computeProjectRisks(p, staleDaysThreshold).some(r => r.severity === 'high' || r.kind === 'due_soon')).length,
+    [projects, staleDaysThreshold],
   )
   const totalRecords = useMemo(
     () => projects.reduce((s, p) => s + (p._count?.constructs ?? 0) + (p._count?.milestones ?? 0), 0),
@@ -1113,16 +1159,15 @@ export default function ProjectsPage() {
               重置筛选
             </button>
           )}
-          <div className="ml-auto flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              disabled={filteredProjects.length === 0}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <a
+              href="/api/projects/export"
+              download
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Download className="size-3.5" />
-              导出台账 CSV
-            </button>
+              导出 Excel
+            </a>
           <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5">
             <button
               type="button"
@@ -1148,6 +1193,17 @@ export default function ProjectsPage() {
             </button>
             <button
               type="button"
+              onClick={() => { setViewMode('gantt'); setSelectedId(null); setDetail(null) }}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                viewMode === 'gantt' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+              )}
+            >
+              <CalendarRange className="size-3.5" />
+              甘特图
+            </button>
+            <button
+              type="button"
               onClick={() => { setViewMode('workload'); setSelectedId(null); setDetail(null) }}
               className={cn(
                 'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition',
@@ -1157,9 +1213,58 @@ export default function ProjectsPage() {
               <Users className="size-3.5" />
               工作负载
             </button>
+            <button
+              type="button"
+              onClick={() => { setViewMode('analytics'); setSelectedId(null); setDetail(null) }}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                viewMode === 'analytics' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+              )}
+            >
+              <BarChart3 className="size-3.5" />
+              运营统计
+            </button>
           </div>
           </div>
         </div>
+
+        {/* 风险与停滞预警聚合筛选条 */}
+        {riskCounts.all > 0 && (
+          <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/[0.05] px-3 py-2 text-[11px]">
+            <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400" />
+            <span className="font-medium text-foreground">风险预警：</span>
+            {([
+              ['all', `全部风险 (${riskCounts.all})`],
+              ['overdue', `超期/临期 (${riskCounts.overdue})`],
+              ['blocked', `阻塞/失败 (${riskCounts.blocked})`],
+              ['stale', `停滞≥${staleDaysThreshold}天 (${riskCounts.stale})`],
+              ['no_eval', `待评估 (${riskCounts.no_eval})`],
+            ] as const).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setRiskFilter(prev => (prev === k ? '' : k))}
+                className={cn(
+                  'rounded-md border px-2 py-0.5 transition',
+                  riskFilter === k
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border bg-background/80 text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {lbl}
+              </button>
+            ))}
+            {riskFilter && (
+              <button
+                type="button"
+                onClick={() => setRiskFilter('')}
+                className="ml-auto text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                清除预警筛选
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 主体区域：左侧项目列表/看板 + 右侧详情工作台 */}
         <div className={cn('grid gap-4', selectedId ? 'lg:grid-cols-12' : 'grid-cols-1')}>
@@ -1177,6 +1282,19 @@ export default function ProjectsPage() {
                   点击右上角「新建项目」，或在靶点评估历史 / 报告页点击「转为项目」，即可自动带入客户与靶点信息并打通知识库。
                 </p>
               </div>
+            ) : viewMode === 'analytics' && !selectedId ? (
+              <AnalyticsView projects={filteredProjects} staleDaysThreshold={staleDaysThreshold} />
+            ) : viewMode === 'gantt' && !selectedId ? (
+              <GanttView
+                projects={filteredProjects}
+                activeId={selectedId}
+                staleDaysThreshold={staleDaysThreshold}
+                onSelect={id => {
+                  setSelectedId(id)
+                  setSelectedServiceCode(null)
+                  void loadDetail(id)
+                }}
+              />
             ) : viewMode === 'workload' && !selectedId ? (
               <WorkloadView
                 refreshKey={workloadKey}
@@ -1478,7 +1596,56 @@ export default function ProjectsPage() {
                     projectId={detail.id}
                     onSelectProject={id => {
                       setSelectedId(id)
+                      setSelectedServiceCode(null)
                       void loadDetail(id)
+                    }}
+                  />
+
+                  {/* 多服务聚合面板（一个项目关联多个 Genius 服务单/合同号时分组展示与单点刷新） */}
+                  {detail.geniusMeta?.services && detail.geniusMeta.services.length > 0 && (
+                    <MultiServicePanel
+                      services={detail.geniusMeta.services}
+                      selectedCode={selectedServiceCode}
+                      onSelectCode={setSelectedServiceCode}
+                      refreshingId={refreshingServiceId}
+                      onRefreshService={async (svc: ProjectGeniusServiceMeta) => {
+                        if (refreshingServiceId) return
+                        setRefreshingServiceId(svc.serviceId)
+                        try {
+                          const res = await fetch('/api/genius/bind', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              projectId: detail.id,
+                              serviceId: svc.serviceId,
+                              orderId: svc.orderId,
+                              code: svc.code,
+                              name: svc.name,
+                            }),
+                          }).then(r => r.json())
+                          if (res?.ok && res.project) {
+                            setDetail(res.project as ProjectDetail)
+                            setNotice(`已单独刷新服务单 ${svc.code}`)
+                            void loadProjects()
+                          }
+                        } finally {
+                          setRefreshingServiceId(null)
+                        }
+                      }}
+                    />
+                  )}
+
+                  {/* 评估预测 vs Genius 实测进展复盘 + 一键发起靶点评估 */}
+                  <EvalVsActualCard
+                    projectId={detail.id}
+                    targetIds={detail.targetIds}
+                    linkedJobs={detail.linkedJobs}
+                    constructs={detail.constructs}
+                    milestones={detail.milestones}
+                    onProjectUpdated={(proj, msgText) => {
+                      setDetail(proj as ProjectDetail)
+                      setNotice(msgText)
+                      void loadProjects()
                     }}
                   />
 

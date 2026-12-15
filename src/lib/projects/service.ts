@@ -197,6 +197,27 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
   return { chunksUpserted }
 }
 
+export interface ProjectGeniusServiceMeta {
+  serviceId: string
+  orderId: string
+  code: string
+  contractNo: string
+  name: string
+  category: string
+  status: string
+  sampleCount: number
+  nodeCount: number
+  reportCount: number
+  updatedAt?: string
+}
+
+export interface ProjectGeniusMeta {
+  businessType?: string
+  projectType?: string
+  lastActivityAt?: string
+  services?: ProjectGeniusServiceMeta[]
+}
+
 export async function listProjects(opts: { q?: string; stage?: string; priority?: string } = {}) {
   await ensureKbSchema()
   const q = opts.q?.trim() || ''
@@ -220,19 +241,36 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
     orderBy: { updatedAt: 'desc' },
     include: {
       _count: { select: { constructs: true, milestones: true, deliverables: true, activities: true } },
+      milestones: {
+        select: { status: true, recordedAt: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+      },
     },
-    take: 100,
+    take: 150,
   })
 
-  return projects.map(p => ({
-    ...p,
-    targetIds: safeJson<string[]>(p.targetIdsJson, []),
-    jobIds: safeJson<string[]>(p.jobIdsJson, []),
-    geniusLastSyncedAt: p.geniusLastSyncedAt ? p.geniusLastSyncedAt.toISOString() : null,
-    shareExpiresAt: p.shareExpiresAt ? p.shareExpiresAt.toISOString() : null,
-    createdAt: p.createdAt.toISOString(),
-    updatedAt: p.updatedAt.toISOString(),
-  }))
+  return projects.map(p => {
+    const geniusMeta = safeJson<ProjectGeniusMeta | null>(p.geniusMetaJson, null)
+    const hasBlockedMilestone = p.milestones.some(m => m.status === 'blocked')
+    const latestMilestoneFailed = p.milestones[0]?.status === 'failed'
+    const latestMilestoneAt = p.milestones[0]?.recordedAt || p.milestones[0]?.createdAt?.toISOString() || null
+    const { milestones: _m, ...rest } = p
+    void _m
+    return {
+      ...rest,
+      targetIds: safeJson<string[]>(p.targetIdsJson, []),
+      jobIds: safeJson<string[]>(p.jobIdsJson, []),
+      geniusMeta,
+      hasBlockedMilestone,
+      latestMilestoneFailed,
+      latestMilestoneAt,
+      geniusLastSyncedAt: p.geniusLastSyncedAt ? p.geniusLastSyncedAt.toISOString() : null,
+      shareExpiresAt: p.shareExpiresAt ? p.shareExpiresAt.toISOString() : null,
+      createdAt: p.createdAt.toISOString(),
+      updatedAt: p.updatedAt.toISOString(),
+    }
+  })
 }
 
 export async function getProjectDetail(id: string) {
@@ -252,19 +290,38 @@ export async function getProjectDetail(id: string) {
   const linkedJobs = jobIds.length > 0
     ? await db.evaluationJob.findMany({
         where: { id: { in: jobIds } },
-        select: { id: true, title: true, uniprotId: true, mode: true, status: true, createdAt: true },
+        select: { id: true, title: true, uniprotId: true, mode: true, status: true, summary: true, createdAt: true },
         orderBy: { createdAt: 'desc' },
       })
     : []
+
+  const geniusMeta = safeJson<ProjectGeniusMeta | null>(p.geniusMetaJson, null)
 
   return {
     ...p,
     targetIds: safeJson<string[]>(p.targetIdsJson, []),
     jobIds,
-    linkedJobs: linkedJobs.map(j => ({
-      ...j,
-      createdAt: j.createdAt.toISOString(),
-    })),
+    geniusMeta,
+    linkedJobs: linkedJobs.map(j => {
+      const sum = safeJson<Record<string, unknown> | null>(j.summary, null)
+      const scores = sum && typeof sum.scores === 'object' ? (sum.scores as Record<string, { score?: number; rating?: string }>) : null
+      const uniprot = sum && typeof sum.uniprot === 'object' ? (sum.uniprot as Record<string, unknown>) : null
+      return {
+        id: j.id,
+        title: j.title,
+        uniprotId: j.uniprotId,
+        mode: j.mode,
+        status: j.status,
+        createdAt: j.createdAt.toISOString(),
+        proteinName: typeof uniprot?.proteinName === 'string' ? uniprot.proteinName : null,
+        overallScore: scores?.overall?.score ?? null,
+        overallRating: scores?.overall?.rating ?? null,
+        cryoemScore: scores?.cryoem?.score ?? null,
+        xrayScore: scores?.xray?.score ?? null,
+        directPdbCount: typeof sum?.directPdbCount === 'number' ? sum.directPdbCount : null,
+        coverage: typeof sum?.coverage === 'string' ? sum.coverage : null,
+      }
+    }),
     constructs: p.constructs.map(c => ({
       ...c,
       createdAt: c.createdAt.toISOString(),
@@ -564,6 +621,7 @@ export interface ConstructInput {
   status?: string
   expressionLevel?: string
   solubility?: string
+  sequence?: string
   notes?: string
 }
 
@@ -582,6 +640,7 @@ export async function addProjectConstruct(projectId: string, input: ConstructInp
       status: input.status || 'designing',
       expressionLevel: input.expressionLevel?.trim() || null,
       solubility: input.solubility?.trim() || null,
+      sequence: input.sequence?.replace(/\s+/g, '').toUpperCase() || null,
       notes: input.notes?.trim() || null,
     },
   })

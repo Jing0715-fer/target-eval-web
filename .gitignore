@@ -65,5 +65,10 @@ server.log
 /db/custom.db-shm
 /db/cache/alphafold/
 /db/cache/ligand2d/
+/db/cache/esmfold/
+/db/genius-credentials.json
+/db/genius-schedule.json
+/db/backups/
+/db/kb/
 /scripts/out/
 !/db/cache/3dmol.min.js
