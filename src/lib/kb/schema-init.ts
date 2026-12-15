@@ -176,6 +176,74 @@ const KB_DDL_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS "KbChunk_targetId_sourceType_idx" ON "KbChunk"("targetId", "sourceType")`,
   `CREATE INDEX IF NOT EXISTS "KbChunk_entityType_entityId_idx" ON "KbChunk"("entityType", "entityId")`,
   `CREATE INDEX IF NOT EXISTS "KbChunk_contentSha_idx" ON "KbChunk"("contentSha")`,
+
+  `CREATE TABLE IF NOT EXISTS "Project" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "code" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "clientOrg" TEXT,
+    "clientContact" TEXT,
+    "owner" TEXT,
+    "stage" TEXT NOT NULL DEFAULT 'evaluating',
+    "priority" TEXT NOT NULL DEFAULT 'normal',
+    "methodGoal" TEXT,
+    "targetIdsJson" TEXT,
+    "jobIdsJson" TEXT,
+    "batchReportId" TEXT,
+    "summary" TEXT,
+    "startDate" TEXT,
+    "dueDate" TEXT,
+    "deliveredAt" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "Project_code_key" ON "Project"("code")`,
+  `CREATE INDEX IF NOT EXISTS "Project_stage_idx" ON "Project"("stage")`,
+  `CREATE INDEX IF NOT EXISTS "Project_updatedAt_idx" ON "Project"("updatedAt")`,
+
+  `CREATE TABLE IF NOT EXISTS "ProjectMilestone" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "projectId" TEXT NOT NULL,
+    "stage" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'in_progress',
+    "owner" TEXT,
+    "paramsJson" TEXT,
+    "notes" TEXT,
+    "lessonsLearned" TEXT,
+    "recordedAt" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS "ProjectMilestone_projectId_createdAt_idx" ON "ProjectMilestone"("projectId", "createdAt")`,
+
+  `CREATE TABLE IF NOT EXISTS "ProjectDeliverable" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "projectId" TEXT NOT NULL,
+    "kind" TEXT NOT NULL DEFAULT 'other',
+    "title" TEXT NOT NULL,
+    "version" TEXT DEFAULT 'v1.0',
+    "status" TEXT NOT NULL DEFAULT 'draft',
+    "fileRef" TEXT,
+    "notes" TEXT,
+    "deliveredAt" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS "ProjectDeliverable_projectId_createdAt_idx" ON "ProjectDeliverable"("projectId", "createdAt")`,
+
+  `CREATE TABLE IF NOT EXISTS "ProjectActivity" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "projectId" TEXT NOT NULL,
+    "action" TEXT NOT NULL,
+    "detail" TEXT NOT NULL,
+    "actor" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS "ProjectActivity_projectId_createdAt_idx" ON "ProjectActivity"("projectId", "createdAt")`,
 ]
 
 export function ensureKbSchema(): Promise<{ fts5: boolean }> {

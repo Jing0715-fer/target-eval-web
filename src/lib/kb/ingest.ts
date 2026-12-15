@@ -780,13 +780,28 @@ export async function ingestEvaluationToKb(input: KbIngestInput): Promise<KbInge
       .then(m => m.enrichPmcMethodsForKb({ targetId, maxPapers: 8 }))
       .catch(() => undefined)
   }
-  // 异步后台补全 AlphaFold 逐残基域边界/IDR 与 ChEMBL 高亲和力工具化合物
+  // 异步后台补全 7 大开放科学维度（AlphaFold 域 / ChEMBL / EMDB / PDBe-KB / STRING / Europe PMC / Open Targets）
   if (u?.uniprotId && process.env.KB_AUTO_ENRICH !== 'false') {
     void import('./alphafold-domains')
       .then(m => m.enrichAlphafoldDomainsForKb({ targetId, maxTargets: 1 }))
       .catch(() => undefined)
     void import('./chembl')
       .then(m => m.enrichChemblLigandsForKb({ targetId, maxTargets: 1 }))
+      .catch(() => undefined)
+    void import('./emdb')
+      .then(m => m.enrichEmdbForKb({ targetId, maxEntries: 6 }))
+      .catch(() => undefined)
+    void import('./pdbe-kb')
+      .then(m => m.enrichPdbeKbForKb({ targetId, maxTargets: 1 }))
+      .catch(() => undefined)
+    void import('./string-ppi')
+      .then(m => m.enrichStringPpiForKb({ targetId, maxTargets: 1 }))
+      .catch(() => undefined)
+    void import('./europe-pmc')
+      .then(m => m.enrichEuropePmcForKb({ targetId, maxItems: 4 }))
+      .catch(() => undefined)
+    void import('./open-targets')
+      .then(m => m.enrichOpenTargetsForKb({ targetId, maxTargets: 1 }))
       .catch(() => undefined)
   }
 
@@ -798,6 +813,58 @@ export async function ingestEvaluationToKb(input: KbIngestInput): Promise<KbInge
     chunksUpserted,
     embeddedCount: embedByDraftIdx.size,
   }
+}
+
+/** 按 jobId 将单条已完成的 EvaluationJob 回填到独立知识库（幂等，供单任务问答按需补录） */
+export async function ingestJobToKb(jobId: string): Promise<KbIngestResult | null> {
+  await ensureKbSchema()
+  const job = await db.evaluationJob.findUnique({
+    where: { id: jobId },
+    include: { assets: { orderBy: { order: 'asc' } } },
+  })
+  if (!job || job.status !== 'done') return null
+  const summary = job.summary ? JSON.parse(job.summary) : null
+  const directPdbs: PdbEntry[] = job.pdbs ? JSON.parse(job.pdbs) : []
+  const blastHits: BlastHit[] = job.blastHits ? JSON.parse(job.blastHits) : []
+  const literature: LiteratureItem[] = job.literature ? JSON.parse(job.literature) : []
+  const uSum = summary?.uniprot
+  const uniprot: UniprotInfo | null = uSum?.uniprotId
+    ? {
+        uniprotId: uSum.uniprotId,
+        entryName: uSum.entryName || uSum.uniprotId,
+        proteinName: uSum.proteinName || job.title || uSum.uniprotId,
+        geneNames: uSum.geneNames || [],
+        organism: uSum.organism || '',
+        sequenceLength: uSum.sequenceLength || 0,
+        sequence: '',
+        features: [],
+      }
+    : null
+  return ingestEvaluationToKb({
+    jobId: job.id,
+    ownerKey: job.ownerKey,
+    uniprot,
+    proteinNameFallback: uSum?.proteinName || job.title || undefined,
+    goal: job.goal,
+    directPdbs,
+    rangeOutsidePdbs: summary?.rangeOutsidePdbs,
+    blastHits,
+    literature,
+    ligands: summary?.ligands,
+    oligomer: summary?.oligomer ?? null,
+    mwAugment: summary?.mwAugment ?? null,
+    afSummary: summary?.alphafold ?? null,
+    esmSummary: summary?.esmfold ?? null,
+    images: job.assets.map(a => ({
+      id: a.id,
+      kind: a.kind as ParsedImage['kind'],
+      caption: a.caption ?? '',
+      mime: a.mime,
+      sizeKB: Math.round(a.size / 1024),
+      vlmKind: a.vlm,
+    })),
+    reportMarkdown: job.reportMarkdown,
+  })
 }
 
 /** 将历史已完成的 EvaluationJob 批量回填到独立知识库（幂等，可重复执行） */

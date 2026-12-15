@@ -15,6 +15,7 @@ import {
   ExternalLink,
   Eye,
   FileCheck2,
+  FolderPlus,
   Layers,
   Loader2,
   ChevronDown,
@@ -363,10 +364,14 @@ function ReportFrame({
 export interface ResultViewProps {
   job: JobDetail
   onNewEvaluation: () => void
+  /** Phase 4B：打开知识库抽屉并锁定当前评估任务 */
+  onAskKb?: () => void
+  /** Phase 4C：一键将本次评估转为立项项目 */
+  onCreateProject?: () => void
 }
 
 /** 结果视图（done）：返回栏 → 刊头 → 规格格栅 → 评分 → 报告操作 → 实验数据 → PDB → BLAST → 文献 */
-export function ResultView({ job, onNewEvaluation }: ResultViewProps) {
+export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: ResultViewProps) {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewLoaded, setPreviewLoaded] = useState(false)
   const [previewSlow, setPreviewSlow] = useState(false)
@@ -655,6 +660,28 @@ export function ResultView({ job, onNewEvaluation }: ResultViewProps) {
         <span className="font-mono text-[11px] text-muted-foreground/85">
           作业 {job.id.slice(0, 8)} · 耗时 {formatDuration(Math.round((summary.durationMs ?? 0) / 1000))}
         </span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {onCreateProject && (
+            <Button
+              variant="outline"
+              onClick={onCreateProject}
+              className="h-9 gap-1.5 rounded-lg border-emerald-500/35 bg-emerald-500/[0.05] px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
+            >
+              <FolderPlus className="size-3.5" />
+              转为项目
+            </Button>
+          )}
+          {onAskKb && (
+            <Button
+              variant="outline"
+              onClick={onAskKb}
+              className="h-9 gap-1.5 rounded-lg border-primary/35 bg-primary/[0.05] px-3 text-xs font-medium text-primary hover:bg-primary/10"
+            >
+              <Database className="size-3.5" />
+              向知识库提问本任务
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* 1. 刊头 */}

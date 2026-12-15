@@ -93,6 +93,29 @@ interface InternalNoteRow {
   updatedAt: string
 }
 
+interface CompletenessCatalogItem {
+  key: string
+  label: string
+  shortLabel: string
+  enrichMode?: string
+}
+
+interface TargetCompletenessItem {
+  targetId: string
+  completenessPct: number
+  coveredCount: number
+  totalSources: number
+  sources: Record<string, boolean>
+  missingEnrichModes: string[]
+}
+
+interface CompletenessResp {
+  ok: boolean
+  avgCompletenessPct: number
+  catalog: CompletenessCatalogItem[]
+  items: TargetCompletenessItem[]
+}
+
 interface BackupRow {
   name: string
   createdAt: string
@@ -133,6 +156,7 @@ export default function KnowledgeBasePage() {
 
   const [stats, setStats] = useState<KbStatsResp | null>(null)
   const [targets, setTargets] = useState<KbTargetRow[]>([])
+  const [completeness, setCompleteness] = useState<CompletenessResp | null>(null)
   const [targetQuery, setTargetQuery] = useState('')
 
   const [agg, setAgg] = useState<AggregateData | null>(null)
@@ -156,12 +180,14 @@ export default function KnowledgeBasePage() {
   const [notice, setNotice] = useState<string | null>(null)
 
   const loadCore = useCallback(async () => {
-    const [sRes, tRes] = await Promise.all([
+    const [sRes, tRes, cRes] = await Promise.all([
       fetch('/api/kb/stats').then(r => r.json()).catch(() => null),
       fetch(`/api/kb/targets?limit=120${targetQuery ? `&q=${encodeURIComponent(targetQuery)}` : ''}`).then(r => r.json()).catch(() => null),
+      fetch('/api/kb/completeness?limit=120').then(r => r.json()).catch(() => null),
     ])
     if (sRes?.ok) setStats(sRes)
     if (tRes?.ok) setTargets(tRes.items ?? [])
+    if (cRes?.ok) setCompleteness(cRes)
   }, [targetQuery])
 
   const loadStructures = useCallback(async () => {
@@ -277,18 +303,24 @@ export default function KnowledgeBasePage() {
     <div className="min-h-dvh bg-background text-foreground">
       {/* 顶栏 */}
       <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-background/90 px-4 backdrop-blur sm:px-6">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
-        >
-          <ArrowLeft className="size-4" />
-          返回评估台
+        <Link href="/" className="flex items-center gap-2 font-semibold">
+          <span className="flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#6d74e0] via-[#5e6ad2] to-[#7a5ce4] text-xs font-bold text-white">
+            T
+          </span>
+          <span className="text-sm font-bold">TargetEval</span>
         </Link>
         <span className="h-4 w-px bg-border" />
-        <div className="flex items-center gap-2">
-          <Database className="size-4 text-primary" />
-          <h1 className="text-sm font-semibold">结构生物学知识库工作台</h1>
-        </div>
+        <nav className="flex items-center gap-1" aria-label="主工作区导航">
+          <Link href="/" className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground">
+            靶点评估
+          </Link>
+          <Link href="/projects" className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground">
+            项目管理
+          </Link>
+          <Link href="/kb" className="rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-semibold text-primary">
+            知识库
+          </Link>
+        </nav>
         <div className="ml-auto flex items-center gap-1.5">
           <button
             type="button"
@@ -311,15 +343,20 @@ export default function KnowledgeBasePage() {
           <button
             type="button"
             disabled={Boolean(opsBusy)}
-            onClick={() => void runOp('enrich', '/api/kb/enrich', { mode: 'all', limit: 10 }, d => {
-              const ch = d.chembl as { enriched?: number; totalCompounds?: number } | null
+            onClick={() => void runOp('enrich', '/api/kb/enrich', { mode: 'all', limit: 8 }, d => {
+              const ch = d.chembl as { enriched?: number } | null
               const af = d.alphafold as { enriched?: number } | null
-              return `科学维度补全完成：ChEMBL ${ch?.enriched ?? 0} 靶点（${ch?.totalCompounds ?? 0} 化合物）· AlphaFold 域分析 ${af?.enriched ?? 0} 靶点`
+              const em = d.emdb as { enriched?: number } | null
+              const pk = d.pdbeKb as { enriched?: number } | null
+              const sp = d.stringPpi as { enriched?: number } | null
+              const ep = d.europePmc as { recoveredMethods?: number; preprintsAdded?: number } | null
+              const ot = d.openTargets as { enriched?: number } | null
+              return `7 源扩展补全完成：EMDB +${em?.enriched ?? 0} · PDBe-KB +${pk?.enriched ?? 0} · STRING +${sp?.enriched ?? 0} · EuropePMC +${(ep?.recoveredMethods ?? 0) + (ep?.preprintsAdded ?? 0)} · OpenTargets +${ot?.enriched ?? 0} · ChEMBL +${ch?.enriched ?? 0} · AF域 +${af?.enriched ?? 0}`
             })}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 lg:inline-flex"
+            className="hidden h-8 items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-2.5 text-xs font-medium text-primary hover:bg-primary/10 disabled:opacity-50 lg:inline-flex"
           >
-            <BarChart3 className="size-3.5" />
-            补全 ChEMBL/AF域
+            <BarChart3 className={cn('size-3.5', opsBusy === 'enrich' && 'animate-pulse')} />
+            {opsBusy === 'enrich' ? '补全中…' : '一键补全 7 源数据'}
           </button>
           <button
             type="button"
@@ -424,7 +461,7 @@ export default function KnowledgeBasePage() {
                     <th className="px-3 py-2">长度</th>
                     <th className="px-3 py-2">PDB</th>
                     <th className="px-3 py-2">文献</th>
-                    <th className="px-3 py-2">切块</th>
+                    <th className="px-3 py-2">10 源完整度矩阵</th>
                     <th className="px-3 py-2 text-right">操作</th>
                   </tr>
                 </thead>
@@ -454,16 +491,70 @@ export default function KnowledgeBasePage() {
                       <td className="px-3 py-2 font-mono">{t.sequenceLength ? `${t.sequenceLength} aa` : '—'}</td>
                       <td className="px-3 py-2 font-mono">{t.counts.structures}</td>
                       <td className="px-3 py-2 font-mono">{t.counts.literatures}</td>
-                      <td className="px-3 py-2 font-mono">{t.counts.chunks}</td>
+                      <td className="px-3 py-2">
+                        {(() => {
+                          const comp = completeness?.items.find(c => c.targetId === t.id)
+                          if (!comp) return <span className="font-mono text-muted-foreground">{t.counts.chunks} 块</span>
+                          return (
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center gap-1.5">
+                                <div className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
+                                  <div
+                                    className={cn(
+                                      'h-full rounded-full transition-all',
+                                      comp.completenessPct >= 70 ? 'bg-emerald-500' : comp.completenessPct >= 40 ? 'bg-amber-500' : 'bg-slate-400',
+                                    )}
+                                    style={{ width: `${comp.completenessPct}%` }}
+                                  />
+                                </div>
+                                <span className="font-mono text-[10.5px] font-medium">
+                                  {comp.coveredCount}/{comp.totalSources} ({comp.completenessPct}%)
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {(completeness?.catalog ?? []).map(srcMeta => {
+                                  const ok = Boolean(comp.sources[srcMeta.key])
+                                  return (
+                                    <span
+                                      key={srcMeta.key}
+                                      title={`${srcMeta.label}：${ok ? '已收录' : '未收录'}`}
+                                      className={cn(
+                                        'rounded px-1 py-px font-mono text-[9px]',
+                                        ok
+                                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                          : 'bg-muted text-muted-foreground/60',
+                                      )}
+                                    >
+                                      {srcMeta.shortLabel}
+                                    </span>
+                                  )
+                                })}
+                              </div>
+                            </div>
+                          )
+                        })()}
+                      </td>
                       <td className="px-3 py-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => { setChatTarget(t.id); setChatOpen(true) }}
-                          className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] hover:bg-accent"
-                        >
-                          <MessageSquare className="size-3" />
-                          针对提问
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={Boolean(opsBusy)}
+                            onClick={() => void runOp(`enrich_${t.id}`, '/api/kb/enrich', { mode: 'all', targetId: t.id, limit: 1 }, () => `已完成 ${t.uniprotId || t.id} 的 7 源扩展数据补全`)}
+                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+                            title="为该靶点一键补全 EMDB / PDBe-KB / STRING / Europe PMC / Open Targets / ChEMBL / AlphaFold 域"
+                          >
+                            <RefreshCw className={cn('size-3', opsBusy === `enrich_${t.id}` && 'animate-spin')} />
+                            补全
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setChatTarget(t.id); setChatOpen(true) }}
+                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] hover:bg-accent"
+                          >
+                            <MessageSquare className="size-3" />
+                            针对提问
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

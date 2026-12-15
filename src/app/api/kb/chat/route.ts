@@ -18,6 +18,9 @@ export async function POST(req: Request) {
       question?: string
       history?: KbChatTurn[]
       targetId?: string
+      jobId?: string
+      batchReportId?: string
+      projectId?: string
       sourceScope?: KbSourceScope
       stream?: boolean
       llm?: unknown
@@ -32,6 +35,9 @@ export async function POST(req: Request) {
           .slice(-6)
       : []
     const targetId = typeof body.targetId === 'string' && body.targetId.trim() ? body.targetId.trim() : undefined
+    const jobId = typeof body.jobId === 'string' && body.jobId.trim() ? body.jobId.trim() : undefined
+    const batchReportId = typeof body.batchReportId === 'string' && body.batchReportId.trim() ? body.batchReportId.trim() : undefined
+    const projectId = typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : undefined
     const sourceScope: KbSourceScope = body.sourceScope === 'public_db' || body.sourceScope === 'internal_exp' ? body.sourceScope : 'all'
     const llmOverride = sanitizeLlmOverride(body.llm)
     const wantStream = Boolean(body.stream) || (req.headers.get('accept') ?? '').includes('text/event-stream')
@@ -42,6 +48,9 @@ export async function POST(req: Request) {
           question,
           history,
           targetId,
+          jobId,
+          batchReportId,
+          projectId,
           sourceScope,
           signal: req.signal,
         }),
@@ -68,6 +77,10 @@ export async function POST(req: Request) {
             question,
             history,
             targetId,
+            jobId,
+            batchReportId,
+            projectId,
+            sourceScope,
             signal: req.signal,
             onEvent: send,
           }),

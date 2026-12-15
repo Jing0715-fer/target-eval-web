@@ -77,10 +77,38 @@ const STARTER_QUESTIONS = [
   '横向对比知识库中已评估靶点的结构覆盖、宿主偏好与实验可行性',
 ]
 
-/** 将正文中的引用锚点 [PDB:8KFX] / [PMC:PMCxxx] / [PMID:xxx] / [UniProt:xxx] 转为可点击内联胶囊链接 */
+const JOB_STARTER_QUESTIONS = [
+  '总结本次评估推荐的表达宿主、截短构建区间与纯化/制样关键参数',
+  '对比本次任务命中的 X-ray 与 Cryo-EM 代表结构条件及分辨率',
+  '本次评估中该靶点的主要结构解析风险点与稳定化突变策略有哪些？',
+  '汇总本次任务关联文献 Methods 中的表达载体、缓冲液与去垢剂配方',
+]
+
+const BATCH_STARTER_QUESTIONS = [
+  '对比本合并报告中各靶点的结构覆盖度、表达宿主偏好与解析可行性',
+  '本组靶点是否存在共有复合物结构？有哪些可复用的共表达或制样条件？',
+  '给出本批次靶点的实验推进优先级与构建截短策略建议',
+  '汇总本批次关联文献 Methods 中的蛋白表达与纯化方案',
+]
+
+const PROJECT_STARTER_QUESTIONS = [
+  '总结本项目当前阶段进展、已验证的表达纯化参数与下一步实验建议',
+  '梳理本项目迄今的踩坑/失败复盘，并结合公共库文献给出优化方案',
+  '盘点本项目交付物清单、当前验收状态与待补齐材料',
+  '对比本项目前期评估结论与实际执行数据的差异',
+]
+
+export interface KbActiveJobScope {
+  id: string
+  label: string
+  targetId?: string | null
+  kind: 'job' | 'batch' | 'project'
+}
+
+/** 将正文中的引用锚点 [PDB:8KFX] / [PMC:PMCxxx] / [PMID:xxx] / [UniProt:xxx] / [评估任务:xxx] 转为可点击内联胶囊链接 */
 function linkifyCitationAnchors(md: string): string {
   return md.replace(
-    /\[(PDB:[0-9A-Z]{4}|PMC:PMC\d+|PMID:\d+|UniProt:[A-Z0-9]{6,10}|Ligand:[A-Z0-9]{1,5}|ChEMBL:CHEMBL\d+|AlphaFold:[A-Z0-9]+|内部记录:[a-zA-Z0-9_-]+|评估表:[a-zA-Z0-9_-]+)\](?!\()/gi,
+    /\[(PDB:[0-9A-Z]{4}|PMC:PMC\d+|PMID:\d+|UniProt:[A-Z0-9]{6,10}|Ligand:[A-Z0-9]{1,5}|ChEMBL:CHEMBL\d+|AlphaFold:[A-Z0-9]+|EMDB:EMD-\d+|PDBe-KB:[A-Z0-9]+|STRING:[A-Z0-9]+|EuropePMC:[A-Z0-9_-]+|OpenTargets:[A-Z0-9]+|内部记录:[a-zA-Z0-9_-]+|评估表:[a-zA-Z0-9_-]+|评估任务:[a-zA-Z0-9_-]+|报告:[a-zA-Z0-9_-]+|合并报告:[a-zA-Z0-9_-]+|项目:[a-zA-Z0-9_-]+|项目实验:[a-zA-Z0-9_-]+|项目交付:[a-zA-Z0-9_-]+)\](?!\()/gi,
     (_m, inner: string) => `[\[${inner}\]](#kb-cite-${encodeURIComponent(`[${inner}]`)})`,
   )
 }
@@ -90,9 +118,13 @@ export interface KbChatDrawerProps {
   onOpenChange: (open: boolean) => void
   /** 当前结果页正在查看的靶点 UniProt ID（若存在则自动预选范围） */
   activeTargetId?: string | null
+  /** Phase 4B：锁定到单个评估任务或合并报告上下文 */
+  activeJob?: KbActiveJobScope | null
+  /** 解除单任务锁定（切回全库/靶点模式） */
+  onClearActiveJob?: () => void
 }
 
-export function KbChatDrawer({ open, onOpenChange, activeTargetId }: KbChatDrawerProps) {
+export function KbChatDrawer({ open, onOpenChange, activeTargetId, activeJob, onClearActiveJob }: KbChatDrawerProps) {
   const [stats, setStats] = useState<KbStatsData | null>(null)
   const [targets, setTargets] = useState<KbTargetOption[]>([])
   const [selectedTarget, setSelectedTarget] = useState<string>('')
@@ -128,11 +160,28 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId }: KbChatDrawe
     void refreshMeta()
   }, [open])
 
+  const prevJobKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (activeTargetId && open) {
+    const key = activeJob ? `${activeJob.kind}:${activeJob.id}` : null
+    if (key !== prevJobKeyRef.current) {
+      prevJobKeyRef.current = key
+      if (key) {
+        setMessages([])
+        setExpandedCite(null)
+        if (activeJob?.targetId) {
+          setSelectedTarget(activeJob.targetId.toUpperCase())
+        } else {
+          setSelectedTarget('')
+        }
+      }
+    }
+  }, [activeJob])
+
+  useEffect(() => {
+    if (!activeJob && activeTargetId && open) {
       setSelectedTarget(activeTargetId.toUpperCase())
     }
-  }, [activeTargetId, open])
+  }, [activeTargetId, activeJob, open])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -269,7 +318,10 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId }: KbChatDrawe
         body: JSON.stringify({
           question: q,
           history,
-          targetId: selectedTarget || undefined,
+          targetId: activeJob ? (activeJob.targetId || undefined) : (selectedTarget || undefined),
+          jobId: activeJob?.kind === 'job' ? activeJob.id : undefined,
+          batchReportId: activeJob?.kind === 'batch' ? activeJob.id : undefined,
+          projectId: activeJob?.kind === 'project' ? activeJob.id : undefined,
           sourceScope,
           stream: true,
           llm,
@@ -460,24 +512,57 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId }: KbChatDrawe
           </div>
         </div>
 
+        {/* Phase 4B：单评估任务 / 合并报告锁定横幅 */}
+        {activeJob && (
+          <div className="flex items-center justify-between gap-2 border-b border-primary/25 bg-primary/[0.07] px-4 py-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
+                {activeJob.kind === 'batch' ? '合并报告' : activeJob.kind === 'project' ? '项目锁定' : '单任务锁定'}
+              </span>
+              <span className="truncate font-medium text-foreground" title={activeJob.label}>
+                {activeJob.label}
+              </span>
+              <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                #{activeJob.id.slice(0, 8)}
+              </span>
+            </div>
+            {onClearActiveJob && (
+              <button
+                type="button"
+                onClick={onClearActiveJob}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-primary/30 bg-background/80 px-2 py-0.5 text-[11px] font-medium text-primary transition hover:bg-primary/10"
+              >
+                切回全库
+                <X className="size-3" />
+              </button>
+            )}
+          </div>
+        )}
+
         {/* 范围选择与回填提示 */}
         <div className="flex flex-wrap items-center gap-2 border-b border-border/70 bg-muted/30 px-4 py-2 text-xs">
           <label className="font-medium text-muted-foreground" htmlFor="kb-target-scope">
             查询范围：
           </label>
-          <select
-            id="kb-target-scope"
-            value={selectedTarget}
-            onChange={e => setSelectedTarget(e.target.value)}
-            className="h-7 max-w-[280px] rounded-md border border-border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring/30"
-          >
-            <option value="">全部知识库（跨靶点检索）</option>
-            {targets.map(t => (
-              <option key={t.id} value={t.id}>
-                {t.uniprotId || t.id} · {t.proteinName.slice(0, 28)} ({t.counts.structures} PDB / {t.counts.literatures} 文献)
-              </option>
-            ))}
-          </select>
+          {activeJob ? (
+            <span className="inline-flex h-7 items-center rounded-md border border-primary/30 bg-background px-2 text-xs font-medium text-primary">
+              仅限本{activeJob.kind === 'batch' ? '合并报告' : activeJob.kind === 'project' ? '项目全周期' : '评估任务'}关联数据
+            </span>
+          ) : (
+            <select
+              id="kb-target-scope"
+              value={selectedTarget}
+              onChange={e => setSelectedTarget(e.target.value)}
+              className="h-7 max-w-[280px] rounded-md border border-border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring/30"
+            >
+              <option value="">全部知识库（跨靶点检索）</option>
+              {targets.map(t => (
+                <option key={t.id} value={t.id}>
+                  {t.uniprotId || t.id} · {t.proteinName.slice(0, 28)} ({t.counts.structures} PDB / {t.counts.literatures} 文献)
+                </option>
+              ))}
+            </select>
+          )}
           <select
             aria-label="知识来源范围"
             value={sourceScope}
@@ -541,9 +626,16 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId }: KbChatDrawe
                 每次靶点评估完成后，UniProt 完整注释（含糖基化/突变/疾病）、RCSB 表达宿主/结晶与电镜条件、PubMed 完整摘要及客户评估表要点都会自动沉淀到独立知识库。所有回答均附带可点击溯源的引用锚点。
               </div>
               <div className="space-y-2">
-                <p className="text-[11px] font-medium text-muted-foreground">快速提问示例</p>
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  {activeJob
+                    ? `针对本${activeJob.kind === 'batch' ? '合并报告' : activeJob.kind === 'project' ? '项目' : '评估任务'}的快速提问`
+                    : '快速提问示例'}
+                </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {STARTER_QUESTIONS.map(q => (
+                  {(activeJob
+                    ? (activeJob.kind === 'batch' ? BATCH_STARTER_QUESTIONS : activeJob.kind === 'project' ? PROJECT_STARTER_QUESTIONS : JOB_STARTER_QUESTIONS)
+                    : STARTER_QUESTIONS
+                  ).map(q => (
                     <button
                       key={q}
                       type="button"

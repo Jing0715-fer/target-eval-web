@@ -9,6 +9,8 @@ import {
   ArrowLeft,
   Atom,
   BookOpenText,
+  Database,
+  FolderPlus,
   Dna,
   Download,
   ExternalLink,
@@ -46,6 +48,10 @@ export interface MergedReportViewProps {
   onNewEvaluation: () => void
   /** 需求B：重新生成成功后回调（父级同步 flow 状态，切靶点再切回仍显示新版） */
   onRegenerated?: (report: BatchReportInfo) => void
+  /** Phase 4B：打开知识库抽屉并锁定当前合并报告 */
+  onAskKb?: () => void
+  /** Phase 4C：一键将本合并报告转为立项项目 */
+  onCreateProject?: () => void
 }
 
 /* ---------------- v2.10 ③：内嵌完整 HTML 合并报告（与下载同一份文件） ---------------- */
@@ -357,7 +363,7 @@ function TargetMiniReport({ t, index }: { t: MergedTargetLite; index: number }) 
  * 报告文件丢失时降级为旧版 React 数据区块（合并分析全文 / 各靶点数据列表）。
  * v1.11：新增各靶点 PDB / 同源结构 / 文献三组数据列表（带 UniProt 归属分组头）
  */
-export function MergedReportView({ report: reportProp, targetLabels, onNewEvaluation, onRegenerated }: MergedReportViewProps) {
+export function MergedReportView({ report: reportProp, targetLabels, onNewEvaluation, onRegenerated, onAskKb, onCreateProject }: MergedReportViewProps) {
   // 需求B：重新生成成功后的本地覆盖（同 id）— 父级未接 onRegenerated 时视图也能自刷新
   const [override, setOverride] = useState<BatchReportInfo | null>(null)
   const report = override && override.id === reportProp.id ? override : reportProp
@@ -486,6 +492,28 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
         <span className="font-mono text-[11px] text-muted-foreground/85">
           合并报告 {report.id.slice(0, 8)} · <span className="num-glow">{targetLabels.length}</span> 个关联靶点
         </span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {onCreateProject && (
+            <Button
+              variant="outline"
+              onClick={onCreateProject}
+              className="h-9 gap-1.5 rounded-lg border-emerald-500/35 bg-emerald-500/[0.05] px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
+            >
+              <FolderPlus className="size-3.5" />
+              转为项目
+            </Button>
+          )}
+          {onAskKb && (
+            <Button
+              variant="outline"
+              onClick={onAskKb}
+              className="h-9 gap-1.5 rounded-lg border-violet-500/35 bg-violet-500/[0.06] px-3 text-xs font-medium text-violet-600 hover:bg-violet-500/15 dark:text-violet-400"
+            >
+              <Database className="size-3.5" />
+              向知识库提问本报告
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* v2.37：本地缓存副本来源横幅（服务端实例已回收，数据来自浏览器留存副本） */}

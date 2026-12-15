@@ -14,7 +14,8 @@ import { MergedReportView } from '@/components/eval/merged-report-view'
 import { BatchBar } from '@/components/eval/batch-bar'
 import { HistoryDialog, RecentEvaluations } from '@/components/eval/history'
 import { LlmConfigPanel } from '@/components/eval/llm-config-panel'
-import { KbChatDrawer } from '@/components/eval/kb-chat-drawer'
+import { KbChatDrawer, type KbActiveJobScope } from '@/components/eval/kb-chat-drawer'
+import type { BatchReportListItem, JobListItem } from '@/components/eval/types'
 import { useEvaluationFlow } from '@/components/eval/use-evaluation-flow'
 import { useHighThroughputFlow } from '@/components/eval/use-high-throughput-flow'
 import { HighThroughputView } from '@/components/eval/high-throughput-progress'
@@ -171,6 +172,7 @@ export default function Home() {
   const [historyKey, setHistoryKey] = useState(0)
   const [llmConfigOpen, setLlmConfigOpen] = useState(false)
   const [kbOpen, setKbOpen] = useState(false)
+  const [kbJobScope, setKbJobScope] = useState<KbActiveJobScope | null>(null)
   const [engine, setEngine] = useState<{ summary: string; isBuiltin: boolean }>({
     summary: 'Z.ai GLM-4.6（内置）',
     isBuiltin: true,
@@ -257,6 +259,74 @@ export default function Home() {
     void flow.loadBatchReport(id)
   }
 
+  const openKbForJobItem = (job: JobListItem) => {
+    setHistoryOpen(false)
+    setKbJobScope({
+      id: job.id,
+      label: job.proteinName || job.title || job.uniprotId || `任务 ${job.id.slice(0, 8)}`,
+      targetId: job.uniprotId || null,
+      kind: 'job',
+    })
+    setKbOpen(true)
+  }
+
+  const openKbForBatchItem = (report: BatchReportListItem) => {
+    setHistoryOpen(false)
+    setKbJobScope({
+      id: report.id,
+      label: report.title || `合并报告 ${report.id.slice(0, 8)}`,
+      targetId: null,
+      kind: 'batch',
+    })
+    setKbOpen(true)
+  }
+
+  const createProjectFromEval = async (opts: { fromJobId?: string; fromBatchReportId?: string }) => {
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(opts),
+      }).then(r => r.json())
+      if (res?.ok && res.project) {
+        toast({
+          title: `已转立项 ${res.project.code}`,
+          description: `项目「${res.project.name}」已创建并同步知识库，正在跳转项目管理页…`,
+        })
+        if (typeof window !== 'undefined') {
+          window.location.href = `/projects?id=${encodeURIComponent(res.project.id)}`
+        }
+      } else {
+        toast({ title: '转立项失败', description: res?.error || '请稍后重试', variant: 'destructive' })
+      }
+    } catch {
+      toast({ title: '转立项失败', description: '网络请求异常', variant: 'destructive' })
+    }
+  }
+
+  const openKbFromHeader = () => {
+    if (flow.phase === 'done' && !htActive) {
+      if (flow.batch?.mergedReport && flow.batch.view === 'merged') {
+        setKbJobScope({
+          id: flow.batch.mergedReport.id,
+          label: flow.batch.mergedReport.title || `合并报告 ${flow.batch.mergedReport.id.slice(0, 8)}`,
+          targetId: null,
+          kind: 'batch',
+        })
+      } else if (flow.job) {
+        setKbJobScope({
+          id: flow.job.id,
+          label: flow.job.summary?.uniprot?.proteinName || flow.job.uniprotId || flow.job.goal || `任务 ${flow.job.id.slice(0, 8)}`,
+          targetId: activeTargetId,
+          kind: 'job',
+        })
+      }
+    } else {
+      setKbJobScope(null)
+    }
+    setKbOpen(true)
+  }
+
   return (
     // v2.87：overflow-x-clip — Hero 环境层（studio-grid/ambient -inset-x-8 出血）
     // 在窄屏把文档撑出横向滚动条（390px 视口实测 406px）；clip（非 hidden）
@@ -268,7 +338,7 @@ export default function Home() {
         onHome={handleNewEvaluation}
         canGoHome={flow.phase !== 'idle' && !flow.loadingHistoryJob}
         onOpenLlmConfig={() => setLlmConfigOpen(true)}
-        onOpenKb={() => setKbOpen(true)}
+        onOpenKb={openKbFromHeader}
         engineIsBuiltin={engine.isBuiltin}
         isIdle={flow.phase === 'idle'}
       />
@@ -342,6 +412,9 @@ export default function Home() {
                           onOpenJob={openHistoryJob}
                           onOpenBatchReport={openBatchReport}
                           onOpenHistory={() => setHistoryOpen(true)}
+                          onAskKbJob={openKbForJobItem}
+                          onAskKbBatch={openKbForBatchItem}
+                          onCreateProjectFromJob={(job) => void createProjectFromEval({ fromJobId: job.id })}
                         />
                       </div>
                     </aside>
@@ -397,9 +470,40 @@ export default function Home() {
                       targetLabels={flow.batch.items.map(x => x.label)}
                       onNewEvaluation={handleNewEvaluation}
                       onRegenerated={flow.updateMergedReport}
+                      onCreateProject={() => {
+                        if (flow.batch?.mergedReport) {
+                          void createProjectFromEval({ fromBatchReportId: flow.batch.mergedReport.id })
+                        }
+                      }}
+                      onAskKb={() => {
+                        if (!flow.batch?.mergedReport) return
+                        setKbJobScope({
+                          id: flow.batch.mergedReport.id,
+                          label: flow.batch.mergedReport.title || `合并报告 ${flow.batch.mergedReport.id.slice(0, 8)}`,
+                          targetId: null,
+                          kind: 'batch',
+                        })
+                        setKbOpen(true)
+                      }}
                     />
                   ) : (
-                    <ResultView job={flow.job} onNewEvaluation={handleNewEvaluation} />
+                    <ResultView
+                      job={flow.job}
+                      onNewEvaluation={handleNewEvaluation}
+                      onCreateProject={() => {
+                        if (flow.job) void createProjectFromEval({ fromJobId: flow.job.id })
+                      }}
+                      onAskKb={() => {
+                        if (!flow.job) return
+                        setKbJobScope({
+                          id: flow.job.id,
+                          label: flow.job.summary?.uniprot?.proteinName || flow.job.uniprotId || flow.job.goal || `任务 ${flow.job.id.slice(0, 8)}`,
+                          targetId: activeTargetId,
+                          kind: 'job',
+                        })
+                        setKbOpen(true)
+                      }}
+                    />
                   )}
                 </motion.div>
               )}
@@ -421,6 +525,9 @@ export default function Home() {
           setHistoryOpen(false)
           openBatchReport(id)
         }}
+        onAskKbJob={openKbForJobItem}
+        onAskKbBatch={openKbForBatchItem}
+        onCreateProjectFromJob={(job) => void createProjectFromEval({ fromJobId: job.id })}
       />
 
       <LlmConfigPanel
@@ -433,6 +540,8 @@ export default function Home() {
         open={kbOpen}
         onOpenChange={setKbOpen}
         activeTargetId={activeTargetId}
+        activeJob={kbJobScope}
+        onClearActiveJob={() => setKbJobScope(null)}
       />
     </div>
   )

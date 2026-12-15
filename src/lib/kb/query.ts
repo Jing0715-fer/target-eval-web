@@ -43,6 +43,7 @@ function buildFtsQuery(raw: string): string {
 
 export interface KbStructureFilter {
   targetId?: string
+  pdbIds?: string[]        // 限定只检索指定 PDB 集合（单任务/合并报告级范围隔离）
   method?: string          // xray | cryoem | nmr | 任意子串
   maxResolution?: number
   hostOrganism?: string    // 如 coli / Sf9 / HEK / Spodoptera / Homo sapiens
@@ -57,9 +58,11 @@ export async function queryKbStructures(filter: KbStructureFilter) {
   await ensureKbSchema()
   const limit = Math.min(100, Math.max(1, filter.limit ?? 30))
 
+  const scopedPdbIds = filter.pdbIds?.map(x => x.trim().toUpperCase()).filter(Boolean)
   const links = await db.kbTargetStructure.findMany({
     where: {
       ...(filter.targetId ? { targetId: filter.targetId.toUpperCase() } : {}),
+      ...(scopedPdbIds && scopedPdbIds.length > 0 ? { pdbId: { in: scopedPdbIds } } : {}),
       ...(filter.directOnly ? { isDirect: true } : {}),
     },
     include: {
@@ -196,6 +199,11 @@ export async function getKbTargetProfile(query: string) {
 export interface KbSearchParams {
   query: string
   targetId?: string
+  targetIds?: string[]
+  /** 仅召回指定实体集合（用于单评估任务/合并报告级隔离） */
+  entityIds?: string[]
+  /** 限定 eval_table / report_chapter 来源必须属于这些 jobId */
+  jobIds?: string[]
   sourceTypes?: string[]
   limit?: number
 }
@@ -217,15 +225,22 @@ export async function searchKbChunks(params: KbSearchParams) {
       try {
         const whereParts = [`"KbChunkFts" MATCH ?`]
         const sqlParams: unknown[] = [ftsQuery]
-        if (params.targetId) {
+        const normalizedTargets = params.targetIds?.length
+          ? params.targetIds.map(x => x.trim().toUpperCase()).filter(Boolean)
+          : (params.targetId ? [params.targetId.trim().toUpperCase()] : [])
+        if (normalizedTargets.length === 1) {
           whereParts.push(`"targetId" = ?`)
-          sqlParams.push(params.targetId.toUpperCase())
+          sqlParams.push(normalizedTargets[0])
+        } else if (normalizedTargets.length > 1) {
+          whereParts.push(`"targetId" IN (${normalizedTargets.map(() => '?').join(',')})`)
+          sqlParams.push(...normalizedTargets)
         }
         if (params.sourceTypes?.length) {
           whereParts.push(`"sourceType" IN (${params.sourceTypes.map(() => '?').join(',')})`)
           sqlParams.push(...params.sourceTypes)
         }
-        sqlParams.push(limit * 4)
+        const fetchLimit = (params.entityIds?.length || params.jobIds?.length) ? limit * 10 : limit * 4
+        sqlParams.push(fetchLimit)
         const rows = await db.$queryRawUnsafe<Array<{ chunkId: string; rank: number }>>(
           `SELECT "chunkId", bm25("KbChunkFts") AS rank FROM "KbChunkFts" WHERE ${whereParts.join(' AND ')} ORDER BY rank LIMIT ?`,
           ...sqlParams,
@@ -241,16 +256,21 @@ export async function searchKbChunks(params: KbSearchParams) {
     }
   }
 
+  const targetFilterWhere = params.targetIds?.length
+    ? { targetId: { in: params.targetIds.map(x => x.trim().toUpperCase()).filter(Boolean) } }
+    : (params.targetId ? { targetId: params.targetId.trim().toUpperCase() } : {})
+
   // 2) 若 FTS5 无命中，回落 Prisma LIKE 检索
   if (candidateScores.size === 0) {
     const fallbackRows = await db.kbChunk.findMany({
       where: {
-        ...(params.targetId ? { targetId: params.targetId.toUpperCase() } : {}),
+        ...targetFilterWhere,
         ...(params.sourceTypes?.length ? { sourceType: { in: params.sourceTypes } } : {}),
+        ...(params.entityIds?.length ? { entityId: { in: params.entityIds } } : {}),
         OR: [{ title: { contains: q } }, { content: { contains: q } }],
       },
       select: { id: true },
-      take: limit * 2,
+      take: (params.entityIds?.length || params.jobIds?.length) ? limit * 6 : limit * 2,
     })
     fallbackRows.forEach((r, idx) => {
       candidateScores.set(r.id, { ftsScore: 1 / (20 + idx), vecScore: 0 })
@@ -264,8 +284,9 @@ export async function searchKbChunks(params: KbSearchParams) {
     const embeddedRows = await db.kbChunk.findMany({
       where: {
         embeddingJson: { not: null },
-        ...(params.targetId ? { targetId: params.targetId.toUpperCase() } : {}),
+        ...targetFilterWhere,
         ...(params.sourceTypes?.length ? { sourceType: { in: params.sourceTypes } } : {}),
+        ...(params.entityIds?.length ? { entityId: { in: params.entityIds } } : {}),
       },
       select: { id: true, embeddingJson: true },
       take: 400,
@@ -285,17 +306,33 @@ export async function searchKbChunks(params: KbSearchParams) {
     }
   }
 
-  const topIds = [...candidateScores.entries()]
+  const needPostFilter = Boolean(params.entityIds?.length || params.jobIds?.length)
+  const sortedIds = [...candidateScores.entries()]
     .sort((a, b) => (b[1].ftsScore + b[1].vecScore) - (a[1].ftsScore + a[1].vecScore))
-    .slice(0, limit)
+    .slice(0, needPostFilter ? limit * 8 : limit)
     .map(([id]) => id)
 
-  if (topIds.length === 0) return { mode, items: [] }
+  if (sortedIds.length === 0) return { mode, items: [] }
 
   const chunks = await db.kbChunk.findMany({
-    where: { id: { in: topIds } },
+    where: { id: { in: sortedIds } },
   })
-  const byId = new Map(chunks.map(c => [c.id, c]))
+  const entitySet = params.entityIds?.length ? new Set(params.entityIds) : null
+  const jobSet = params.jobIds?.length ? new Set(params.jobIds) : null
+  const byId = new Map(
+    chunks
+      .filter(c => {
+        if (jobSet && (c.sourceType === 'eval_table' || c.sourceType === 'report_chapter')) {
+          return jobSet.has(c.entityId)
+        }
+        if (entitySet) {
+          return entitySet.has(c.entityId) || (c.targetId != null && entitySet.has(c.targetId))
+        }
+        return true
+      })
+      .map(c => [c.id, c]),
+  )
+  const topIds = sortedIds.filter(id => byId.has(id)).slice(0, limit)
   const items = topIds
     .map(id => {
       const c = byId.get(id)
@@ -343,12 +380,14 @@ export async function getKbStats() {
 }
 
 /** 跨靶点或单靶点结构化聚合统计（按标准表达宿主、方法、分辨率档位、高频配体分组） */
-export async function aggregateKbMetrics(opts: { targetId?: string; directOnly?: boolean } = {}) {
+export async function aggregateKbMetrics(opts: { targetId?: string; pdbIds?: string[]; directOnly?: boolean } = {}) {
   await ensureKbSchema()
   const tid = opts.targetId?.trim().toUpperCase() || undefined
+  const scopedPdbIds = opts.pdbIds?.map(x => x.trim().toUpperCase()).filter(Boolean)
   const links = await db.kbTargetStructure.findMany({
     where: {
       ...(tid ? { targetId: tid } : {}),
+      ...(scopedPdbIds && scopedPdbIds.length > 0 ? { pdbId: { in: scopedPdbIds } } : {}),
       ...(opts.directOnly ? { isDirect: true } : {}),
     },
     include: {

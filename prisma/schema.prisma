@@ -331,3 +331,85 @@ model KbChunk {
   @@index([entityType, entityId])
   @@index([contentSha])
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Phase 4C 全生命周期项目管理（评估 → 立项执行 → 实验进展 → 结果交付 → 自动沉淀知识库）
+// ═══════════════════════════════════════════════════════════════════════════════
+
+model Project {
+  id            String   @id @default(cuid())
+  code          String   @unique // 项目编号，如 PRJ-2026-001
+  name          String
+  clientOrg     String?  // 客户/合作单位
+  clientContact String?  // 联系人
+  owner         String?  // 内部负责人
+  stage         String   @default("evaluating") // evaluating | contracted | construct_design | expression | purification | cryoem_grid | data_collection | structure_solved | delivered | paused
+  priority      String   @default("normal") // high | normal | low
+  methodGoal    String?  // Cryo-EM | X-ray | NMR | Hybrid
+  targetIdsJson String?  // JSON: string[]（关联 UniProt / KbTarget ID）
+  jobIdsJson    String?  // JSON: string[]（关联 EvaluationJob ID）
+  batchReportId String?  // 关联 BatchReport ID
+  summary       String?  // 项目目标、策略与背景
+  startDate     String?
+  dueDate       String?
+  deliveredAt   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  milestones    ProjectMilestone[]
+  deliverables  ProjectDeliverable[]
+  activities    ProjectActivity[]
+
+  @@index([stage])
+  @@index([updatedAt])
+}
+
+model ProjectMilestone {
+  id             String   @id @default(cuid())
+  projectId      String
+  stage          String
+  title          String
+  status         String   @default("in_progress") // planned | in_progress | succeeded | failed | blocked
+  owner          String?
+  paramsJson     String?  // JSON: { constructRange, vector, host, buffer, detergent, yieldMgPerL, purityPct, gridType, resolutionA }
+  notes          String?  // 实验过程详细记录
+  lessonsLearned String?  // 失败原因/避坑复盘/关键优化
+  recordedAt     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
+
+model ProjectDeliverable {
+  id          String   @id @default(cuid())
+  projectId   String
+  kind        String   @default("other") // eval_report | construct_plan | protein_qc | raw_em_data | model_pdb_mrc | final_report | other
+  title       String
+  version     String?  @default("v1.0")
+  status      String   @default("draft") // draft | ready | delivered | accepted
+  fileRef     String?  // 路径 / 链接 / 报告 URL
+  notes       String?
+  deliveredAt String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
+
+model ProjectActivity {
+  id        String   @id @default(cuid())
+  projectId String
+  action    String
+  detail    String
+  actor     String?
+  createdAt DateTime @default(now())
+
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}

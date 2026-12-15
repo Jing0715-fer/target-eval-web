@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { ArrowRight, CircleAlert, Download, History, Layers, LoaderCircle, ShieldCheck, Trash2 } from 'lucide-react'
+import { ArrowRight, CircleAlert, Download, FolderPlus, History, Layers, LoaderCircle, MessageSquareText, Search, ShieldCheck, Trash2 } from 'lucide-react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,12 +30,16 @@ import type { BatchReportListItem, JobListItem } from './types'
 function JobRow({
   job,
   onOpen,
+  onAskKb,
+  onCreateProject,
   onDelete,
   deleting,
   dense = false,
 }: {
   job: JobListItem
   onOpen: (id: string) => void
+  onAskKb?: (job: JobListItem) => void
+  onCreateProject?: (job: JobListItem) => void
   onDelete?: (id: string) => void
   deleting?: boolean
   /** 紧凑模式（侧栏列表：无卡片边框、更小字号） */
@@ -88,6 +92,42 @@ function JobRow({
           </span>
         )}
         <StatusBadge status={job.status} />
+        {onAskKb && job.status === 'done' && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="基于该评估任务向知识库提问"
+            title="问知识库（锁定本次评估数据）"
+            className={cn(
+              'text-primary/80 hover:bg-primary/10 hover:text-primary',
+              dense ? 'size-7 opacity-80 transition-opacity group-hover:opacity-100' : 'size-8',
+            )}
+            onClick={(e) => {
+              e.stopPropagation()
+              onAskKb(job)
+            }}
+          >
+            <MessageSquareText className="size-3.5" />
+          </Button>
+        )}
+        {onCreateProject && job.status === 'done' && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="转为项目管理"
+            title="一键转为立项项目"
+            className={cn(
+              'text-emerald-600/80 hover:bg-emerald-500/10 hover:text-emerald-600 dark:text-emerald-400',
+              dense ? 'size-7 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100' : 'size-8',
+            )}
+            onClick={(e) => {
+              e.stopPropagation()
+              onCreateProject(job)
+            }}
+          >
+            <FolderPlus className="size-3.5" />
+          </Button>
+        )}
         {onDelete && (
           <Button
             variant="ghost"
@@ -155,10 +195,12 @@ function PrivacyBadge({ className }: { className?: string }) {
 function BatchReportRow({
   report,
   onOpen,
+  onAskKb,
   dense = false,
 }: {
   report: BatchReportListItem
   onOpen: (id: string) => void
+  onAskKb?: (report: BatchReportListItem) => void
   /** 紧凑模式（侧栏列表） */
   dense?: boolean
 }) {
@@ -200,7 +242,27 @@ function BatchReportRow({
           {report.status === 'error' && <span className="text-red-500">· 生成失败</span>}
         </div>
       </div>
-      <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-violet-500" />
+      <div className="flex shrink-0 items-center gap-1">
+        {onAskKb && report.status === 'done' && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="基于该合并报告向知识库提问"
+            title="问知识库（锁定本合并报告数据）"
+            className={cn(
+              'text-violet-600/80 hover:bg-violet-500/10 hover:text-violet-600 dark:text-violet-400',
+              dense ? 'size-7 opacity-80 transition-opacity group-hover:opacity-100' : 'size-8',
+            )}
+            onClick={(e) => {
+              e.stopPropagation()
+              onAskKb(report)
+            }}
+          >
+            <MessageSquareText className="size-3.5" />
+          </Button>
+        )}
+        <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-violet-500" />
+      </div>
     </div>
   )
 }
@@ -213,12 +275,18 @@ export function HistoryDialog({
   refreshKey,
   onOpenJob,
   onOpenBatchReport,
+  onAskKbJob,
+  onAskKbBatch,
+  onCreateProjectFromJob,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   refreshKey: number
   onOpenJob: (id: string) => void
   onOpenBatchReport: (id: string) => void
+  onAskKbJob?: (job: JobListItem) => void
+  onAskKbBatch?: (report: BatchReportListItem) => void
+  onCreateProjectFromJob?: (job: JobListItem) => void
 }) {
   const [jobs, setJobs] = useState<JobListItem[] | null>(null)
   const [batches, setBatches] = useState<BatchReportListItem[] | null>(null)
@@ -226,6 +294,7 @@ export function HistoryDialog({
   const [error, setError] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<JobListItem | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -289,9 +358,20 @@ export function HistoryDialog({
             <PrivacyBadge className="ml-1" />
           </DialogTitle>
           <DialogDescription>
-            你最近的评估作业与合并报告，点击记录加载结果；记录按浏览器会话隔离，其他用户不可见
+            点击记录查看报告，或点击右侧对话图标直接向知识库提问该次评估数据
           </DialogDescription>
         </DialogHeader>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="按蛋白名、UniProt ID 或报告标题筛选…"
+            className="h-8 w-full rounded-lg border border-border bg-background pr-3 pl-8 text-xs outline-none transition focus:border-primary/40 focus:ring-2 focus:ring-ring/20"
+          />
+        </div>
 
         <div className="eval-scroll -mx-1 min-h-0 flex-1 overflow-y-auto px-1">
           {loading && jobs === null ? (
@@ -311,44 +391,73 @@ export function HistoryDialog({
             </div>
           ) : (
             <>
-              {/* 合并报告（批量评估历史） */}
-              {batches && batches.length > 0 && (
-                <div className="mb-4">
-                  <div className="lin-eyebrow mb-2 flex items-center gap-1.5 text-violet-600 dark:text-violet-400">
-                    <Layers className="size-3.5" />
-                    合并报告（{batches.length}）
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    {batches.map((b) => (
-                      <BatchReportRow key={b.id} report={b} onOpen={onOpenBatchReport} />
-                    ))}
-                  </div>
-                </div>
-              )}
-              {/* 单靶点评估 */}
-              {(!jobs || jobs.length === 0) && (!batches || batches.length === 0) ? (
-                <EmptyHistoryState />
-              ) : jobs && jobs.length > 0 ? (
-                <div>
-                  {batches && batches.length > 0 && (
-                    <div className="lin-eyebrow mb-2 flex items-center gap-1.5 text-muted-foreground">
-                      <History className="size-3.5" />
-                      单靶点评估（{jobs.length}）
+              {(() => {
+                const kw = searchQuery.trim().toLowerCase()
+                const filteredBatches = (batches ?? []).filter((b) =>
+                  !kw || b.title.toLowerCase().includes(kw) || b.id.toLowerCase().includes(kw),
+                )
+                const filteredJobs = (jobs ?? []).filter((j) =>
+                  !kw
+                  || (j.proteinName ?? '').toLowerCase().includes(kw)
+                  || (j.title ?? '').toLowerCase().includes(kw)
+                  || (j.uniprotId ?? '').toLowerCase().includes(kw)
+                  || j.id.toLowerCase().includes(kw),
+                )
+                if (filteredBatches.length === 0 && filteredJobs.length === 0) {
+                  return kw ? (
+                    <div className="py-10 text-center text-xs text-muted-foreground">
+                      未找到匹配「{searchQuery}」的评估记录
                     </div>
-                  )}
-                  <div className="flex flex-col gap-2">
-                    {jobs.map((j) => (
-                      <JobRow
-                        key={j.id}
-                        job={j}
-                        onOpen={onOpenJob}
-                        onDelete={(id) => setConfirmDelete(jobs.find((x) => x.id === id) ?? null)}
-                        deleting={deletingId === j.id}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ) : null}
+                  ) : (
+                    <EmptyHistoryState />
+                  )
+                }
+                return (
+                  <>
+                    {filteredBatches.length > 0 && (
+                      <div className="mb-4">
+                        <div className="lin-eyebrow mb-2 flex items-center gap-1.5 text-violet-600 dark:text-violet-400">
+                          <Layers className="size-3.5" />
+                          合并报告（{filteredBatches.length}）
+                        </div>
+                        <div className="flex flex-col gap-2">
+                          {filteredBatches.map((b) => (
+                            <BatchReportRow
+                              key={b.id}
+                              report={b}
+                              onOpen={onOpenBatchReport}
+                              onAskKb={onAskKbBatch}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {filteredJobs.length > 0 && (
+                      <div>
+                        {filteredBatches.length > 0 && (
+                          <div className="lin-eyebrow mb-2 flex items-center gap-1.5 text-muted-foreground">
+                            <History className="size-3.5" />
+                            单靶点评估（{filteredJobs.length}）
+                          </div>
+                        )}
+                        <div className="flex flex-col gap-2">
+                          {filteredJobs.map((j) => (
+                            <JobRow
+                              key={j.id}
+                              job={j}
+                              onOpen={onOpenJob}
+                              onAskKb={onAskKbJob}
+                              onCreateProject={onCreateProjectFromJob}
+                              onDelete={(id) => setConfirmDelete((jobs ?? []).find((x) => x.id === id) ?? null)}
+                              deleting={deletingId === j.id}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
             </>
           )}
         </div>
@@ -385,11 +494,17 @@ export function RecentEvaluations({
   onOpenJob,
   onOpenBatchReport,
   onOpenHistory,
+  onAskKbJob,
+  onAskKbBatch,
+  onCreateProjectFromJob,
 }: {
   refreshKey: number
   onOpenJob: (id: string) => void
   onOpenBatchReport: (id: string) => void
   onOpenHistory: () => void
+  onAskKbJob?: (job: JobListItem) => void
+  onAskKbBatch?: (report: BatchReportListItem) => void
+  onCreateProjectFromJob?: (job: JobListItem) => void
 }) {
   /** v2.25 批量下载：本列表全部已完成报告打包 zip（合并报告 + 单靶点报告平铺根目录） */
   const [archivingAll, setArchivingAll] = useState(false)
@@ -528,13 +643,21 @@ export function RecentEvaluations({
       ) : (
         <div className="eval-scroll eval-scroll-fade min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {batches.slice(0, 4).map((b) => (
-            <BatchReportRow key={b.id} report={b} onOpen={onOpenBatchReport} dense />
+            <BatchReportRow
+              key={b.id}
+              report={b}
+              onOpen={onOpenBatchReport}
+              onAskKb={onAskKbBatch}
+              dense
+            />
           ))}
           {jobs.slice(0, 8).map((j) => (
             <JobRow
               key={j.id}
               job={j}
               onOpen={onOpenJob}
+              onAskKb={onAskKbJob}
+              onCreateProject={onCreateProjectFromJob}
               onDelete={(id) => setConfirmDelete(jobs.find((x) => x.id === id) ?? null)}
               deleting={deletingId === j.id}
               dense

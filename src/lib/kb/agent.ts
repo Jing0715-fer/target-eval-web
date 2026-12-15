@@ -13,11 +13,18 @@ import { unifiedLlmChat, getEngineSummary } from '@/lib/eval/llm-provider'
 import { stripReasoning } from '@/lib/eval/llm'
 import { ensureKbSchema } from './schema-init'
 import { aggregateKbMetrics, compareKbTargets, getKbTargetProfile, queryKbStructures, searchKbChunks } from './query'
+import {
+  extractRelevantMarkdownSections,
+  resolveBatchReportKbContext,
+  resolveJobKbContext,
+} from './job-context'
+import { resolveProjectKbContext } from '@/lib/projects/service'
+import { STAGE_MAP } from '@/lib/projects/constants'
 
 export type KbSourceScope = 'all' | 'public_db' | 'internal_exp'
 
-const PUBLIC_SOURCE_TYPES = ['uniprot_profile', 'uniprot_features', 'pdb_conditions', 'pubmed_abstract', 'pmc_methods', 'chembl_ligands', 'alphafold_domains']
-const INTERNAL_SOURCE_TYPES = ['internal_note', 'eval_table', 'report_chapter']
+const PUBLIC_SOURCE_TYPES = ['uniprot_profile', 'uniprot_features', 'pdb_conditions', 'emdb_map', 'pdbe_kb_sites', 'pubmed_abstract', 'pmc_methods', 'europe_pmc_methods', 'chembl_ligands', 'alphafold_domains', 'string_ppi', 'open_targets']
+const INTERNAL_SOURCE_TYPES = ['internal_note', 'eval_table', 'report_chapter', 'project_overview', 'project_execution', 'project_delivery']
 
 export interface KbChatTurn {
   role: 'user' | 'assistant'
@@ -73,8 +80,8 @@ const PLANNER_SYSTEM = `你是结构生物学知识库的检索规划器。根�
 2. query_structures: 按实验属性精确筛选 PDB 结构（表达宿主、方法、分辨率上限、配体、构建突变、结晶条件、电镜参数、R-free）。
    args: { "targetId"?: "UniProt ID", "method"?: "xray|cryoem|nmr", "maxResolution"?: number, "hostOrganism"?: "如 coli/Sf9/HEK/Spodoptera/Homo sapiens", "ligand"?: "CCD ID 或配体名", "hasMutation"?: boolean, "directOnly"?: boolean, "limit"?: number }
 3. search_knowledge_chunks: 对文献完整摘要、PMC 开源全文 Methods 实验方案、UniProt 注释、PDB 实验条件、客户评估表、已有评估报告做关键词/语义混合检索。
-   args: { "query": "检索关键词（中英文专业术语组合效果最佳）", "targetId"?: "UniProt ID", "sourceTypes"?: ["pmc_methods"|"chembl_ligands"|"alphafold_domains"|"pubmed_abstract"|"uniprot_profile"|"uniprot_features"|"pdb_conditions"|"internal_note"|"eval_table"|"report_chapter"], "limit"?: number }
-   提示：涉及表达载体/纯化缓冲液/去垢剂/制样细节时优先加 "pmc_methods"；涉及工具化合物/IC50/Kd/Ki 亲和力时优先加 "chembl_ligands"；涉及 Construct 截短设计/无序区 IDR/pLDDT 域边界时优先加 "alphafold_domains"。
+   args: { "query": "检索关键词（中英文专业术语组合效果最佳）", "targetId"?: "UniProt ID", "sourceTypes"?: ["pmc_methods"|"europe_pmc_methods"|"emdb_map"|"pdbe_kb_sites"|"string_ppi"|"open_targets"|"chembl_ligands"|"alphafold_domains"|"pubmed_abstract"|"uniprot_profile"|"uniprot_features"|"pdb_conditions"|"internal_note"|"eval_table"|"report_chapter"], "limit"?: number }
+   提示：涉及表达载体/纯化缓冲液/去垢剂/制样细节优先加 "pmc_methods"/"europe_pmc_methods"；涉及电镜显微镜/载网/颗粒数/EMPIAR 优先加 "emdb_map"；涉及配体结合口袋残基/结构质量验证优先加 "pdbe_kb_sites"；涉及共表达伴侣蛋白/互作网络优先加 "string_ppi"；涉及临床药物管线/成药性优先加 "open_targets"；涉及工具化合物亲和力优先加 "chembl_ligands"；涉及截短设计/IDR 优先加 "alphafold_domains"。
 4. get_ligand_structures: 查询某配体的理化性质及所有含该配体的共晶结构。
    args: { "ligand": "CCD ID 或配体名称" }
 5. list_kb_targets: 列出知识库中已收录的靶点清单（当用户问“知识库里有哪些靶点”或跨靶点盘点时使用）。
@@ -89,7 +96,7 @@ const PLANNER_SYSTEM = `你是结构生物学知识库的检索规划器。根�
 
 const ANSWER_SYSTEM = `你是 TargetEval 知识库的资深结构生物学与药物研发专家助手。请严格基于【检索到的知识库证据】针对性回答用户问题：
 1. 结论先行、结构清晰，使用简体中文（专业术语、基因名、配体名、宿主学名保留英文）。
-2. 每条具体事实、数据、实验条件、突变位点或文献结论后，必须紧跟证据中给出的引用锚点（例如 [PDB:8KFX]、[PMC:PMC10123456]、[PMID:38123456]、[UniProt:P00533]、[内部记录:xxxxxx]、[评估表:xxxx]），并明确区分「公共数据库/文献报道」与「本实验室内部实测记录」，严禁编造不存在的 PDB ID、PMID、分辨率、宿主或突变。
+2. 每条具体事实、数据、实验条件、突变位点或文献结论后，必须紧跟证据中给出的引用锚点（例如 [PDB:8KFX]、[PMC:PMC10123456]、[PMID:38123456]、[UniProt:P00533]、[评估任务:xxxxxxxx]、[报告:xxxxxxxx]、[合并报告:xxxxxxxx]、[内部记录:xxxxxx]、[评估表:xxxx]），并明确区分「公共数据库/文献报道」与「本实验室内部实测记录/评估任务」，严禁编造不存在的 PDB ID、PMID、分辨率、宿主或突变。
 3. 若问题涉及表达宿主、结晶条件、电镜参数、突变构建或配体对比，优先用紧凑的 Markdown 表格汇总关键先例。
 4. 若知识库证据未覆盖用户问及的某项信息，必须如实说明「当前知识库中暂未收录该项数据」，不要凭记忆猜测填补。`
 
@@ -139,6 +146,16 @@ function externalUrlFor(entityType: KbCitation['entityType'], entityId: string, 
   if (chemblMatch) return `https://www.ebi.ac.uk/chembl/target_report_card/${chemblMatch[1].toUpperCase()}/`
   const afMatch = anchor?.match(/\[AlphaFold:([A-Z0-9]+)\]/i)
   if (afMatch) return `https://alphafold.ebi.ac.uk/entry/${afMatch[1].toUpperCase()}`
+  const emdbMatch = anchor?.match(/\[EMDB:(EMD-\d+)\]/i)
+  if (emdbMatch) return `https://www.ebi.ac.uk/emdb/${emdbMatch[1].toUpperCase()}`
+  const pdbeKbMatch = anchor?.match(/\[PDBe-KB:([A-Z0-9]+)\]/i)
+  if (pdbeKbMatch) return `https://www.ebi.ac.uk/pdbe/pdbe-kb/proteins/${pdbeKbMatch[1].toUpperCase()}`
+  const stringMatch = anchor?.match(/\[STRING:([A-Z0-9]+)\]/i)
+  if (stringMatch) return `https://string-db.org/network/${stringMatch[1].toUpperCase()}`
+  const epmcMatch = anchor?.match(/\[EuropePMC:(PMC\d+)\]/i)
+  if (epmcMatch) return `https://europepmc.org/article/PMC/${epmcMatch[1].toUpperCase()}`
+  const otMatch = anchor?.match(/\[OpenTargets:([A-Z0-9]+)\]/i)
+  if (otMatch) return `https://platform.opentargets.org/search?q=${otMatch[1].toUpperCase()}`
   if (entityType === 'structure' && /^[0-9A-Z]{4}$/i.test(entityId)) {
     return `https://www.rcsb.org/structure/${entityId.toUpperCase()}`
   }
@@ -154,10 +171,19 @@ function externalUrlFor(entityType: KbCitation['entityType'], entityId: string, 
   return undefined
 }
 
+interface ActiveScopeConstraint {
+  targetId?: string
+  targetIds?: string[]
+  pdbIds?: string[]
+  entityIds?: string[]
+  jobIds?: string[]
+}
+
 async function executeToolCall(
   call: PlannedToolCall,
   defaultTargetId: string | undefined,
   sourceScope: KbSourceScope,
+  scope: ActiveScopeConstraint,
   citationMap: Map<string, KbCitation>,
 ): Promise<{ trace: KbToolTrace; text: string }> {
   const args = { ...call.args }
@@ -219,6 +245,7 @@ async function executeToolCall(
   if (call.tool === 'query_structures') {
     const res = await queryKbStructures({
       targetId: typeof args.targetId === 'string' ? args.targetId : undefined,
+      pdbIds: scope.pdbIds?.length ? scope.pdbIds : undefined,
       method: typeof args.method === 'string' ? args.method : undefined,
       maxResolution: typeof args.maxResolution === 'number' ? args.maxResolution : undefined,
       hostOrganism: typeof args.hostOrganism === 'string' ? args.hostOrganism : undefined,
@@ -263,6 +290,9 @@ async function executeToolCall(
     const res = await searchKbChunks({
       query: q,
       targetId: typeof args.targetId === 'string' ? args.targetId : undefined,
+      targetIds: !args.targetId && scope.targetIds?.length ? scope.targetIds : undefined,
+      entityIds: scope.entityIds?.length ? scope.entityIds : undefined,
+      jobIds: scope.jobIds?.length ? scope.jobIds : undefined,
       sourceTypes,
       limit: typeof args.limit === 'number' ? Math.min(12, args.limit) : 8,
     })
@@ -327,6 +357,7 @@ async function executeToolCall(
   if (call.tool === 'aggregate_kb_metrics') {
     const agg = await aggregateKbMetrics({
       targetId: typeof args.targetId === 'string' ? args.targetId : undefined,
+      pdbIds: scope.pdbIds?.length ? scope.pdbIds : undefined,
       directOnly: typeof args.directOnly === 'boolean' ? args.directOnly : undefined,
     })
     for (const h of agg.byHost) {
@@ -397,6 +428,9 @@ export async function askKnowledgeBase(params: {
   question: string
   history?: KbChatTurn[]
   targetId?: string
+  jobId?: string
+  batchReportId?: string
+  projectId?: string
   sourceScope?: KbSourceScope
   signal?: AbortSignal
   onEvent?: (ev: KbStreamEvent) => void
@@ -405,14 +439,185 @@ export async function askKnowledgeBase(params: {
   await ensureKbSchema()
 
   const question = params.question.trim()
-  const targetId = params.targetId?.trim() ? params.targetId.trim().toUpperCase() : undefined
+  let targetId = params.targetId?.trim() ? params.targetId.trim().toUpperCase() : undefined
   const sourceScope: KbSourceScope = params.sourceScope ?? 'all'
   const history = (params.history ?? []).slice(-6)
+
+  const citationMap = new Map<string, KbCitation>()
+  const scopeConstraint: ActiveScopeConstraint = {}
+  const preloadedEvidence: string[] = []
+  let scopeHeaderForPlanner = targetId ? `当前限定靶点 ID：${targetId}` : '当前范围：全局知识库（不限单靶点）'
+
+  // Phase 4B：单评估任务 / 合并报告级精确上下文绑定
+  if (params.jobId?.trim()) {
+    params.onEvent?.({ type: 'status', phase: 'planning', message: `正在加载评估任务 ${params.jobId.trim().slice(0, 8)} 的专属数据…` })
+    const jobCtx = await resolveJobKbContext(params.jobId.trim())
+    if (jobCtx) {
+      if (jobCtx.targetId) targetId = jobCtx.targetId
+      scopeConstraint.targetId = jobCtx.targetId ?? undefined
+      scopeConstraint.pdbIds = jobCtx.pdbIds
+      scopeConstraint.jobIds = [jobCtx.jobId]
+      scopeConstraint.entityIds = [
+        jobCtx.jobId,
+        ...(jobCtx.targetId ? [jobCtx.targetId] : []),
+        ...jobCtx.pdbIds,
+        ...jobCtx.pmids,
+      ]
+      scopeHeaderForPlanner = `当前严格限定为单个评估任务：${jobCtx.label}（jobId=${jobCtx.jobId}，targetId=${jobCtx.targetId ?? '无 UniProt'}，命中 PDB=${jobCtx.pdbIds.length} 个，文献=${jobCtx.pmids.length} 篇）。请优先检索该任务命中的 PDB、文献 Methods、UniProt 与评估表证据。`
+
+      const taskAnchor = `[评估任务:${jobCtx.shortId}]`
+      citationMap.set(taskAnchor, {
+        anchor: taskAnchor,
+        entityType: 'project_note',
+        entityId: jobCtx.jobId,
+        title: `评估任务 · ${jobCtx.label}`,
+        snippet: [jobCtx.optionsSummary, jobCtx.scoresSummary].filter(Boolean).join(' | ').slice(0, 260),
+      })
+      preloadedEvidence.push(
+        `### 当前限定评估任务档案 ${taskAnchor}
+名称: ${jobCtx.label}
+创建时间: ${jobCtx.createdAt}
+
+【输入与参数】
+${jobCtx.optionsSummary}
+
+【本任务评分与命中概览】
+${jobCtx.scoresSummary}${jobCtx.projectNoteText ? `
+
+【评估表与实验背景】
+${jobCtx.projectNoteText}` : ''}`,
+      )
+
+      if (jobCtx.reportMarkdown && sourceScope !== 'public_db') {
+        const repAnchor = `[报告:${jobCtx.shortId}]`
+        const relevantMd = extractRelevantMarkdownSections(jobCtx.reportMarkdown, question, 5500)
+        if (relevantMd) {
+          citationMap.set(repAnchor, {
+            anchor: repAnchor,
+            entityType: 'report',
+            entityId: jobCtx.jobId,
+            title: `评估报告正文 · ${jobCtx.label}`,
+            snippet: relevantMd.slice(0, 260),
+          })
+          preloadedEvidence.push(`### 本任务评估报告相关章节 ${repAnchor}
+${relevantMd}`)
+        }
+      }
+    }
+  } else if (params.batchReportId?.trim()) {
+    params.onEvent?.({ type: 'status', phase: 'planning', message: `正在加载合并报告 ${params.batchReportId.trim().slice(0, 8)} 的多靶点数据…` })
+    const batchCtx = await resolveBatchReportKbContext(params.batchReportId.trim())
+    if (batchCtx) {
+      scopeConstraint.targetIds = batchCtx.memberTargetIds
+      scopeConstraint.pdbIds = batchCtx.allPdbIds
+      scopeConstraint.jobIds = batchCtx.memberJobIds
+      scopeConstraint.entityIds = [
+        ...batchCtx.memberJobIds,
+        ...batchCtx.memberTargetIds,
+        ...batchCtx.allPdbIds,
+        ...batchCtx.allPmids,
+      ]
+      scopeHeaderForPlanner = `当前严格限定为合并评估报告：${batchCtx.title}（包含 ${batchCtx.memberJobIds.length} 个靶点任务，UniProt=${batchCtx.memberTargetIds.join(', ') || '纯序列'}，总计 PDB=${batchCtx.allPdbIds.length} 个，文献=${batchCtx.allPmids.length} 篇）。`
+
+      const batchAnchor = `[合并报告:${batchCtx.shortId}]`
+      citationMap.set(batchAnchor, {
+        anchor: batchAnchor,
+        entityType: 'report',
+        entityId: batchCtx.batchReportId,
+        title: `合并评估报告 · ${batchCtx.title}`,
+        snippet: `${batchCtx.memberSummaries.map(m => m.label).join('、')} · ${batchCtx.sharedStructuresSummary}`.slice(0, 260),
+      })
+      const memberText = batchCtx.memberSummaries
+        .map((m, i) => `${i + 1}. ${m.label}（jobId=${m.jobId.slice(0, 8)}）：${m.scoresSummary}`)
+        .join('\n')
+      const relevantMd = sourceScope !== 'public_db'
+        ? extractRelevantMarkdownSections(batchCtx.reportMarkdown, question, 5000)
+        : ''
+      preloadedEvidence.push(
+        `### 当前限定合并报告档案 ${batchAnchor}
+标题: ${batchCtx.title}
+${batchCtx.sharedStructuresSummary}
+${batchCtx.relationSummary ? `关系判定: ${batchCtx.relationSummary}
+` : ''}
+【参与靶点】
+${memberText}${relevantMd ? `
+
+【合并报告相关章节】
+${relevantMd}` : ''}`,
+      )
+    }
+  } else if (params.projectId?.trim()) {
+    params.onEvent?.({ type: 'status', phase: 'planning', message: '正在加载项目全生命周期档案与关联评估证据…' })
+    const pCtx = await resolveProjectKbContext(params.projectId.trim())
+    if (pCtx) {
+      const prj = pCtx.project
+      if (pCtx.targetIds.length === 1) targetId = pCtx.targetIds[0]
+      scopeConstraint.targetIds = pCtx.targetIds
+      scopeConstraint.pdbIds = pCtx.pdbIds
+      scopeConstraint.jobIds = prj.jobIds
+      scopeConstraint.entityIds = [
+        prj.id,
+        ...prj.jobIds,
+        ...pCtx.targetIds,
+        ...pCtx.pdbIds,
+        ...pCtx.pmids,
+      ]
+      const stageLabel = STAGE_MAP[prj.stage]?.label ?? prj.stage
+      scopeHeaderForPlanner = `当前严格限定为项目 ${prj.code}（${prj.name}，当前阶段：${stageLabel}，关联靶点：${pCtx.targetIds.join(', ') || '未绑定'}，关联评估任务：${prj.jobIds.length} 个，实验进展节点：${prj.milestones.length} 条，交付物：${prj.deliverables.length} 项）。`
+
+      const prjAnchor = `[项目:${prj.code}]`
+      citationMap.set(prjAnchor, {
+        anchor: prjAnchor,
+        entityType: 'project_note',
+        entityId: prj.id,
+        title: `${prj.code} · ${prj.name}`,
+        snippet: `阶段: ${stageLabel} · 客户: ${prj.clientOrg || '—'} · 负责人: ${prj.owner || '—'} · 实验节点 ${prj.milestones.length} 条 · 交付物 ${prj.deliverables.length} 项`,
+      })
+
+      const milestoneLines = prj.milestones.slice(0, 12).map(m =>
+        `- [${STAGE_MAP[m.stage]?.label ?? m.stage} · ${m.status}] ${m.title}（${m.recordedAt || ''}）`
+        + (m.paramsJson ? ` 参数: ${m.paramsJson}` : '')
+        + (m.notes ? ` | 记录: ${m.notes}` : '')
+        + (m.lessonsLearned ? ` | 复盘/避坑: ${m.lessonsLearned}` : ''),
+      ).join('\n')
+
+      const delivLines = prj.deliverables.slice(0, 12).map(d =>
+        `- [${d.kind} · ${d.status}] ${d.title} (${d.version || 'v1.0'})${d.deliveredAt ? ` 交付于 ${d.deliveredAt}` : ''}${d.fileRef ? ` · ${d.fileRef}` : ''}`,
+      ).join('\n')
+
+      const jobLines = pCtx.linkedJobs.map(j => `- ${j.label} (${j.shortId}): ${j.scoresSummary.split('\n').slice(0, 3).join(' | ')}`).join('\n')
+
+      preloadedEvidence.push(
+        `### 当前限定项目全生命周期档案 ${prjAnchor}\n编号: ${prj.code} | 名称: ${prj.name} | 阶段: ${stageLabel} | 优先级: ${prj.priority}\n客户: ${prj.clientOrg || '—'} ${prj.clientContact || ''} | 负责人: ${prj.owner || '—'} | 目标路线: ${prj.methodGoal || '—'}\n背景摘要: ${prj.summary || '—'}`
+        + (milestoneLines ? `\n\n【实验进展与避坑复盘 [项目实验:${prj.code}]】\n${milestoneLines}` : '')
+        + (delivLines ? `\n\n【项目交付物清单 [项目交付:${prj.code}]】\n${delivLines}` : '')
+        + (jobLines ? `\n\n【关联前期评估任务】\n${jobLines}` : ''),
+      )
+      if (milestoneLines) {
+        citationMap.set(`[项目实验:${prj.code}]`, {
+          anchor: `[项目实验:${prj.code}]`,
+          entityType: 'project_note',
+          entityId: prj.id,
+          title: `${prj.code} 实验进展与避坑复盘`,
+          snippet: milestoneLines.slice(0, 260),
+        })
+      }
+      if (delivLines) {
+        citationMap.set(`[项目交付:${prj.code}]`, {
+          anchor: `[项目交付:${prj.code}]`,
+          entityType: 'project_note',
+          entityId: prj.id,
+          title: `${prj.code} 交付物清单`,
+          snippet: delivLines.slice(0, 260),
+        })
+      }
+    }
+  }
 
   // Step 1：LLM 规划工具调用（短上下文、低温、快速）
   params.onEvent?.({ type: 'status', phase: 'planning', message: '正在分析问题并规划知识库检索工具…' })
   const plannerPrompt = [
-    targetId ? `当前限定靶点 ID：${targetId}` : '当前范围：全局知识库（不限单靶点）',
+    scopeHeaderForPlanner,
     sourceScope === 'internal_exp'
       ? '知识来源限定：仅检索内部实验记录、评估表与已有报告（优先使用 search_knowledge_chunks）'
       : sourceScope === 'public_db'
@@ -461,16 +666,15 @@ export async function askKnowledgeBase(params: {
     phase: 'retrieving',
     message: `正在并行检索知识库（${plannedCalls.map(c => c.tool).join(' · ')}）…`,
   })
-  const citationMap = new Map<string, KbCitation>()
   const execResults = await Promise.all(
     plannedCalls.map(async c => {
-      const r = await executeToolCall(c, targetId, sourceScope, citationMap)
+      const r = await executeToolCall(c, targetId, sourceScope, scopeConstraint, citationMap)
       params.onEvent?.({ type: 'tool', trace: r.trace })
       return r
     }),
   )
   const toolTrace = execResults.map(r => r.trace)
-  const evidenceBundle = execResults.map(r => r.text).join('\n\n').slice(0, 24_000)
+  const evidenceBundle = [...preloadedEvidence, ...execResults.map(r => r.text)].join('\n\n').slice(0, 26_000)
 
   // Step 3：基于检索证据生成带强制引用锚点的回答
   params.onEvent?.({ type: 'status', phase: 'synthesizing', message: `已召回 ${citationMap.size} 条证据，正在生成带引用的专业回答…` })

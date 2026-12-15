@@ -1,9 +1,11 @@
 'use client'
 
+import Link from 'next/link'
 import { useTheme } from 'next-themes'
 import {
   ArrowLeft,
   Database,
+  FolderKanban,
   Github,
   History,
   Moon,
@@ -123,6 +125,25 @@ export function AppHeader({
       ) : null}
       <BrandMark onClick={onHome} canHome={canGoHome} compact={!isIdle} />
       <span className="mx-1 hidden h-4 w-px bg-border md:block" aria-hidden />
+      <nav className="hidden items-center gap-0.5 md:flex" aria-label="主工作区导航">
+        <span className="rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
+          靶点评估
+        </span>
+        <Link
+          href="/projects"
+          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
+        >
+          <FolderKanban className="size-3.5" aria-hidden />
+          项目管理
+        </Link>
+        <Link
+          href="/kb"
+          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
+        >
+          <Database className="size-3.5" aria-hidden />
+          知识库
+        </Link>
+      </nav>
 
       {/* 右侧功能组：知识库问答 · LLM 引擎 · 历史评估 · GitHub · 主题 */}
       <div className="ml-auto flex items-center gap-0.5 sm:gap-1">

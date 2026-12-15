@@ -24,6 +24,11 @@ export type RawLakeSource =
   | 'alphafold'
   | 'pubchem'
   | 'chembl'
+  | 'emdb'
+  | 'pdbe_kb'
+  | 'string_ppi'
+  | 'europe_pmc'
+  | 'open_targets'
   | 'eval_table'
   | 'internal_note'
 
