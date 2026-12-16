@@ -14,6 +14,7 @@ import {
   searchGeniusExperimentProjects,
   searchGeniusLeadsPaged,
   searchGeniusServicesPaged,
+  testGeniusConnection,
   type GeniusLeadSummary,
   type GeniusServiceSummary,
 } from '@/lib/genius/client'
@@ -21,6 +22,7 @@ import {
   importOrSyncGeniusExperimentProject,
   syncBoundGeniusService,
 } from '@/lib/genius/matcher'
+import { discoverAndSyncProjectsForPeople } from '@/lib/genius/scheduler'
 import { createProject } from '@/lib/projects/service'
 
 export const dynamic = 'force-dynamic'
@@ -96,44 +98,35 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, ...res })
     }
 
-    // 2) 一键批量自动同步进行中的 Genius 研发项目（幂等去重）
+    // 2) 一键批量自动同步当前 Genius 账号所有人负责/参与的进行中项目（严格按登录人过滤，不拉取他人项目）
     if (body.action === 'batch_sync_experiment_projects') {
-      let ids = Array.isArray(body.experimentProjectIds)
-        ? body.experimentProjectIds.map(s => s.trim()).filter(Boolean)
-        : []
-      if (ids.length === 0) {
-        const limit = Math.min(20, Math.max(1, Number(body.limit ?? 12) || 12))
-        const listed = await searchGeniusExperimentProjects(creds, { status: 'active', page: 1, size: limit })
-        ids = listed.items.map(i => i.id)
+      const me = await testGeniusConnection(creds).catch(() => null)
+      const ownerName = me?.ok && me.profileName && me.profileName !== 'Genius 用户' ? me.profileName.trim() : ''
+      if (!ownerName) {
+        return NextResponse.json(
+          { ok: false, error: '无法识别当前 Genius 登录账号姓名，请检查连接凭据后重试' },
+          { status: 400 },
+        )
       }
-      let synced = 0
-      let totalConstructs = 0
-      let totalMilestones = 0
-      let totalDeliverables = 0
-      const errors: string[] = []
-      let lastProject: unknown = null
 
-      for (const epId of ids.slice(0, 20)) {
-        try {
-          const r = await importOrSyncGeniusExperimentProject(creds, epId)
-          synced++
-          totalConstructs += r.stats.constructsAdded
-          totalMilestones += r.stats.milestonesAdded
-          totalDeliverables += r.stats.deliverablesAdded
-          lastProject = r.project
-        } catch (e) {
-          errors.push(`${epId.slice(0, 8)}: ${e instanceof Error ? e.message : '失败'}`)
-        }
-      }
+      const disc = await discoverAndSyncProjectsForPeople(creds, [ownerName])
+      const latestProj = await db.project.findFirst({
+        where: { geniusServiceId: { not: null } },
+        orderBy: { updatedAt: 'desc' },
+        select: { id: true },
+      })
       return NextResponse.json({
         ok: true,
-        totalTargeted: ids.length,
-        synced,
-        totalConstructs,
-        totalMilestones,
-        totalDeliverables,
-        errors,
-        project: lastProject,
+        ownerName,
+        totalTargeted: disc.syncedCount,
+        synced: disc.syncedCount,
+        discovered: disc.discoveredCount,
+        totalConstructs: disc.constructsAdded,
+        totalMilestones: disc.milestonesAdded,
+        totalDeliverables: disc.deliverablesAdded,
+        jobsLinked: disc.jobsLinked,
+        errors: [],
+        project: latestProj ? await import('@/lib/projects/service').then(m => m.getProjectDetail(latestProj.id)) : null,
       })
     }
 

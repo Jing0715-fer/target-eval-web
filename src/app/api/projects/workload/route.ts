@@ -57,7 +57,7 @@ export async function GET() {
 
     for (const r of rows) {
       const ownerName = r.owner?.trim() || '未指派'
-      const isDone = r.stage === 'delivered' || r.stage === 'paused'
+      const isDone = r.stage === 'delivered' || r.stage === 'paused' || Boolean(r.deliveredAt)
       const overdue = Boolean(!isDone && r.dueDate && r.dueDate < todayStr)
       const dueWithin7Days = Boolean(!isDone && r.dueDate && r.dueDate >= todayStr && r.dueDate <= in7DaysStr)
       const blockedCount = r.milestones.filter(m => m.status === 'blocked' || m.status === 'failed').length

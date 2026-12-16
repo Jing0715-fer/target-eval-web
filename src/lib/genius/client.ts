@@ -83,6 +83,14 @@ export interface GeniusServiceSummary {
   owner: string
   orderUsers: string[]
   sampleCount: number
+  samples: Array<{
+    sampleCode: string
+    sampleName: string
+    sampleType: string
+    concentration: string
+    molecularWeight: string
+    bufferComposition: string
+  }>
   nodeCount: number
   experimentProjectId: string
   experimentProjectCode: string
@@ -133,18 +141,68 @@ export interface GeniusSampleInfo {
   technicalGoal: string
 }
 
+export interface GeniusDeliverableAttachment {
+  id: string
+  fileName: string
+  filePath: string
+  fileSize: number
+  fileType: string
+  fileExtension: string
+  uploadedAt: string
+}
+
+export interface GeniusContractSummary {
+  id: string
+  contractNo: string
+  companyName: string
+  unitName: string
+  customerName: string
+  salesName: string
+  operatorNames: string[]
+  totalAmount: string
+  currency: string
+  signDateStart: string
+  signDateEnd: string
+  status: string
+  serviceTypes: string
+  notes: string
+}
+
+export interface GeniusMolecularSieveRecord {
+  id: string
+  title: string
+  columnType: string
+  buffer: string
+  flowRate: string
+  peakSummary: string
+  recordedAt: string
+  attachments: GeniusDeliverableAttachment[]
+}
+
 export interface GeniusServiceNode {
   id: string
   name: string
   status: string
   cycleDescription: string
+  cycleDays: number | null
+  cycleIsWorkdays: boolean
+  startedAt: string
+  endedAt: string
+  deadline: string
+  plannedStartDate: string
+  plannedDueDate: string
+  actualStartDate: string
+  actualDeliveredDate: string
+  varianceDays: number | null // <0 提前，0 按期，>0 延期
   deliverables: Array<{
     id: string
     name: string
     status: string
     category: string
     description: string
+    submittedAt: string
     attachmentCount: number
+    attachments: GeniusDeliverableAttachment[]
     updatedAt: string
   }>
 }
@@ -168,6 +226,8 @@ export interface GeniusServiceBundle {
   preparationSummary: string
   samples: GeniusSampleInfo[]
   nodes: GeniusServiceNode[]
+  contract: GeniusContractSummary | null
+  molecularSieveRecords: GeniusMolecularSieveRecord[]
   cryoReports: Array<{
     id: string
     prepDate: string
@@ -385,10 +445,33 @@ function normalizeServiceItem(item: unknown): GeniusServiceSummary | null {
   }
   if (owner) orderUserSet.add(owner)
 
-  const sampleDetails = Array.isArray(svc.sample_details) ? svc.sample_details : []
-  const sampleSubs = Array.isArray(svc.sample_submissions) ? svc.sample_submissions : []
+  const sampleDetails = Array.isArray(svc.sample_details) ? svc.sample_details.map(asRecord) : []
+  const sampleSubs = Array.isArray(svc.sample_submissions) ? svc.sample_submissions.map(asRecord) : []
+  const subSamples = sampleSubs.flatMap(sub =>
+    Array.isArray(sub.samples) ? (sub.samples as unknown[]).map(asRecord) : [],
+  )
+  const rawSampleRows = sampleDetails.length > 0 ? sampleDetails : subSamples
+  const seenSampleKeys = new Set<string>()
+  const samples: GeniusServiceSummary['samples'] = []
+  for (const sm of rawSampleRows) {
+    const sampleCode = str(sm.sample_code)
+    const sampleName = str(sm.sample_name)
+    const key = sampleCode || sampleName
+    if (!key || seenSampleKeys.has(key)) continue
+    seenSampleKeys.add(key)
+    samples.push({
+      sampleCode,
+      sampleName: sampleName || sampleCode,
+      sampleType: str(sm.sample_type),
+      concentration: str(sm.concentration),
+      molecularWeight: str(sm.molecular_weight),
+      bufferComposition: str(sm.buffer_composition),
+    })
+    if (samples.length >= 12) break
+  }
   const sampleCount =
-    sampleDetails.length
+    samples.length
+    || sampleDetails.length
     || Number(pick(svc, ['sample_count', 'samples_count']))
     || sampleSubs.length
     || 0
@@ -409,6 +492,7 @@ function normalizeServiceItem(item: unknown): GeniusServiceSummary | null {
     owner,
     orderUsers: [...orderUserSet],
     sampleCount,
+    samples,
     nodeCount: nodes.length,
     experimentProjectId: str(expProj.id),
     experimentProjectCode: str(expProj.code),
@@ -439,8 +523,8 @@ function normalizeExperimentProject(raw: unknown): GeniusExperimentProjectSummar
   const scientistNames = Array.isArray(rec.scientist_names) ? rec.scientist_names.map(str).filter(Boolean) : []
 
   let suggestedStage: ProjectStageKey = 'expression'
-  if (status === 'completed' || progressPercent >= 100) {
-    suggestedStage = 'structure_solved'
+  if (status === 'completed' || status === 'delivered' || progressPercent >= 100) {
+    suggestedStage = 'delivered'
   } else if (status === 'paused' || status === 'cancelled') {
     suggestedStage = 'paused'
   } else if (projectType === 'electron_microscopy' || emMethods.length > 0) {
@@ -781,7 +865,100 @@ export async function fetchGeniusExperimentProjectBundle(
   }
 }
 
-/** 拉取单个 Genius 服务的完整详情链（订单节点/交付物 + 工作流 + 样品制备 + 动态 feeds + 交付报告） */
+/** 解析合同/节点周期文案（如「5工作日内」「3个工作日」「10个自然日」「2周」） */
+export function parseCycleDays(desc: string): { days: number | null; isWorkdays: boolean } {
+  const s = desc.trim()
+  if (!s) return { days: null, isWorkdays: true }
+  const wkMatch = s.match(/(\d{1,3})\s*(?:个)?\s*工作日/)
+  if (wkMatch) return { days: Number(wkMatch[1]), isWorkdays: true }
+  const weekMatch = s.match(/(\d{1,2})\s*(?:个)?\s*(?:周|星期)/)
+  if (weekMatch) return { days: Number(weekMatch[1]) * 7, isWorkdays: false }
+  const dayMatch = s.match(/(\d{1,3})\s*(?:个)?\s*(?:自然日|天|日)/)
+  if (dayMatch) return { days: Number(dayMatch[1]), isWorkdays: false }
+  return { days: null, isWorkdays: true }
+}
+
+function addDaysYmd(baseYmd: string, days: number, isWorkdays: boolean): string {
+  const ms = Date.parse(baseYmd)
+  if (!Number.isFinite(ms) || days <= 0) return baseYmd
+  const d = new Date(ms)
+  if (!isWorkdays) {
+    d.setDate(d.getDate() + days)
+  } else {
+    let added = 0
+    while (added < days) {
+      d.setDate(d.getDate() + 1)
+      const wd = d.getDay()
+      if (wd !== 0 && wd !== 6) added++
+    }
+  }
+  return d.toISOString().slice(0, 10)
+}
+
+function diffDaysYmd(aYmd: string, bYmd: string): number | null {
+  const a = Date.parse(aYmd)
+  const b = Date.parse(bYmd)
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null
+  return Math.round((a - b) / (24 * 60 * 60 * 1000))
+}
+
+function parseAttachments(raw: unknown): GeniusDeliverableAttachment[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map(asRecord).map(a => {
+    const fileName = str(a.file_name) || str(a.name)
+    const filePath = str(a.file_path) || str(a.oss_key) || str(a.url)
+    const ext = (str(a.file_extension) || fileName.split('.').pop() || filePath.split('.').pop() || '').toLowerCase()
+    return {
+      id: str(a.id),
+      fileName: fileName || filePath.split('/').pop() || '附件',
+      filePath,
+      fileSize: Number(a.file_size) || 0,
+      fileType: str(a.file_type),
+      fileExtension: ext,
+      uploadedAt: str(a.uploaded_at || a.created_at).slice(0, 10),
+    }
+  }).filter(a => a.filePath)
+}
+
+/** 按合同编号拉取 Genius 合同完整信息（金额、签署日、服务条款、负责销售/运营、备注） */
+export async function fetchGeniusContractByNo(
+  config: GeniusConnConfig,
+  contractNo: string,
+): Promise<GeniusContractSummary | null> {
+  const no = contractNo.trim()
+  if (!no) return null
+  try {
+    const listRes = await geniusGet(config, `/api/contracts?keyword=${encodeURIComponent(no)}&size=5&page=1`, 12_000)
+    if (!listRes.ok) return null
+    const items = extractList(listRes.body).map(asRecord)
+    const hit = items.find(i => str(i.contract_no).toLowerCase() === no.toLowerCase()) ?? items[0]
+    if (!hit) return null
+    const cid = str(hit.id)
+    const detailRes = cid ? await geniusGet(config, `/api/contracts/${encodeURIComponent(cid)}`, 12_000) : null
+    const rec = detailRes?.ok ? unwrapDetail(detailRes.body) : hit
+    const opNames = Array.isArray(hit.operator_names) ? hit.operator_names.map(str).filter(Boolean) : []
+    return {
+      id: cid,
+      contractNo: str(rec.contract_no) || no,
+      companyName: str(rec.company_name),
+      unitName: str(rec.unit_name),
+      customerName: str(rec.customer_name),
+      salesName: str(rec.contact_name),
+      operatorNames: opNames,
+      totalAmount: str(rec.total_amount) || str(rec.settlement_total_amount),
+      currency: str(rec.currency) || 'CNY',
+      signDateStart: str(rec.sign_date_start).slice(0, 10),
+      signDateEnd: str(rec.sign_date_end).slice(0, 10),
+      status: str(rec.status) || str(hit.display_main_status),
+      serviceTypes: str(rec.service_types),
+      notes: str(rec.notes),
+    }
+  } catch {
+    return null
+  }
+}
+
+/** 拉取单个 Genius 服务的完整详情链（订单节点/交付物附件 + 合同信息 + 工作流/SEC + 样品制备 + 动态 feeds + 交付报告） */
 export async function fetchGeniusServiceBundle(
   config: GeniusConnConfig,
   serviceId: string,
@@ -816,7 +993,7 @@ export async function fetchGeniusServiceBundle(
   const feedRows = feedsRes.ok ? extractList(feedsRes.body).map(asRecord) : []
   const reportRows = reportsRes.ok ? extractList(reportsRes.body).map(asRecord) : []
 
-  // 从 order.projects[].services[] 中匹配当前 service，提取 nodes 与 deliverables
+  // 从 order.projects[].services[] 中匹配当前 service，提取 nodes 与 deliverables（含真实 attachments[] 与 terms[]）
   let matchedOrderSvc: Record<string, unknown> = {}
   const orderProjects = Array.isArray(orderRec.projects) ? (orderRec.projects as unknown[]).map(asRecord) : []
   for (const op of orderProjects) {
@@ -828,25 +1005,95 @@ export async function fetchGeniusServiceBundle(
     }
   }
 
+  const contractNo = fallbackMeta?.contractNo || str(prepExp.contract_no) || str(orderRec.contract_no)
+  const contract = contractNo ? await fetchGeniusContractByNo(config, contractNo) : null
+
+  const baseAnchorDate =
+    str(matchedOrderSvc.started_at).slice(0, 10)
+    || str(matchedOrderSvc.created_at).slice(0, 10)
+    || str(orderRec.created_at).slice(0, 10)
+    || contract?.signDateStart
+    || new Date().toISOString().slice(0, 10)
+
   const nodesRaw = Array.isArray(matchedOrderSvc.nodes) ? (matchedOrderSvc.nodes as unknown[]).map(asRecord) : []
+  let rollingPlannedStart = baseAnchorDate
   const nodes: GeniusServiceNode[] = nodesRaw.map(n => {
     const delivs = Array.isArray(n.deliverables) ? (n.deliverables as unknown[]).map(asRecord) : []
-    return {
-      id: str(n.id),
-      name: str(pick(n, ['name', 'node_name', 'title'])) || '实验节点',
-      status: str(n.status) || 'working',
-      cycleDescription: str(n.cycle_description),
-      deliverables: delivs.map(d => ({
+    const terms = Array.isArray(n.terms) ? (n.terms as unknown[]).map(asRecord) : []
+    const t0 = terms[0] ?? {}
+    const cycleDesc = str(n.cycle_description) || str(delivs[0]?.description)
+    const { days: cycleDays, isWorkdays: cycleIsWorkdays } = parseCycleDays(cycleDesc)
+
+    const startedAt = str(t0.started_at || n.started_at).slice(0, 10)
+    const endedAt = str(t0.ended_at || n.ended_at).slice(0, 10)
+    const explicitDeadline = str(t0.deadline || n.deadline).slice(0, 10)
+
+    const parsedDelivs = delivs.map(d => {
+      const atts = parseAttachments(d.attachments)
+      return {
         id: str(d.id),
         name: str(d.name) || '交付物',
         status: str(d.status) || 'pending',
         category: str(d.category),
         description: str(d.description),
-        attachmentCount: Number(d.attachment_count) || 0,
+        submittedAt: str(d.submitted_at).slice(0, 10),
+        attachmentCount: Number(d.attachment_count) || atts.length,
+        attachments: atts,
         updatedAt: str(d.updated_at).slice(0, 10),
-      })),
+      }
+    })
+
+    // 推算本步骤预期起止日期与实际交付日期
+    const plannedStartDate = startedAt || rollingPlannedStart
+    const plannedDueDate = explicitDeadline
+      || (cycleDays ? addDaysYmd(plannedStartDate, cycleDays, cycleIsWorkdays) : addDaysYmd(plannedStartDate, 5, true))
+    rollingPlannedStart = plannedDueDate
+
+    const submittedDates = parsedDelivs
+      .filter(d => ['submitted', 'delivered', 'completed', 'approved'].includes(d.status.toLowerCase()))
+      .map(d => d.submittedAt || d.updatedAt)
+      .filter(Boolean)
+      .sort()
+    const actualStartDate = startedAt
+    const actualDeliveredDate = endedAt || (submittedDates.length > 0 ? submittedDates[submittedDates.length - 1] : '')
+    const varianceDays = actualDeliveredDate && plannedDueDate
+      ? diffDaysYmd(actualDeliveredDate, plannedDueDate)
+      : null
+
+    return {
+      id: str(n.id),
+      name: str(pick(n, ['name', 'node_name', 'title'])) || '实验节点',
+      status: str(t0.status || n.status) || 'pending',
+      cycleDescription: cycleDesc,
+      cycleDays,
+      cycleIsWorkdays,
+      startedAt,
+      endedAt,
+      deadline: explicitDeadline,
+      plannedStartDate,
+      plannedDueDate,
+      actualStartDate,
+      actualDeliveredDate,
+      varianceDays,
+      deliverables: parsedDelivs,
     }
   })
+
+  // 解析分子筛 / SEC 记录（来自 workflow-summary plan.molecular_sieve_records[]）
+  const plan = asRecord(wf.plan ?? prep.plan)
+  const msRaw = Array.isArray(plan.molecular_sieve_records)
+    ? (plan.molecular_sieve_records as unknown[]).map(asRecord)
+    : []
+  const molecularSieveRecords: GeniusMolecularSieveRecord[] = msRaw.map(r => ({
+    id: str(r.id) || Math.random().toString(36).slice(2, 8),
+    title: str(pick(r, ['title', 'name', 'sample_name', 'column_name'])) || '分子筛 SEC 纯化记录',
+    columnType: str(pick(r, ['column_type', 'column', 'column_name'])),
+    buffer: str(pick(r, ['buffer', 'buffer_composition'])),
+    flowRate: str(pick(r, ['flow_rate', 'flowRate'])),
+    peakSummary: str(pick(r, ['peak_summary', 'result', 'notes', 'conclusion', 'remark'])),
+    recordedAt: str(pick(r, ['recorded_at', 'experiment_date', 'created_at'])).slice(0, 10),
+    attachments: parseAttachments(r.attachments ?? r.files ?? r.images),
+  }))
 
   // 解析真实样品列表（来自 preparation.samples[]）
   const rawSamples = Array.isArray(prep.samples) ? (prep.samples as unknown[]).map(asRecord) : []
@@ -864,7 +1111,6 @@ export async function fetchGeniusServiceBundle(
   })).filter(s => s.sampleName || s.sampleCode)
 
   // 解析 workflow-summary 真实字段
-  const plan = asRecord(wf.plan ?? prep.plan)
   const sampleInfo = asRecord(plan.sample_info)
   const wfStage = str(sampleInfo.workflow_mode) || str(pick(wf, ['current_stage', 'currentStage', 'mode']))
   const wfCreator = str(plan.creator_name) || str(plan.owner_name)
@@ -946,7 +1192,6 @@ export async function fetchGeniusServiceBundle(
 
   const expProjRec = asRecord(matchedOrderSvc.experiment_project)
   const code = fallbackMeta?.code || str(prepExp.service_code) || str(matchedOrderSvc.service_code) || serviceId.slice(0, 8)
-  const contractNo = fallbackMeta?.contractNo || str(prepExp.contract_no) || str(orderRec.contract_no)
   const name = fallbackMeta?.name || str(prepExp.name) || str(matchedOrderSvc.name) || `Genius 服务 ${code}`
   const category = fallbackMeta?.category || str(matchedOrderSvc.category)
   const status = fallbackMeta?.status || str(matchedOrderSvc.status) || str(orderRec.status) || 'working'
@@ -957,6 +1202,10 @@ export async function fetchGeniusServiceBundle(
     || extractOwnerFromUsers(matchedOrderSvc.service_users, orderRec.users)
     || wfCreator
     || ''
+
+  const allNodesDelivered =
+    nodes.length > 0 &&
+    nodes.every(n => Boolean(n.actualDeliveredDate) || ['completed', 'done', 'delivered'].includes(n.status.toLowerCase()))
 
   return {
     serviceId,
@@ -971,12 +1220,16 @@ export async function fetchGeniusServiceBundle(
     owner,
     experimentProjectId: fallbackMeta?.experimentProjectId || str(expProjRec.id),
     experimentProjectCode: fallbackMeta?.experimentProjectCode || str(expProjRec.code),
-    suggestedStage: mapGeniusToProjectStage(`${name} ${category} ${wfStage}`, status),
+    suggestedStage: allNodesDelivered
+      ? 'delivered'
+      : mapGeniusToProjectStage(`${name} ${category} ${wfStage}`, status),
     workflowStageLabel: wfStage,
     progressPct,
     preparationSummary: prepLines.join('\n'),
     samples,
     nodes,
+    contract,
+    molecularSieveRecords,
     cryoReports,
     feeds,
     reports,

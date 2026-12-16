@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { GeniusFilePreviewModal, type PreviewFileTarget } from './genius-file-preview-modal'
 
 interface GeniusConfigState {
   configured: boolean
@@ -73,6 +74,14 @@ interface GeniusServiceItem {
   contactName: string
   owner: string
   sampleCount: number
+  samples?: Array<{
+    sampleCode: string
+    sampleName: string
+    sampleType: string
+    concentration: string
+    molecularWeight: string
+    bufferComposition: string
+  }>
   nodeCount: number
   experimentProjectCode: string
   experimentProjectName: string
@@ -146,7 +155,33 @@ export function GeniusSyncModal({
   const [leads, setLeads] = useState<GeniusLeadItem[]>([])
   const [syncingId, setSyncingId] = useState<string | null>(null)
   const [batchSyncing, setBatchSyncing] = useState(false)
+  const [previewKey, setPreviewKey] = useState<string | null>(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewData, setPreviewData] = useState<Record<string, unknown> | null>(null)
+  const [previewFile, setPreviewFile] = useState<PreviewFileTarget | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  async function handleTogglePreview(kind: 'experiment_project' | 'service', id: string, orderId = '') {
+    const key = `${kind}:${id}`
+    if (previewKey === key) {
+      setPreviewKey(null)
+      setPreviewData(null)
+      return
+    }
+    setPreviewKey(key)
+    setPreviewLoading(true)
+    setPreviewData(null)
+    try {
+      const qs = new URLSearchParams({ kind, id })
+      if (orderId) qs.set('orderId', orderId)
+      const res = await fetch(`/api/genius/preview?${qs.toString()}`).then(r => r.json())
+      if (res?.ok && res.preview) setPreviewData(res.preview as Record<string, unknown>)
+    } catch {
+      setPreviewData(null)
+    } finally {
+      setPreviewLoading(false)
+    }
+  }
 
   const loadConfig = useCallback(async () => {
     const res = await fetch('/api/genius/config').then(r => r.json()).catch(() => null)
@@ -298,7 +333,10 @@ export function GeniusSyncModal({
         body: JSON.stringify({ action: 'batch_sync_experiment_projects', limit: 12 }),
       }).then(r => r.json())
       if (res?.ok) {
-        const text = `已批量同步 ${res.synced}/${res.totalTargeted} 个进行中研发项目（+${res.totalConstructs ?? 0} 构建体、+${res.totalMilestones ?? 0} 动态、+${res.totalDeliverables ?? 0} 交付物）`
+        const who = res.ownerName ? `（${res.ownerName}）` : ''
+        const text = res.synced > 0
+          ? `已同步我负责${who}的 ${res.synced} 个进行中项目（新发现 ${res.discovered ?? 0} 个 · +${res.totalConstructs ?? 0} 构建体 · +${res.totalMilestones ?? 0} 动态 · +${res.totalDeliverables ?? 0} 交付物）`
+          : `未在 Genius 进行中项目中发现属于当前账号${who}负责的新项目`
         setMsg({ ok: true, text })
         if (res.project) onSynced(res.project, text)
         void loadList('experiment_projects', { keyword: q, status: statusFilter, projectType: projectTypeFilter, page })
@@ -606,7 +644,7 @@ export function GeniusSyncModal({
                     className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   >
                     {batchSyncing ? <LoaderCircle className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                    一键同步最新进行中项目
+                    一键同步我负责的进行中项目
                   </button>
                 )}
               </form>
@@ -699,6 +737,13 @@ export function GeniusSyncModal({
                               )}
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleTogglePreview('experiment_project', ep.id)}
+                                className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                              >
+                                {previewKey === `experiment_project:${ep.id}` ? '收起预览' : '预览详情'}
+                              </button>
                               {activeProjectId && (
                                 <button
                                   type="button"
@@ -722,6 +767,45 @@ export function GeniusSyncModal({
                               </button>
                             </div>
                           </div>
+                          {previewKey === `experiment_project:${ep.id}` && (
+                            <div className="mt-2.5 rounded-lg border border-border bg-muted/25 p-2.5 text-[11px]">
+                              {previewLoading ? (
+                                <div className="flex items-center gap-1.5 text-muted-foreground">
+                                  <LoaderCircle className="size-3 animate-spin" />
+                                  正在拉取完整靶点、样品与关联实验预览…
+                                </div>
+                              ) : previewData ? (
+                                <div className="space-y-1.5">
+                                  {Array.isArray(previewData.targets) && previewData.targets.length > 0 && (
+                                    <div>
+                                      <span className="font-semibold">靶点构建信息：</span>
+                                      {(previewData.targets as Array<{ name: string; uniprotId: string; expressionSystem: string; expressionVector: string; seqLength: number }>).map((t, ti) => (
+                                        <span key={ti} className="mr-2 inline-block rounded bg-background px-1.5 py-0.5 font-mono text-[10px]">
+                                          {t.name}{t.uniprotId ? ` (${t.uniprotId})` : ''} · {t.expressionSystem || '—'}/{t.expressionVector || '—'}{t.seqLength > 0 ? ` · ${t.seqLength}aa` : ''}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {Array.isArray(previewData.services) && previewData.services.length > 0 ? (
+                                    <div className="space-y-1">
+                                      <div className="font-semibold">关联实验服务（{previewData.services.length}）：</div>
+                                      {(previewData.services as Array<{ code: string; name: string; status: string; samples: Array<{ sampleName: string }>; reports: Array<{ title: string }> }>).map((sv, si) => (
+                                        <div key={si} className="rounded bg-background/80 px-2 py-1 text-[10.5px]">
+                                          <span className="font-mono text-primary">{sv.code}</span> {sv.name} ({sv.status})
+                                          {sv.samples.length > 0 && <span className="ml-2 text-muted-foreground">样品：{sv.samples.map(x => x.sampleName).join(', ')}</span>}
+                                          {sv.reports.length > 0 && <span className="ml-2 text-emerald-700 dark:text-emerald-400">报告：{sv.reports.length} 份</span>}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <div className="text-muted-foreground">该项目下暂无关联实验服务单。</div>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="text-muted-foreground">暂无预览详情</div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )
                     })}
@@ -759,8 +843,44 @@ export function GeniusSyncModal({
                                 {s.nodeCount > 0 && <span>节点：{s.nodeCount}</span>}
                                 {s.updatedAt && <span>更新：{s.updatedAt.slice(0, 10)}</span>}
                               </div>
+                              {s.samples && s.samples.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
+                                  <span className="text-muted-foreground">样品：</span>
+                                  {s.samples.slice(0, 5).map(sm => {
+                                    const meta = [sm.sampleType, sm.molecularWeight, sm.concentration].filter(Boolean).join(' · ')
+                                    const tip = [
+                                      sm.sampleName,
+                                      sm.sampleCode ? `编号: ${sm.sampleCode}` : '',
+                                      sm.sampleType ? `类型: ${sm.sampleType}` : '',
+                                      sm.molecularWeight ? `MW: ${sm.molecularWeight}` : '',
+                                      sm.concentration ? `浓度: ${sm.concentration}` : '',
+                                      sm.bufferComposition ? `缓冲液: ${sm.bufferComposition}` : '',
+                                    ].filter(Boolean).join('\n')
+                                    return (
+                                      <span
+                                        key={sm.sampleCode || sm.sampleName}
+                                        title={tip}
+                                        className="rounded border border-primary/25 bg-primary/5 px-1.5 py-0.5 text-foreground"
+                                      >
+                                        <strong className="font-medium text-primary">{sm.sampleName}</strong>
+                                        {meta ? <span className="ml-1 text-muted-foreground">({meta})</span> : null}
+                                      </span>
+                                    )
+                                  })}
+                                  {s.samples.length > 5 && (
+                                    <span className="text-muted-foreground">等 {s.sampleCount} 个样品</span>
+                                  )}
+                                </div>
+                              )}
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleTogglePreview('service', s.serviceId, s.orderId)}
+                                className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                              >
+                                {previewKey === `service:${s.serviceId}` ? '收起预览' : '预览详情'}
+                              </button>
                               {activeProjectId && (
                                 <button
                                   type="button"
@@ -783,6 +903,124 @@ export function GeniusSyncModal({
                               </button>
                             </div>
                           </div>
+                          {previewKey === `service:${s.serviceId}` && (
+                            <div className="mt-2.5 rounded-lg border border-border bg-muted/25 p-3 text-[11px]">
+                              {previewLoading ? (
+                                <div className="flex items-center gap-1.5 text-muted-foreground">
+                                  <LoaderCircle className="size-3 animate-spin" />
+                                  正在拉取合同、样品明细、步骤交付物与动态详情…
+                                </div>
+                              ) : previewData ? (
+                                <div className="space-y-2.5">
+                                  {/* 合同与基础信息 */}
+                                  {Boolean(previewData.contract) && (() => {
+                                    const ct = previewData.contract as { contractNo: string; totalAmount: string; currency: string; companyName: string; signDateStart: string; salesName: string }
+                                    return (
+                                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border bg-background/80 px-2.5 py-1.5 text-[10.5px]">
+                                        <span className="font-semibold text-primary">合同 {ct.contractNo}</span>
+                                        {ct.totalAmount && <span className="font-mono text-emerald-700 dark:text-emerald-400">{ct.currency} {Number(ct.totalAmount).toLocaleString()}</span>}
+                                        {ct.signDateStart && <span className="text-muted-foreground">签署：{ct.signDateStart}</span>}
+                                        {ct.salesName && <span className="text-muted-foreground">销售：{ct.salesName}</span>}
+                                        {ct.companyName && <span className="text-muted-foreground">{ct.companyName}</span>}
+                                      </div>
+                                    )
+                                  })()}
+
+                                  {/* 完整样品明细表 */}
+                                  {Array.isArray(previewData.samples) && previewData.samples.length > 0 && (
+                                    <div>
+                                      <div className="mb-1 font-semibold">样品明细（{previewData.samples.length}）：</div>
+                                      <div className="overflow-x-auto rounded border border-border bg-background">
+                                        <table className="w-full text-left text-[10px]">
+                                          <thead className="bg-muted/40 text-muted-foreground">
+                                            <tr>
+                                              <th className="px-2 py-1 font-medium">样品名 / 编号</th>
+                                              <th className="px-2 py-1 font-medium">类型</th>
+                                              <th className="px-2 py-1 font-medium">MW</th>
+                                              <th className="px-2 py-1 font-medium">浓度 / 体积</th>
+                                              <th className="px-2 py-1 font-medium">缓冲液</th>
+                                              <th className="px-2 py-1 font-medium">保存条件</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody className="divide-y divide-border">
+                                            {(previewData.samples as Array<{ sampleCode: string; sampleName: string; sampleType: string; molecularWeight: string; concentration: string; volume: string; bufferComposition: string; preFreezeStorage: string }>).map((sm, si) => (
+                                              <tr key={si}>
+                                                <td className="px-2 py-1">
+                                                  <span className="font-medium text-primary">{sm.sampleName}</span>
+                                                  {sm.sampleCode && <span className="ml-1 font-mono text-[9px] text-muted-foreground">{sm.sampleCode}</span>}
+                                                </td>
+                                                <td className="px-2 py-1">{sm.sampleType || '—'}</td>
+                                                <td className="px-2 py-1 font-mono">{sm.molecularWeight || '—'}</td>
+                                                <td className="px-2 py-1">{[sm.concentration, sm.volume].filter(Boolean).join(' / ') || '—'}</td>
+                                                <td className="px-2 py-1">{sm.bufferComposition || '—'}</td>
+                                                <td className="px-2 py-1">{sm.preFreezeStorage || '—'}</td>
+                                              </tr>
+                                            ))}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* 实验步骤与可预览附件 */}
+                                  {Array.isArray(previewData.nodes) && previewData.nodes.length > 0 && (
+                                    <div className="space-y-1">
+                                      <div className="font-semibold">实验步骤与交付物（{previewData.nodes.length}）：</div>
+                                      {(previewData.nodes as Array<{ name: string; status: string; plannedDueDate?: string; actualDeliveredDate?: string; deliverables: Array<{ name: string; status: string; attachments?: PreviewFileTarget[] }> }>).map((n, ni) => (
+                                        <div key={ni} className="rounded border border-border bg-background/80 px-2.5 py-1.5 text-[10.5px]">
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="font-medium">{ni + 1}. {n.name} ({n.status})</span>
+                                            <span className="text-[10px] text-muted-foreground">
+                                              {n.plannedDueDate ? `预期 ${n.plannedDueDate}` : ''}
+                                              {n.actualDeliveredDate ? ` · 实际 ${n.actualDeliveredDate}` : ''}
+                                            </span>
+                                          </div>
+                                          {n.deliverables.length > 0 && (
+                                            <div className="mt-1 flex flex-wrap gap-1.5">
+                                              {n.deliverables.map((d, di) => (
+                                                <span key={di} className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                                                  {d.name} ({d.status})
+                                                  {(d.attachments ?? []).map((att, ai) => (
+                                                    <button
+                                                      key={ai}
+                                                      type="button"
+                                                      onClick={() => setPreviewFile(att)}
+                                                      className="ml-1 font-medium text-primary underline"
+                                                    >
+                                                      预览:{att.fileName.slice(0, 18)}
+                                                    </button>
+                                                  ))}
+                                                </span>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  {/* 交付报告与最新动态 */}
+                                  {Array.isArray(previewData.reports) && previewData.reports.length > 0 && (
+                                    <div>
+                                      <span className="font-semibold">结题/表征报告：</span>
+                                      {(previewData.reports as Array<{ title: string; version: string; status: string }>).map((r, ri) => (
+                                        <span key={ri} className="mr-1.5 inline-block rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-400">
+                                          {r.title} {r.version} ({r.status})
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {Array.isArray(previewData.feeds) && previewData.feeds.length > 0 && (
+                                    <div className="text-[10.5px] text-muted-foreground">
+                                      最新动态：{(previewData.feeds as Array<{ message: string; actor: string; createdAt: string }>)[0].message}（{(previewData.feeds as Array<{ actor: string }>)[0].actor || '系统'} · {(previewData.feeds as Array<{ createdAt: string }>)[0].createdAt}）
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="text-muted-foreground">暂无更多预览信息</div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )
                     })}
@@ -870,6 +1108,8 @@ export function GeniusSyncModal({
           )}
         </div>
       </div>
+
+      <GeniusFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>
   )
 }

@@ -49,7 +49,9 @@ import { WorkloadView } from '@/components/projects/workload-view'
 import { GanttView } from '@/components/projects/gantt-view'
 import { AnalyticsView } from '@/components/projects/analytics-view'
 import { EvalVsActualCard } from '@/components/projects/eval-vs-actual-card'
-import { MultiServicePanel } from '@/components/projects/multi-service-panel'
+import { GeniusLiveTab } from '@/components/projects/genius-live-tab'
+import { GeniusFilePreviewModal, type PreviewFileTarget } from '@/components/projects/genius-file-preview-modal'
+import { ProjectTableView } from '@/components/projects/project-table-view'
 import { GeniusScheduleModal, ProjectShareModal } from '@/components/projects/share-schedule-modals'
 import { computeProjectRisks, type ProjectRiskKind } from '@/lib/projects/risk'
 import type { ProjectGeniusMeta, ProjectGeniusServiceMeta } from '@/lib/projects/service'
@@ -79,6 +81,8 @@ interface ProjectSummary {
   methodGoal: string | null
   targetIds: string[]
   jobIds: string[]
+  sampleNames?: string[]
+  latestActivitySummary?: string | null
   batchReportId: string | null
   summary: string | null
   startDate: string | null
@@ -171,6 +175,21 @@ interface ProjectDetail extends ProjectSummary {
   linkedJobs: LinkedJobRow[]
 }
 
+function isProjectAllDelivered(p: Pick<ProjectSummary, 'stage' | 'deliveredAt' | 'geniusMeta'>): boolean {
+  if (p.stage === 'delivered' || Boolean(p.deliveredAt)) return true
+  const svcs = p.geniusMeta?.services ?? []
+  if (svcs.length === 0) return false
+  const allNodes = svcs.flatMap(s => s.nodes ?? [])
+  if (allNodes.length > 0) {
+    return allNodes.every(
+      n => Boolean(n.actualDeliveredDate) || ['completed', 'done', 'delivered'].includes((n.status || '').toLowerCase()),
+    )
+  }
+  return svcs.every(
+    s => ['completed', 'done', 'delivered'].includes((s.status || '').toLowerCase()),
+  )
+}
+
 interface AvailableJobOption {
   id: string
   title: string
@@ -231,6 +250,8 @@ export default function ProjectsPage() {
   const [staleDaysThreshold, setStaleDaysThreshold] = useState(7)
   const [selectedServiceCode, setSelectedServiceCode] = useState<string | null>(null)
   const [refreshingServiceId, setRefreshingServiceId] = useState<string | null>(null)
+  const [previewFile, setPreviewFile] = useState<PreviewFileTarget | null>(null)
+  const [expandedSeqIds, setExpandedSeqIds] = useState<Record<string, boolean>>({})
   const [role, setRole] = useState<ProjectRole>('admin')
   const [actorName, setActorName] = useState('管理员')
   const [shareModalOpen, setShareModalOpen] = useState(false)
@@ -245,7 +266,9 @@ export default function ProjectsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<ProjectDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
-  const [detailTab, setDetailTab] = useState<'constructs' | 'milestones' | 'deliverables' | 'timeline'>('constructs')
+  const [detailTab, setDetailTab] = useState<'genius' | 'constructs' | 'milestones' | 'deliverables' | 'timeline'>('genius')
+  const [showGeniusMilestones, setShowGeniusMilestones] = useState(false)
+  const [refreshingDetail, setRefreshingDetail] = useState(false)
 
   // 项目新建/编辑弹窗
   const [formModalMode, setFormModalMode] = useState<'create' | 'edit' | null>(null)
@@ -332,6 +355,7 @@ export default function ProjectsPage() {
       const res = await fetch(`/api/projects/${encodeURIComponent(id)}`).then(r => r.json()).catch(() => null)
       if (res?.ok && res.project) {
         setDetail(res.project)
+        setDetailTab(res.project.geniusServiceId ? 'genius' : 'constructs')
         setProjects(prev => prev.map(p => (p.id === id ? { ...p, unreadChanges: 0 } : p)))
       }
     } finally {
@@ -1317,7 +1341,7 @@ export default function ProjectsPage() {
                       </div>
                       <div className="flex flex-col gap-2">
                         {items.map(p => {
-                          const due = computeDueAlert(p.dueDate, p.stage)
+                          const due = computeDueAlert(p.dueDate, p.stage, { allDelivered: isProjectAllDelivered(p) })
                           const pct = STAGE_MAP[p.stage]?.progress ?? 0
                           return (
                             <button
@@ -1327,7 +1351,7 @@ export default function ProjectsPage() {
                               className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-3 text-left transition hover:border-primary/40 hover:shadow-sm"
                             >
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-mono text-[10.5px] text-muted-foreground">{p.code}</span>
+                                <span className="font-mono text-[10.5px] font-semibold text-primary">{p.geniusCode || p.code}</span>
                                 {p.priority === 'high' && (
                                   <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-600 dark:text-rose-300">
                                     高优先
@@ -1348,9 +1372,29 @@ export default function ProjectsPage() {
                                 </span>
                               </div>
                               <div className="line-clamp-2 text-xs font-semibold text-foreground">{p.name}</div>
-                              {(p.clientOrg || p.owner) && (
+                              {(p.clientOrg || p.clientContact || p.owner) && (
                                 <div className="truncate text-[11px] text-muted-foreground">
-                                  {[p.clientOrg, p.owner ? `负责: ${p.owner}` : ''].filter(Boolean).join(' · ')}
+                                  {[
+                                    p.clientOrg ? `${p.clientOrg}${p.clientContact ? ` · ${p.clientContact}` : ''}` : p.clientContact,
+                                    p.owner ? `负责: ${p.owner}` : '',
+                                  ].filter(Boolean).join(' | ')}
+                                </div>
+                              )}
+                              {/* 样品 / UniProt 靶点胶囊（高辨识度区分同客户多项目） */}
+                              {((p.sampleNames?.length ?? 0) > 0 || p.targetIds.length > 0) && (
+                                <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                                  {[...(p.sampleNames ?? []), ...p.targetIds.filter(t => !(p.sampleNames ?? []).includes(t))]
+                                    .slice(0, 3)
+                                    .map(tag => (
+                                      <span key={tag} className="rounded border border-primary/25 bg-primary/8 px-1.5 py-0.5 font-mono font-medium text-primary">
+                                        {tag}
+                                      </span>
+                                    ))}
+                                </div>
+                              )}
+                              {p.latestActivitySummary && (
+                                <div className="truncate text-[10.5px] text-muted-foreground/90" title={p.latestActivitySummary}>
+                                  最近：{p.latestActivitySummary}
                                 </div>
                               )}
                               {/* 进度条 + 逾期预警 */}
@@ -1359,11 +1403,6 @@ export default function ProjectsPage() {
                                   <div className="h-full rounded-full bg-primary/75 transition-all" style={{ width: `${pct}%` }} />
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
-                                  {p.targetIds.slice(0, 2).map(tid => (
-                                    <span key={tid} className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-primary">
-                                      {tid}
-                                    </span>
-                                  ))}
                                   {(due.level === 'overdue' || due.level === 'soon') && (
                                     <span className={cn(
                                       'rounded px-1.5 py-0.5 font-medium',
@@ -1375,7 +1414,7 @@ export default function ProjectsPage() {
                                     </span>
                                   )}
                                   <span className="ml-auto font-mono">
-                                    {p._count.constructs ?? 0} 构建 · {p._count.milestones} 实验 · {p._count.deliverables} 交付
+                                    {p._count.constructs ?? 0} 构建 · {p._count.milestones} 动态 · {p._count.deliverables} 交付
                                   </span>
                                 </div>
                               </div>
@@ -1392,24 +1431,35 @@ export default function ProjectsPage() {
                   )
                 })}
               </div>
+            ) : viewMode === 'list' && !selectedId ? (
+              <ProjectTableView
+                projects={filteredProjects}
+                staleDaysThreshold={staleDaysThreshold}
+                onSelect={id => {
+                  setSelectedId(id)
+                  setSelectedServiceCode(null)
+                  void loadDetail(id)
+                }}
+              />
             ) : (
               <div className="overflow-hidden rounded-xl border border-border bg-card">
                 <div className="divide-y divide-border/70">
                   {filteredProjects.map(p => {
-                    const due = computeDueAlert(p.dueDate, p.stage)
+                    const due = computeDueAlert(p.dueDate, p.stage, { allDelivered: isProjectAllDelivered(p) })
                     const pct = STAGE_MAP[p.stage]?.progress ?? 0
+                    const pills = [...(p.sampleNames ?? []), ...p.targetIds.filter(t => !(p.sampleNames ?? []).includes(t))].slice(0, 2)
                     return (
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => { setSelectedId(p.id); void loadDetail(p.id) }}
+                        onClick={() => { setSelectedId(p.id); setSelectedServiceCode(null); void loadDetail(p.id) }}
                         className={cn(
                           'flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition hover:bg-accent/50',
                           selectedId === p.id && 'bg-primary/[0.07]',
                         )}
                       >
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[10.5px] text-muted-foreground">{p.code}</span>
+                          <span className="font-mono text-[10.5px] font-semibold text-primary">{p.geniusCode || p.code}</span>
                           {p.priority === 'high' && (
                             <span className="rounded bg-rose-500/15 px-1 py-0.5 text-[9.5px] font-semibold text-rose-600 dark:text-rose-300">高</span>
                           )}
@@ -1425,8 +1475,13 @@ export default function ProjectsPage() {
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground">
-                          {p.clientOrg && <span className="truncate max-w-[140px]">{p.clientOrg}</span>}
+                          {p.clientOrg && <span className="max-w-[150px] truncate">{p.clientOrg}{p.clientContact ? ` · ${p.clientContact}` : ''}</span>}
                           {p.owner && <span>{p.owner}</span>}
+                          {pills.map(tag => (
+                            <span key={tag} className="rounded bg-primary/10 px-1 py-0.2 font-mono text-[9.5px] text-primary">
+                              {tag}
+                            </span>
+                          ))}
                           {(due.level === 'overdue' || due.level === 'soon') && (
                             <span className={due.level === 'overdue' ? 'font-medium text-rose-600' : 'font-medium text-amber-600'}>
                               {due.label}
@@ -1473,7 +1528,7 @@ export default function ProjectsPage() {
                           </span>
                         )}
                         {(() => {
-                          const due = computeDueAlert(detail.dueDate, detail.stage)
+                          const due = computeDueAlert(detail.dueDate, detail.stage, { allDelivered: isProjectAllDelivered(detail) })
                           if (due.level === 'none') return null
                           return (
                             <span className={cn(
@@ -1576,7 +1631,7 @@ export default function ProjectsPage() {
                     </div>
                   </div>
 
-                  {/* Genius LIMS 智能识别 / 最小化单框绑定 / 一键增量刷新 */}
+                  {/* Genius LIMS 单行绑定与一键增量刷新（精简顶部，完整实况收拢至下方「Genius 实况」Tab） */}
                   <GeniusBindingBar
                     projectId={detail.id}
                     geniusServiceId={detail.geniusServiceId}
@@ -1589,64 +1644,6 @@ export default function ProjectsPage() {
                       void loadProjects()
                     }}
                     onNeedConfig={() => setGeniusModalOpen(true)}
-                  />
-
-                  {/* 跨项目经验复用与历史相似项目避坑卡片 */}
-                  <SimilarProjectsCard
-                    projectId={detail.id}
-                    onSelectProject={id => {
-                      setSelectedId(id)
-                      setSelectedServiceCode(null)
-                      void loadDetail(id)
-                    }}
-                  />
-
-                  {/* 多服务聚合面板（一个项目关联多个 Genius 服务单/合同号时分组展示与单点刷新） */}
-                  {detail.geniusMeta?.services && detail.geniusMeta.services.length > 0 && (
-                    <MultiServicePanel
-                      services={detail.geniusMeta.services}
-                      selectedCode={selectedServiceCode}
-                      onSelectCode={setSelectedServiceCode}
-                      refreshingId={refreshingServiceId}
-                      onRefreshService={async (svc: ProjectGeniusServiceMeta) => {
-                        if (refreshingServiceId) return
-                        setRefreshingServiceId(svc.serviceId)
-                        try {
-                          const res = await fetch('/api/genius/bind', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              projectId: detail.id,
-                              serviceId: svc.serviceId,
-                              orderId: svc.orderId,
-                              code: svc.code,
-                              name: svc.name,
-                            }),
-                          }).then(r => r.json())
-                          if (res?.ok && res.project) {
-                            setDetail(res.project as ProjectDetail)
-                            setNotice(`已单独刷新服务单 ${svc.code}`)
-                            void loadProjects()
-                          }
-                        } finally {
-                          setRefreshingServiceId(null)
-                        }
-                      }}
-                    />
-                  )}
-
-                  {/* 评估预测 vs Genius 实测进展复盘 + 一键发起靶点评估 */}
-                  <EvalVsActualCard
-                    projectId={detail.id}
-                    targetIds={detail.targetIds}
-                    linkedJobs={detail.linkedJobs}
-                    constructs={detail.constructs}
-                    milestones={detail.milestones}
-                    onProjectUpdated={(proj, msgText) => {
-                      setDetail(proj as ProjectDetail)
-                      setNotice(msgText)
-                      void loadProjects()
-                    }}
                   />
 
                   {/* 生命周期阶段流转 + 进度条 */}
@@ -1688,13 +1685,14 @@ export default function ProjectsPage() {
                     </div>
                   )}
 
-                  {/* 4 个核心业务子标签 */}
+                  {/* 核心业务子标签（Genius 实况独立分层，消除噪音） */}
                   <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2">
                     {([
-                      ['constructs', `构建体矩阵 (${detail.constructs.length})`, Dna],
-                      ['milestones', `实验进展与复盘 (${detail.milestones.length})`, FlaskConical],
-                      ['deliverables', `交付物与附件 (${detail.deliverables.length})`, FileCheck2],
-                      ['timeline', `关联评估与动态 (${detail.linkedJobs.length}/${detail.activities.length})`, ClipboardList],
+                      ['genius', `Genius 实况 (${detail.geniusMeta?.services?.length ?? (detail.geniusServiceId ? 1 : 0)})`, CloudDownload],
+                      ['constructs', `靶点与构建体 (${detail.constructs.length})`, Dna],
+                      ['milestones', `实验进展 (${detail.milestones.filter(m => showGeniusMilestones || !m.title.startsWith('[Genius]')).length})`, FlaskConical],
+                      ['deliverables', `交付物与目录 (${detail.deliverables.length})`, FileCheck2],
+                      ['timeline', `评估复盘与相似项目 (${detail.linkedJobs.length})`, ClipboardList],
                     ] as const).map(([k, lbl, Icon]) => (
                       <button
                         key={k}
@@ -1710,6 +1708,60 @@ export default function ProjectsPage() {
                       </button>
                     ))}
                   </div>
+
+                  {/* ================= 子标签 0：Genius 实况 ================= */}
+                  {detailTab === 'genius' && (
+                    <GeniusLiveTab
+                      geniusMeta={detail.geniusMeta}
+                      geniusServiceId={detail.geniusServiceId}
+                      selectedServiceCode={selectedServiceCode}
+                      onSelectServiceCode={setSelectedServiceCode}
+                      refreshingServiceId={refreshingServiceId}
+                      refreshingAll={refreshingDetail}
+                      onRefreshAll={async () => {
+                        if (refreshingDetail) return
+                        setRefreshingDetail(true)
+                        try {
+                          const res = await fetch('/api/genius/refresh', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ projectId: detail.id }),
+                          }).then(r => r.json())
+                          if (res?.ok && res.project) {
+                            setDetail(res.project as ProjectDetail)
+                            setNotice('已刷新 Genius 最新结构化实况（样品表 / 节点 / 报告）')
+                            void loadProjects()
+                          }
+                        } finally {
+                          setRefreshingDetail(false)
+                        }
+                      }}
+                      onRefreshService={async (svc: ProjectGeniusServiceMeta) => {
+                        if (refreshingServiceId) return
+                        setRefreshingServiceId(svc.serviceId)
+                        try {
+                          const res = await fetch('/api/genius/bind', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              projectId: detail.id,
+                              serviceId: svc.serviceId,
+                              orderId: svc.orderId,
+                              code: svc.code,
+                              name: svc.name,
+                            }),
+                          }).then(r => r.json())
+                          if (res?.ok && res.project) {
+                            setDetail(res.project as ProjectDetail)
+                            setNotice(`已单独刷新服务单 ${svc.code}`)
+                            void loadProjects()
+                          }
+                        } finally {
+                          setRefreshingServiceId(null)
+                        }
+                      }}
+                    />
+                  )}
 
                   {/* ================= 子标签 1：构建体矩阵 ================= */}
                   {detailTab === 'constructs' && (
@@ -1823,6 +1875,56 @@ export default function ProjectsPage() {
                                 {c.expressionLevel && <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300">表达: {c.expressionLevel}</span>}
                                 {c.solubility && <span className="rounded bg-cyan-500/10 px-1.5 py-0.5 text-cyan-700 dark:text-cyan-300">可溶性: {c.solubility}</span>}
                               </div>
+                              {c.sequence && (
+                                <div className="mt-2 rounded-md border border-border/80 bg-muted/25 px-2.5 py-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-mono text-[10.5px] text-muted-foreground">
+                                      氨基酸序列：<strong className="text-foreground">{c.sequence.length} aa</strong>
+                                      {!expandedSeqIds[c.id] && (
+                                        <span className="ml-2 text-foreground/75">
+                                          {c.sequence.slice(0, 40)}{c.sequence.length > 40 ? '…' : ''}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setExpandedSeqIds(prev => ({ ...prev, [c.id]: !prev[c.id] }))}
+                                        className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 text-[10.5px] font-medium text-foreground hover:bg-accent"
+                                      >
+                                        {expandedSeqIds[c.id] ? '收起序列' : '展开完整序列'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          void navigator.clipboard.writeText(c.sequence || '').catch(() => undefined)
+                                          setNotice(`已复制 ${c.name} 完整序列（${c.sequence?.length ?? 0} aa）`)
+                                        }}
+                                        className="inline-flex h-6 items-center gap-1 rounded border border-primary/35 bg-primary/8 px-2 text-[10.5px] font-medium text-primary hover:bg-primary/15"
+                                      >
+                                        <Copy className="size-2.5" />
+                                        复制完整序列
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const fasta = `>${c.name}${c.targetId ? `|${c.targetId}` : ''}\n${(c.sequence || '').replace(/(.{60})/g, '$1\n').trim()}`
+                                          void navigator.clipboard.writeText(fasta).catch(() => undefined)
+                                          setNotice(`已复制 ${c.name} FASTA 格式序列`)
+                                        }}
+                                        className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 text-[10.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                                      >
+                                        FASTA
+                                      </button>
+                                    </div>
+                                  </div>
+                                  {expandedSeqIds[c.id] && (
+                                    <pre className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-all rounded border border-border/60 bg-background p-2 font-mono text-[10.5px] leading-relaxed text-foreground select-all">
+                                      {c.sequence}
+                                    </pre>
+                                  )}
+                                </div>
+                              )}
                               {c.notes && <p className="mt-1.5 text-[11.5px] text-foreground/80">{c.notes}</p>}
                             </div>
                           ))}
@@ -1901,8 +2003,27 @@ export default function ProjectsPage() {
                         </form>
                       )}
 
+                      {detail.milestones.some(m => m.title.startsWith('[Genius]')) && (
+                        <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground">
+                          <span>
+                            {showGeniusMilestones
+                              ? `当前显示全部实验记录（含 ${detail.milestones.filter(m => m.title.startsWith('[Genius]')).length} 条 Genius 自动同步记录）`
+                              : `已自动隐藏 ${detail.milestones.filter(m => m.title.startsWith('[Genius]')).length} 条 Genius 系统流水（可在「Genius 实况」标签查看）`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowGeniusMilestones(v => !v)}
+                            className="text-primary hover:underline"
+                          >
+                            {showGeniusMilestones ? '隐藏 Genius 流水' : '显示 Genius 流水'}
+                          </button>
+                        </div>
+                      )}
+
                       <div className="space-y-2">
-                        {detail.milestones.map(m => (
+                        {detail.milestones
+                          .filter(m => showGeniusMilestones || !m.title.startsWith('[Genius]'))
+                          .map(m => (
                           <div key={m.id} className="rounded-lg border border-border bg-background p-3 text-xs">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] font-medium">
@@ -2090,9 +2211,24 @@ export default function ProjectsPage() {
                           const isLocalDir = Boolean(d.fileRef?.startsWith('local-dir://'))
                           const localDirPath = isLocalDir ? d.fileRef!.slice('local-dir://'.length) : ''
                           const dirExpanded = Boolean(expandedDirIds[d.id])
+                          let geniusFileTarget: PreviewFileTarget | null = null
+                          if (d.fileRef?.startsWith('/api/genius/file?')) {
+                            try {
+                              const u = new URL(d.fileRef, 'http://localhost')
+                              const fp = u.searchParams.get('path') || ''
+                              const fn = u.searchParams.get('name') || fp.split('/').pop() || '附件'
+                              if (fp) {
+                                geniusFileTarget = {
+                                  fileName: fn,
+                                  filePath: fp,
+                                  fileExtension: fn.split('.').pop()?.toLowerCase(),
+                                }
+                              }
+                            } catch { /* ignore */ }
+                          }
                           return (
-                            <div key={d.id} className="rounded-lg border border-border bg-background p-3 text-xs">
-                              <div className="flex flex-wrap items-center gap-2">
+                            <div key={d.id} className="overflow-hidden rounded-lg border border-border bg-background p-3 text-xs">
+                              <div className="flex flex-wrap items-start gap-2">
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px]">
@@ -2136,6 +2272,27 @@ export default function ProjectsPage() {
                                             复制
                                           </button>
                                         </>
+                                      ) : geniusFileTarget ? (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() => setPreviewFile(geniusFileTarget)}
+                                            className="inline-flex max-w-full items-center gap-1 rounded-md border border-primary/35 bg-primary/8 px-2 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary/15"
+                                            title={`在线预览 ${geniusFileTarget.fileName}`}
+                                          >
+                                            <FileText className="size-3 shrink-0" />
+                                            <span className="max-w-[280px] truncate">{geniusFileTarget.fileName}</span>
+                                            <span className="shrink-0 opacity-75">· 预览</span>
+                                          </button>
+                                          <a
+                                            href={`/api/genius/file?path=${encodeURIComponent(geniusFileTarget.filePath)}&mode=download&name=${encodeURIComponent(geniusFileTarget.fileName)}`}
+                                            download={geniusFileTarget.fileName}
+                                            className="inline-flex items-center gap-0.5 text-[10.5px] text-muted-foreground hover:text-foreground hover:underline"
+                                          >
+                                            <Download className="size-3" />
+                                            下载
+                                          </a>
+                                        </>
                                       ) : d.fileRef && isLinkableRef(d.fileRef) ? (
                                         <a
                                           href={d.fileRef}
@@ -2147,9 +2304,9 @@ export default function ProjectsPage() {
                                           {d.fileRef.startsWith('/api/projects/') ? '预览 / 下载附件' : d.fileRef.startsWith('/?') ? '打开关联评估报告' : '打开外链'}
                                         </a>
                                       ) : d.fileRef ? (
-                                        <span className="font-mono">{d.fileRef}</span>
+                                        <span className="max-w-full break-all font-mono text-[10.5px]">{d.fileRef}</span>
                                       ) : null}
-                                      {d.notes && <span>{d.notes}</span>}
+                                      {d.notes && <span className="break-words">{d.notes}</span>}
                                     </div>
                                   )}
                                 </div>
@@ -2185,6 +2342,30 @@ export default function ProjectsPage() {
                   {/* ================= 子标签 4：关联评估任务与操作时间线 ================= */}
                   {detailTab === 'timeline' && (
                     <div className="space-y-4">
+                      {/* 评估预测 vs Genius 实测进展复盘 + 一键发起靶点评估 */}
+                      <EvalVsActualCard
+                        projectId={detail.id}
+                        targetIds={detail.targetIds}
+                        linkedJobs={detail.linkedJobs}
+                        constructs={detail.constructs}
+                        milestones={detail.milestones}
+                        onProjectUpdated={(proj, msgText) => {
+                          setDetail(proj as ProjectDetail)
+                          setNotice(msgText)
+                          void loadProjects()
+                        }}
+                      />
+
+                      {/* 跨项目经验复用与历史相似项目避坑卡片 */}
+                      <SimilarProjectsCard
+                        projectId={detail.id}
+                        onSelectProject={id => {
+                          setSelectedId(id)
+                          setSelectedServiceCode(null)
+                          void loadDetail(id)
+                        }}
+                      />
+
                       {/* 双向关联评估任务 */}
                       <div className="space-y-2.5 rounded-xl border border-border bg-muted/20 p-3">
                         <div className="flex items-center justify-between">
@@ -2376,6 +2557,9 @@ export default function ProjectsPage() {
         activeJob={chatScope}
         onClearActiveJob={() => setChatScope(null)}
       />
+
+      {/* 交付物通用文档 / PPTX / 图片预览弹窗 */}
+      <GeniusFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>
   )
 }

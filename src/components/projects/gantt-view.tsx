@@ -1,10 +1,11 @@
 'use client'
 
-import { useMemo } from 'react'
-import { AlertTriangle, CalendarRange } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { AlertTriangle, CalendarRange, Download } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { STAGE_MAP } from '@/lib/projects/constants'
 import { computeProjectRisks, type RiskInputProject } from '@/lib/projects/risk'
+import { downloadGanttPng, downloadGanttSvg, type GanttExportRow } from '@/lib/projects/gantt-export'
 
 export interface GanttProjectItem extends RiskInputProject {
   id: string
@@ -37,6 +38,8 @@ export function GanttView({
   staleDaysThreshold?: number
   onSelect: (id: string) => void
 }) {
+  const [includeProgress, setIncludeProgress] = useState(true)
+  const [exporting, setExporting] = useState(false)
   const { rows, minMs, totalMs, ticks, todayPct } = useMemo(() => {
     const now = Date.now()
     const parsed = projects.map(p => {
@@ -87,22 +90,74 @@ export function GanttView({
     )
   }
 
+  async function handleExport(fmt: 'png' | 'svg') {
+    setExporting(true)
+    try {
+      const exportRows: GanttExportRow[] = rows.map(({ project: p, startMs, endMs, risks }, i) => {
+        const isDone = p.stage === 'delivered'
+        const isDelayed = risks.some(r => r.kind === 'overdue')
+        const pct = STAGE_MAP[p.stage]?.progress ?? 0
+        return {
+          index: i + 1,
+          label: p.name,
+          sublabel: [p.geniusCode || p.code, p.clientOrg, p.owner].filter(Boolean).join(' · '),
+          plannedStart: new Date(startMs).toISOString().slice(0, 10),
+          plannedEnd: new Date(endMs).toISOString().slice(0, 10),
+          actualStart: new Date(startMs).toISOString().slice(0, 10),
+          actualEnd: isDone ? new Date(endMs).toISOString().slice(0, 10) : undefined,
+          status: isDone ? 'done' : isDelayed ? 'delayed' : p.stage === 'paused' ? 'pending' : 'working',
+          progressPct: pct,
+          varianceLabel: risks[0]?.label,
+        }
+      })
+      const opts = {
+        title: '项目总排期甘特图',
+        subtitle: `共 ${rows.length} 个项目 · ${includeProgress ? '含当前阶段与交付进度' : '纯净计划排期'}`,
+        rows: exportRows,
+        includeProgress,
+      }
+      const fname = `projects_gantt_${includeProgress ? 'progress' : 'plan'}_${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`
+      if (fmt === 'png') await downloadGanttPng(opts, fname)
+      else downloadGanttSvg(opts, fname)
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return (
     <div className="rounded-xl border border-border bg-card">
-      <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <div className="flex items-center gap-2 text-xs font-semibold">
           <CalendarRange className="size-4 text-primary" />
           项目排期时间线 / 甘特视图（{rows.length} 个项目）
         </div>
-        <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-2.5 w-0.5 bg-red-500" />
-            今日
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-2 w-4 rounded-sm border border-dashed border-primary/60 bg-primary/15" />
-            未设截止日（按30天预估）
-          </span>
+        <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-muted-foreground">
+          <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-foreground">
+            <input
+              type="checkbox"
+              checked={includeProgress}
+              onChange={e => setIncludeProgress(e.target.checked)}
+              className="size-3 accent-primary"
+            />
+            导出含交付进度
+          </label>
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => void handleExport('png')}
+            className="inline-flex h-6 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
+          >
+            <Download className="size-3" />
+            导出高清 PNG
+          </button>
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => void handleExport('svg')}
+            className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 hover:bg-accent hover:text-foreground disabled:opacity-50"
+          >
+            SVG
+          </button>
         </div>
       </div>
 

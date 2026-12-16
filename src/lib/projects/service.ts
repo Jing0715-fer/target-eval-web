@@ -206,9 +206,114 @@ export interface ProjectGeniusServiceMeta {
   category: string
   status: string
   sampleCount: number
+  sampleNames?: string[]
   nodeCount: number
   reportCount: number
   updatedAt?: string
+  samples?: Array<{
+    sampleCode: string
+    sampleName: string
+    sampleType: string
+    concentration: string
+    volume: string
+    molecularWeight: string
+    bufferComposition: string
+    preFreezeStorage: string
+    longTermStorage: string
+    technicalGoal: string
+  }>
+  nodes?: Array<{
+    id: string
+    name: string
+    status: string
+    cycleDescription: string
+    cycleDays?: number | null
+    cycleIsWorkdays?: boolean
+    startedAt?: string
+    endedAt?: string
+    deadline?: string
+    plannedStartDate?: string
+    plannedDueDate?: string
+    actualStartDate?: string
+    actualDeliveredDate?: string
+    varianceDays?: number | null
+    deliverables: Array<{
+      id: string
+      name: string
+      status: string
+      category: string
+      description: string
+      submittedAt?: string
+      attachmentCount: number
+      attachments?: Array<{
+        id: string
+        fileName: string
+        filePath: string
+        fileSize: number
+        fileType: string
+        fileExtension: string
+        uploadedAt: string
+      }>
+      updatedAt: string
+    }>
+  }>
+  contract?: {
+    id: string
+    contractNo: string
+    companyName: string
+    unitName: string
+    customerName: string
+    salesName: string
+    operatorNames: string[]
+    totalAmount: string
+    currency: string
+    signDateStart: string
+    signDateEnd: string
+    status: string
+    serviceTypes: string
+    notes: string
+  } | null
+  molecularSieveRecords?: Array<{
+    id: string
+    title: string
+    columnType: string
+    buffer: string
+    flowRate: string
+    peakSummary: string
+    recordedAt: string
+    attachments: Array<{
+      id: string
+      fileName: string
+      filePath: string
+      fileSize: number
+      fileType: string
+      fileExtension: string
+      uploadedAt: string
+    }>
+  }>
+  cryoReports?: Array<{
+    id: string
+    prepDate: string
+    experimenter: string
+    boxCount: number
+    sampleCount: number
+  }>
+  reports?: Array<{
+    id: string
+    title: string
+    reportType: string
+    status: string
+    version: string
+    deliveredAt: string
+    summary: string
+    fileUrl: string
+  }>
+  feeds?: Array<{
+    id: string
+    message: string
+    actor: string
+    createdAt: string
+  }>
 }
 
 export interface ProjectGeniusMeta {
@@ -241,8 +346,13 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
     orderBy: { updatedAt: 'desc' },
     include: {
       _count: { select: { constructs: true, milestones: true, deliverables: true, activities: true } },
+      constructs: {
+        select: { name: true, targetId: true },
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+      },
       milestones: {
-        select: { status: true, recordedAt: true, createdAt: true },
+        select: { title: true, status: true, recordedAt: true, createdAt: true },
         orderBy: { createdAt: 'desc' },
         take: 5,
       },
@@ -255,12 +365,32 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
     const hasBlockedMilestone = p.milestones.some(m => m.status === 'blocked')
     const latestMilestoneFailed = p.milestones[0]?.status === 'failed'
     const latestMilestoneAt = p.milestones[0]?.recordedAt || p.milestones[0]?.createdAt?.toISOString() || null
-    const { milestones: _m, ...rest } = p
+    const sampleSet = new Set<string>()
+    for (const svc of geniusMeta?.services ?? []) {
+      for (const sn of svc.sampleNames ?? []) {
+        if (sn && sampleSet.size < 6) sampleSet.add(sn)
+      }
+      for (const sm of svc.samples ?? []) {
+        if (sm.sampleName && sampleSet.size < 6) sampleSet.add(sm.sampleName)
+      }
+    }
+    for (const c of p.constructs) {
+      if (c.name && sampleSet.size < 6) sampleSet.add(c.name)
+    }
+    const latestActivitySummary =
+      p.milestones.find(m => !m.title.startsWith('[Genius]'))?.title
+      || geniusMeta?.services?.[0]?.feeds?.[0]?.message
+      || p.milestones[0]?.title
+      || null
+    const { milestones: _m, constructs: _c, ...rest } = p
     void _m
+    void _c
     return {
       ...rest,
       targetIds: safeJson<string[]>(p.targetIdsJson, []),
       jobIds: safeJson<string[]>(p.jobIdsJson, []),
+      sampleNames: [...sampleSet],
+      latestActivitySummary,
       geniusMeta,
       hasBlockedMilestone,
       latestMilestoneFailed,

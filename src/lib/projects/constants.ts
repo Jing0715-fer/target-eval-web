@@ -129,12 +129,22 @@ export const MILESTONE_TEMPLATES: Array<{
   },
 ]
 
-/** 计算项目截止日期健康状态（逾期/临期预警） */
-export function computeDueAlert(dueDate: string | null | undefined, stage: string): {
+/** 计算项目截止日期健康状态（逾期/临期预警；已完成交付的项目不再提示逾期） */
+export function computeDueAlert(
+  dueDate: string | null | undefined,
+  stage: string,
+  opts?: { allDelivered?: boolean; progressPct?: number | null },
+): {
   level: 'overdue' | 'soon' | 'ok' | 'none'
   label: string
 } {
-  if (!dueDate || stage === 'delivered' || stage === 'paused') {
+  if (
+    !dueDate ||
+    stage === 'delivered' ||
+    stage === 'paused' ||
+    opts?.allDelivered ||
+    (opts?.progressPct != null && opts.progressPct >= 100)
+  ) {
     return { level: 'none', label: '' }
   }
   const dueTs = Date.parse(`${dueDate}T23:59:59`)

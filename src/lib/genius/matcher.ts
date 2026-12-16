@@ -129,7 +129,7 @@ export function matchGeniusServicesForProject(
   for (const s of services) {
     let score = 0
     const reasons: string[] = []
-    const sHaystack = `${s.code} ${s.contractNo} ${s.experimentProjectCode} ${s.experimentProjectName} ${s.name} ${s.customer} ${s.contactName} ${s.owner}`.toLowerCase()
+    const sHaystack = `${s.code} ${s.contractNo} ${s.experimentProjectCode} ${s.experimentProjectName} ${s.name} ${s.customer} ${s.contactName} ${s.owner} ${s.samples.map(sm => sm.sampleName).join(' ')}`.toLowerCase()
     const sHaystackUpper = sHaystack.toUpperCase()
     const sCustNorm = normOrg(s.customer)
 
@@ -265,18 +265,23 @@ async function mergeServiceBundleIntoProject(
         : stLower === 'working'
           ? 'ready'
           : 'planned'
+      const firstAtt = nd.attachments?.[0]
+      const fileRef = firstAtt?.filePath
+        ? `/api/genius/file?path=${encodeURIComponent(firstAtt.filePath)}&name=${encodeURIComponent(firstAtt.fileName)}`
+        : undefined
       await addProjectDeliverable(projectId, {
         kind,
         title: delivTitle,
         version: 'v1.0',
         status,
+        fileRef,
         notes: [
-          node.name ? `所属节点：${node.name}` : '',
+          node.name ? `所属步骤：${node.name}` : '',
           nd.category ? `分类：${nd.category}` : '',
-          nd.attachmentCount > 0 ? `附件 ${nd.attachmentCount} 个` : '',
+          firstAtt ? `附件：${firstAtt.fileName}` : (nd.attachmentCount > 0 ? `附件 ${nd.attachmentCount} 个` : ''),
           nd.description || node.cycleDescription,
         ].filter(Boolean).join(' · '),
-        deliveredAt: status === 'delivered' ? (nd.updatedAt || undefined) : undefined,
+        deliveredAt: status === 'delivered' ? (nd.submittedAt || nd.updatedAt || undefined) : undefined,
       })
       state.existingDelivKeys.add(key)
       deliverablesAdded++
@@ -394,12 +399,24 @@ export async function syncBoundGeniusExperimentProject(
   let constructsAdded = 0
   let reportsParsed = 0
 
-  // 1) 同步研发项目中的靶点（UniProt + 表达系统 + 载体 + 序列 → ProjectConstruct）
+  // 1) 同步研发项目中的靶点（UniProt + 表达系统 + 载体 + 序列 → ProjectConstruct；已存在但缺 sequence 时自动回填）
   const mergedTargetIds = new Set<string>(existing.targetIds.map(t => t.toUpperCase()))
+  const existingConstructByName = new Map(existing.constructs.map(c => [c.name.trim().toLowerCase(), c]))
   for (const t of epBundle.targets) {
     if (t.uniprotId) mergedTargetIds.add(t.uniprotId)
     const cname = t.name || t.uniprotId
-    if (cname && !state.existingConstructNames.has(cname.toLowerCase())) {
+    if (!cname) continue
+    const existedC = existingConstructByName.get(cname.toLowerCase())
+    if (existedC) {
+      if (!existedC.sequence && t.expressionSequence) {
+        await db.projectConstruct.update({
+          where: { id: existedC.id },
+          data: { sequence: t.expressionSequence.replace(/\s+/g, '').toUpperCase() },
+        }).catch(() => undefined)
+      }
+      continue
+    }
+    if (!state.existingConstructNames.has(cname.toLowerCase())) {
       const seqNote = t.expressionSequence
         ? `序列长度：${t.expressionSequence.length} aa（前 40 aa：${t.expressionSequence.slice(0, 40)}…）`
         : ''
@@ -449,9 +466,17 @@ export async function syncBoundGeniusExperimentProject(
     category: sb.category,
     status: sb.status,
     sampleCount: sb.samples.length,
+    sampleNames: sb.samples.map(sm => sm.sampleName).filter(Boolean).slice(0, 8),
     nodeCount: sb.nodes.length,
     reportCount: sb.reports.length,
     updatedAt: sb.feeds[0]?.createdAt || epBundle.updatedAt.slice(0, 10),
+    samples: sb.samples.slice(0, 20),
+    nodes: sb.nodes.slice(0, 15),
+    contract: sb.contract ?? null,
+    molecularSieveRecords: sb.molecularSieveRecords.slice(0, 10),
+    cryoReports: sb.cryoReports.slice(0, 10),
+    reports: sb.reports.slice(0, 15),
+    feeds: sb.feeds.slice(0, 20),
   }))
   const latestFeedDate = epBundle.serviceBundles
     .flatMap(sb => sb.feeds.map(f => f.createdAt))
@@ -465,6 +490,11 @@ export async function syncBoundGeniusExperimentProject(
     services: servicesMeta,
   }
 
+  // 根据合同与步骤周期自动推导项目起止日期（未手工设置时自动回填）
+  const allEpNodes = epBundle.serviceBundles.flatMap(sb => sb.nodes)
+  const autoStartDate = allEpNodes.map(n => n.plannedStartDate).filter(Boolean).sort()[0] || epBundle.startDate || null
+  const autoDueDate = allEpNodes.map(n => n.plannedDueDate).filter(Boolean).sort().reverse()[0] || epBundle.endDate || null
+
   await db.project.update({
     where: { id: projectId },
     data: {
@@ -474,6 +504,8 @@ export async function syncBoundGeniusExperimentProject(
       geniusMetaJson: JSON.stringify(geniusMeta),
       geniusLastSyncedAt: new Date(),
       targetIdsJson: JSON.stringify([...mergedTargetIds]),
+      ...(autoStartDate && !existing.startDate ? { startDate: autoStartDate } : {}),
+      ...(autoDueDate && !existing.dueDate ? { dueDate: autoDueDate } : {}),
       ...(nextOwner && !existing.owner ? { owner: nextOwner } : {}),
       ...(nextClientOrg && !existing.clientOrg ? { clientOrg: nextClientOrg } : {}),
       ...(nextClientContact && !existing.clientContact ? { clientContact: nextClientContact } : {}),
@@ -573,9 +605,17 @@ export async function syncBoundGeniusService(
     category: bundle.category,
     status: bundle.status,
     sampleCount: bundle.samples.length,
+    sampleNames: bundle.samples.map(sm => sm.sampleName).filter(Boolean).slice(0, 8),
     nodeCount: bundle.nodes.length,
     reportCount: bundle.reports.length,
     updatedAt: bundle.feeds[0]?.createdAt || new Date().toISOString().slice(0, 10),
+    samples: bundle.samples.slice(0, 20),
+    nodes: bundle.nodes.slice(0, 15),
+    contract: bundle.contract ?? null,
+    molecularSieveRecords: bundle.molecularSieveRecords.slice(0, 10),
+    cryoReports: bundle.cryoReports.slice(0, 10),
+    reports: bundle.reports.slice(0, 15),
+    feeds: bundle.feeds.slice(0, 20),
   }
   const mergedServices = [
     ...prevServices.filter(s => s.serviceId !== serviceId),
@@ -587,6 +627,9 @@ export async function syncBoundGeniusService(
     services: mergedServices,
   }
 
+  const svcAutoStart = bundle.nodes.map(n => n.plannedStartDate).filter(Boolean).sort()[0] || bundle.contract?.signDateStart || null
+  const svcAutoDue = bundle.nodes.map(n => n.plannedDueDate).filter(Boolean).sort().reverse()[0] || null
+
   await db.project.update({
     where: { id: projectId },
     data: {
@@ -595,6 +638,8 @@ export async function syncBoundGeniusService(
       geniusCode: override?.code || bundle.code || existing.geniusCode || null,
       geniusMetaJson: JSON.stringify(nextMeta),
       geniusLastSyncedAt: new Date(),
+      ...(svcAutoStart && !existing.startDate ? { startDate: svcAutoStart } : {}),
+      ...(svcAutoDue && !existing.dueDate ? { dueDate: svcAutoDue } : {}),
       ...(!existing.clientOrg && bundle.customer ? { clientOrg: bundle.customer } : {}),
       ...(!existing.clientContact && bundle.contactName ? { clientContact: bundle.contactName } : {}),
       ...(!existing.owner && bundle.owner ? { owner: bundle.owner } : {}),
