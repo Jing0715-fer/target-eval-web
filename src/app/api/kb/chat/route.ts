@@ -38,7 +38,7 @@ export async function POST(req: Request) {
     const jobId = typeof body.jobId === 'string' && body.jobId.trim() ? body.jobId.trim() : undefined
     const batchReportId = typeof body.batchReportId === 'string' && body.batchReportId.trim() ? body.batchReportId.trim() : undefined
     const projectId = typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : undefined
-    const sourceScope: KbSourceScope = body.sourceScope === 'public_db' || body.sourceScope === 'internal_exp' ? body.sourceScope : 'all'
+    const sourceScope: KbSourceScope = body.sourceScope === 'public_db' || body.sourceScope === 'internal_exp' || body.sourceScope === 'genius_report' ? body.sourceScope : 'all'
     const llmOverride = sanitizeLlmOverride(body.llm)
     const wantStream = Boolean(body.stream) || (req.headers.get('accept') ?? '').includes('text/event-stream')
 

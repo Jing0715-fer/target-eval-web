@@ -362,7 +362,7 @@ export function ProjectReportModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
+    <div className="print-modal-root fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
       <div className="flex max-h-[88vh] w-full max-w-4xl flex-col rounded-xl border border-border bg-background shadow-2xl">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3.5 print:hidden">
           <div className="min-w-0">

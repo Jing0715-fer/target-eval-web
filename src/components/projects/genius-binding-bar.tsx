@@ -2,13 +2,16 @@
 
 import { useEffect, useState } from 'react'
 import {
+  BookOpenCheck,
   CheckCircle2,
+  GitCompareArrows,
   Link2,
   LoaderCircle,
   RefreshCw,
   Sparkles,
   Unlink,
 } from 'lucide-react'
+import { GeniusDiffModal } from './genius-diff-modal'
 import { cn } from '@/lib/utils'
 
 interface GeniusServiceLite {
@@ -45,17 +48,49 @@ export function GeniusBindingBar({
   onNeedConfig: () => void
 }) {
   const [minimalInput, setMinimalInput] = useState('')
-  const [busy, setBusy] = useState<'bind' | 'match' | 'refresh' | 'unbind' | null>(null)
+  const [busy, setBusy] = useState<'bind' | 'match' | 'refresh' | 'unbind' | 'index_kb' | null>(null)
   const [candidates, setCandidates] = useState<MatchCandidate[]>([])
   const [fuzzyList, setFuzzyList] = useState<GeniusServiceLite[]>([])
   const [hint, setHint] = useState<string | null>(null)
+  const [kbMsg, setKbMsg] = useState<string | null>(null)
+  const [diffOpen, setDiffOpen] = useState(false)
 
   useEffect(() => {
     setMinimalInput('')
     setCandidates([])
     setFuzzyList([])
     setHint(null)
+    setKbMsg(null)
+    setDiffOpen(false)
   }, [projectId])
+
+  async function handleIndexKb() {
+    if (busy) return
+    setBusy('index_kb')
+    setHint(null)
+    setKbMsg(null)
+    try {
+      const res = await fetch('/api/genius/index-kb', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId, fetchRemoteReports: true }),
+      }).then(r => r.json())
+      if (res?.ok && res.result) {
+        const r = res.result
+        setKbMsg(
+          r.chunksUpserted > 0
+            ? `已入库知识库 +${r.chunksUpserted} 条切块（制样/电镜 ${r.structuredChunks} · 报告 ${r.reportChunks} · 文档 ${r.fileChunks}），现可在 /kb 跨项目检索`
+            : `知识库已是最新（已扫描 ${r.filesScanned} 份附件${r.skippedMissingCache > 0 ? `，其中 ${r.skippedMissingCache} 份需先预览缓存后再索引` : ''}）`,
+        )
+      } else {
+        setHint(res?.error || '报告入库知识库失败')
+      }
+    } catch {
+      setHint('报告入库知识库请求异常')
+    } finally {
+      setBusy(null)
+    }
+  }
 
   async function handleRefresh() {
     if (busy) return
@@ -226,6 +261,25 @@ export function GeniusBindingBar({
             <button
               type="button"
               disabled={Boolean(busy)}
+              onClick={() => void handleIndexKb()}
+              title="将 Genius 制样/电镜参数及已缓存 PDF/DOCX/PPTX 交付文档索引入知识库"
+              className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground hover:bg-accent disabled:opacity-50"
+            >
+              {busy === 'index_kb' ? <LoaderCircle className="size-3 animate-spin" /> : <BookOpenCheck className="size-3 text-primary" />}
+              {busy === 'index_kb' ? '入库中…' : '报告入库 KB'}
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => setDiffOpen(true)}
+              className="inline-flex h-6 items-center gap-1 rounded-md border border-emerald-600/40 bg-background px-2 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/10 disabled:opacity-50 dark:text-emerald-300"
+            >
+              <GitCompareArrows className="size-3" />
+              差异预检
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(busy)}
               onClick={() => void handleRefresh()}
               className="inline-flex h-6 items-center gap-1 rounded-md bg-emerald-600 px-2 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
             >
@@ -243,7 +297,15 @@ export function GeniusBindingBar({
             </button>
           </div>
         </div>
+        {kbMsg && <div className="text-[11px] text-emerald-700 dark:text-emerald-300">{kbMsg}</div>}
         {hint && <div className="text-[11px] text-rose-600 dark:text-rose-400">{hint}</div>}
+        <GeniusDiffModal
+          open={diffOpen}
+          projectId={projectId}
+          onClose={() => setDiffOpen(false)}
+          onSynced={onProjectUpdated}
+          onNeedConfig={onNeedConfig}
+        />
       </div>
     )
   }

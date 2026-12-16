@@ -11,6 +11,7 @@ import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
 import { safeJson, upsertSingleKbChunk } from '@/lib/kb/chunk-utils'
 import { resolveJobKbContext, type JobKbContext } from '@/lib/kb/job-context'
+import { runProjectRetrospective } from './retrospective'
 import {
   CONSTRUCT_STATUS_MAP,
   DELIVERABLE_KINDS,
@@ -382,11 +383,12 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
       || geniusMeta?.services?.[0]?.feeds?.[0]?.message
       || p.milestones[0]?.title
       || null
-    const { milestones: _m, constructs: _c, ...rest } = p
+    const { milestones: _m, constructs: _c, sharePasscode, ...rest } = p
     void _m
     void _c
     return {
       ...rest,
+      hasSharePasscode: Boolean(sharePasscode),
       targetIds: safeJson<string[]>(p.targetIdsJson, []),
       jobIds: safeJson<string[]>(p.jobIdsJson, []),
       sampleNames: [...sampleSet],
@@ -427,8 +429,10 @@ export async function getProjectDetail(id: string) {
 
   const geniusMeta = safeJson<ProjectGeniusMeta | null>(p.geniusMetaJson, null)
 
+  const { sharePasscode, ...pSafe } = p
   return {
-    ...p,
+    ...pSafe,
+    hasSharePasscode: Boolean(sharePasscode),
     targetIds: safeJson<string[]>(p.targetIdsJson, []),
     jobIds,
     geniusMeta,
@@ -670,6 +674,9 @@ export async function updateProject(id: string, patch: Partial<CreateProjectInpu
   }
 
   await syncProjectToKb(id)
+  if (nextStage === 'delivered' && prev.stage !== 'delivered') {
+    await runProjectRetrospective(id, 'delivered').catch(() => undefined)
+  }
   return getProjectDetail(id)
 }
 
@@ -851,6 +858,9 @@ export async function addProjectMilestone(
     },
   })
   await syncProjectToKb(projectId)
+  if (m.status === 'blocked' || m.status === 'failed') {
+    await runProjectRetrospective(projectId, 'blocked_or_failed_milestone').catch(() => undefined)
+  }
   return m
 }
 
@@ -883,6 +893,9 @@ export async function updateProjectMilestone(
     },
   })
   await syncProjectToKb(projectId)
+  if (patch.status === 'blocked' || patch.status === 'failed') {
+    await runProjectRetrospective(projectId, 'blocked_or_failed_milestone').catch(() => undefined)
+  }
 }
 
 export async function deleteProjectMilestone(projectId: string, milestoneId: string) {

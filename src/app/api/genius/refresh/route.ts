@@ -7,6 +7,7 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { readGeniusCreds } from '@/lib/genius/creds'
 import { syncBoundGeniusService } from '@/lib/genius/matcher'
+import { ALLOWED_SYNC_FIELDS, type GeniusSyncFieldKey } from '@/lib/genius/sync-diff'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -17,10 +18,22 @@ export async function POST(req: Request) {
     if (!creds) {
       return NextResponse.json({ ok: false, needConfig: true, error: '请先配置 Genius LIMS 连接凭据' }, { status: 400 })
     }
-    const body = await req.json().catch(() => ({})) as { projectId?: string; all?: boolean }
+    const body = await req.json().catch(() => ({})) as {
+      projectId?: string
+      all?: boolean
+      applyFields?: string[]
+    }
 
     if (body.projectId?.trim()) {
-      const res = await syncBoundGeniusService(body.projectId.trim(), creds)
+      const applyFields = Array.isArray(body.applyFields)
+        ? body.applyFields.filter((f): f is GeniusSyncFieldKey => ALLOWED_SYNC_FIELDS.has(f as GeniusSyncFieldKey))
+        : undefined
+      const res = await syncBoundGeniusService(
+        body.projectId.trim(),
+        creds,
+        undefined,
+        applyFields !== undefined ? { applyFields } : undefined,
+      )
       return NextResponse.json({ ok: true, ...res })
     }
 

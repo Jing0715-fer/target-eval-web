@@ -1,0 +1,125 @@
+'use client'
+
+import { Bell } from 'lucide-react'
+import { STAGE_MAP, computeDueAlert } from '@/lib/projects/constants'
+import { cn } from '@/lib/utils'
+import {
+  KANBAN_GROUPS,
+  STAGE_BADGE,
+  isProjectAllDelivered,
+  type ProjectSummary,
+} from './types'
+
+export function ProjectKanbanView({
+  projects,
+  onSelect,
+}: {
+  projects: ProjectSummary[]
+  onSelect: (id: string) => void
+}) {
+  return (
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+      {KANBAN_GROUPS.map(grp => {
+        const items = projects.filter(p => (grp.stages as readonly string[]).includes(p.stage))
+        return (
+          <div key={grp.key} className={cn('flex flex-col gap-2.5 rounded-xl border p-3', grp.accent)}>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold">{grp.label}</span>
+              <span className="rounded-full bg-background/80 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                {items.length}
+              </span>
+            </div>
+            <div className="flex flex-col gap-2">
+              {items.map(p => {
+                const due = computeDueAlert(p.dueDate, p.stage, { allDelivered: isProjectAllDelivered(p) })
+                const pct = STAGE_MAP[p.stage]?.progress ?? 0
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onSelect(p.id)}
+                    className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-3 text-left transition hover:border-primary/40 hover:shadow-sm"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[10.5px] font-semibold text-primary">{p.geniusCode || p.code}</span>
+                      {p.priority === 'high' && (
+                        <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-600 dark:text-rose-300">
+                          高优先
+                        </span>
+                      )}
+                      {p.geniusServiceId && (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300" title={`已对接 Genius: ${p.geniusCode || p.geniusServiceId}`}>
+                          Genius
+                        </span>
+                      )}
+                      {(p.unreadChanges ?? 0) > 0 && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-rose-500 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-white" title="Genius 自动同步发现新动态或报告">
+                          <Bell className="size-2.5" />+{p.unreadChanges}
+                        </span>
+                      )}
+                      <span className={cn('ml-auto rounded border px-1.5 py-0.5 text-[10px] font-medium', STAGE_BADGE[p.stage] ?? 'border-border')}>
+                        {STAGE_MAP[p.stage]?.label ?? p.stage}
+                      </span>
+                    </div>
+                    <div className="line-clamp-2 text-xs font-semibold text-foreground">{p.name}</div>
+                    {(p.clientOrg || p.clientContact || p.owner) && (
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        {[
+                          p.clientOrg ? `${p.clientOrg}${p.clientContact ? ` · ${p.clientContact}` : ''}` : p.clientContact,
+                          p.owner ? `负责: ${p.owner}` : '',
+                        ].filter(Boolean).join(' | ')}
+                      </div>
+                    )}
+                    {/* 样品 / UniProt 靶点胶囊 */}
+                    {((p.sampleNames?.length ?? 0) > 0 || p.targetIds.length > 0) && (
+                      <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                        {[...(p.sampleNames ?? []), ...p.targetIds.filter(t => !(p.sampleNames ?? []).includes(t))]
+                          .slice(0, 3)
+                          .map(tag => (
+                            <span key={tag} className="rounded border border-primary/25 bg-primary/8 px-1.5 py-0.5 font-mono font-medium text-primary">
+                              {tag}
+                            </span>
+                          ))}
+                      </div>
+                    )}
+                    {p.latestActivitySummary && (
+                      <div className="truncate text-[10.5px] text-muted-foreground/90" title={p.latestActivitySummary}>
+                        最近：{p.latestActivitySummary}
+                      </div>
+                    )}
+                    {/* 进度条 + 逾期预警 */}
+                    <div className="mt-0.5 space-y-1">
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-primary/75 transition-all" style={{ width: `${pct}%` }} />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+                        {(due.level === 'overdue' || due.level === 'soon') && (
+                          <span className={cn(
+                            'rounded px-1.5 py-0.5 font-medium',
+                            due.level === 'overdue'
+                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+                          )}>
+                            {due.label}
+                          </span>
+                        )}
+                        <span className="ml-auto font-mono">
+                          {p._count.constructs ?? 0} 构建 · {p._count.milestones} 动态 · {p._count.deliverables} 交付
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                )
+              })}
+              {items.length === 0 && (
+                <div className="rounded-lg border border-dashed border-border/60 py-6 text-center text-[11px] text-muted-foreground/70">
+                  暂无项目
+                </div>
+              )}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}

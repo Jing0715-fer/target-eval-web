@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { LoaderCircle, PenLine, Globe2, Sparkles, FileCheck2 } from 'lucide-react'
-import { AppHeader } from '@/components/eval/app-shell'
+import { AppHeader, WorkspaceHero } from '@/components/eval/app-shell'
 import { AppFooter } from '@/components/eval/app-footer'
 import { Stepper } from '@/components/eval/stepper'
 import { InputPanel } from '@/components/eval/input-panel'
@@ -38,56 +38,20 @@ function isAnalysisStage(stage: string | null | undefined): boolean {
 /** 首屏主视觉（v2.86 Refined Studio）：mono 眉题 + 渐变强调大标题 + 导引 + 能力 chips */
 function StudioHero() {
   return (
-    <div className="relative shrink-0">
-      {/* 环境光晕 + 点阵网格（装饰层，不拦截交互） */}
-      <div aria-hidden className="studio-ambient absolute -inset-x-8 -top-10 bottom-0 -z-10" />
-      <div aria-hidden className="studio-grid absolute -inset-x-8 -top-10 bottom-0 -z-10" />
-      <div className="min-w-0 max-w-3xl xl:max-w-4xl">
-        <div className="anim-fade-up flex items-center gap-2.5">
-          <span className="lin-eyebrow rounded-md border border-primary/25 bg-primary/[0.05] px-1.5 py-0.5 text-primary">
-            Evaluation Studio
-          </span>
-          <span
-            aria-hidden
-            className="h-px w-10 bg-gradient-to-r from-primary/50 to-transparent"
-          />
-          <span className="lin-eyebrow text-muted-foreground/60">
-            结构解析可行性
-          </span>
-        </div>
-        <h1
-          className="anim-fade-up mt-2.5 text-[26px] leading-[1.1] font-semibold tracking-[-0.025em] text-foreground sm:text-[30px] xl:text-[34px]"
-          style={{ animationDelay: '60ms' }}
-        >
-          开始一次
-          <span className="text-gradient-brand">靶点评估</span>
-        </h1>
-        <p
-          className="anim-fade-up mt-2 max-w-xl text-[13px] leading-relaxed text-muted-foreground sm:text-[13.5px]"
-          style={{ animationDelay: '120ms' }}
-        >
+    <WorkspaceHero
+      eyebrow="Evaluation Studio"
+      eyebrowRight="结构解析可行性"
+      titlePrefix="开始一次"
+      titleAccent="靶点评估"
+      description={
+        <>
           输入靶点与配体，自动汇集结构、文献与同源数据，生成
-          <span className="font-medium text-foreground/80">
-            {' '}X-ray · Cryo-EM · NMR{' '}
-          </span>
+          <span className="font-medium text-foreground/80"> X-ray · Cryo-EM · NMR </span>
           三方法可行性报告与实验策略建议。
-        </p>
-        {/* v2.86 能力 chips：一眼看清平台能力入口 */}
-        <div
-          className="anim-fade-up mt-3.5 flex flex-wrap items-center gap-1.5"
-          style={{ animationDelay: '180ms' }}
-        >
-          {['多靶点批量', '高通量逐组', 'Word 评估表导入', 'LLM 综合分析', '报告原文内嵌', '知识库问答'].map((chip) => (
-            <span
-              key={chip}
-              className="rounded-md border border-border bg-card/80 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground shadow-[0_1px_2px_rgb(22_23_29/0.03)] dark:bg-card/60"
-            >
-              {chip}
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
+        </>
+      }
+      chips={['多靶点批量', '高通量逐组', 'Word 评估表导入', 'LLM 综合分析', '报告原文内嵌', '知识库问答']}
+    />
   )
 }
 

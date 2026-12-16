@@ -164,6 +164,7 @@ model KbTarget {
   mwAugmentJson       String?  // JSON: MwAugmentAnalysis
   afSummaryJson       String?  // JSON: AlphafoldSummaryInfo / EsmfoldSummaryInfo
   rawLakePath         String?  // db/kb/raw/uniprot/{id}.json.gz
+  experienceWeightsJson String?  // JSON: KbTargetExperienceWeights（项目复盘闭环回写经验权重）
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 

@@ -22,13 +22,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
     await ensureKbSchema()
     const { id } = await ctx.params
-    const existing = await db.project.findUnique({ where: { id }, select: { id: true, shareToken: true } })
+    const existing = await db.project.findUnique({ where: { id }, select: { id: true, shareToken: true, sharePasscode: true } })
     if (!existing) {
       return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
     }
 
     const body = await req.json().catch(() => ({})) as {
       passcode?: string
+      clearPasscode?: boolean
       expiresInDays?: number | null
       regenerate?: boolean
     }
@@ -36,7 +37,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const token = body.regenerate || !existing.shareToken
       ? crypto.randomBytes(12).toString('base64url')
       : existing.shareToken
-    const passcode = typeof body.passcode === 'string' && body.passcode.trim() ? body.passcode.trim().slice(0, 32) : null
+    const passcode = body.clearPasscode
+      ? null
+      : typeof body.passcode === 'string' && body.passcode.trim()
+        ? body.passcode.trim().slice(0, 32)
+        : existing.sharePasscode ?? null
     const days = typeof body.expiresInDays === 'number' && body.expiresInDays > 0
       ? Math.min(365, Math.floor(body.expiresInDays))
       : null

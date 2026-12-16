@@ -11,6 +11,7 @@
 import { NextResponse } from 'next/server'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { db } from '@/lib/db'
 
 export const dynamic = 'force-dynamic'
 
@@ -91,7 +92,7 @@ export async function POST(req: Request) {
   }
 }
 
-export async function GET(req: Request) {
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { searchParams } = new URL(req.url)
     const rawRoot = searchParams.get('path') || ''
@@ -99,7 +100,32 @@ export async function GET(req: Request) {
     const fileRel = searchParams.get('file') || ''
     const download = searchParams.get('download') === '1'
 
+    const { id } = await ctx.params
     const rootDir = normalizeRoot(rawRoot)
+
+    // 白名单校验：仅允许浏览当前项目在数据库中已绑定的 local-dir:// 目录
+    const boundRows = await db.projectDeliverable.findMany({
+      where: { projectId: id, fileRef: { startsWith: 'local-dir://' } },
+      select: { fileRef: true },
+    })
+    const allowedRoots = boundRows
+      .map(r => r.fileRef)
+      .filter((v): v is string => Boolean(v))
+      .map(v => {
+        try { return normalizeRoot(v) } catch { return '' }
+      })
+      .filter(Boolean)
+    const isAllowed = allowedRoots.some(allowed => {
+      const rel = path.relative(allowed, rootDir)
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+    })
+    if (!isAllowed) {
+      return NextResponse.json(
+        { ok: false, error: '该本地目录尚未绑定到当前项目交付物，禁止访问' },
+        { status: 403 },
+      )
+    }
+
     const rootStat = await fs.stat(rootDir).catch(() => null)
     if (!rootStat || !rootStat.isDirectory()) {
       return NextResponse.json({ ok: false, error: `绑定的本地文件夹不可访问：${rootDir}` }, { status: 404 })

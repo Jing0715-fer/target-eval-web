@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileText, Image as ImageIcon, LoaderCircle, X, ZoomIn } from 'lucide-react'
-import type { NormalizedGeniusReport } from '@/app/api/genius/report/route'
+import type { NormalizedGeniusReport } from '@/lib/genius/report-normalize'
 
 export function GeniusReportViewer({ reportId }: { reportId: string }) {
   const [loading, setLoading] = useState(true)

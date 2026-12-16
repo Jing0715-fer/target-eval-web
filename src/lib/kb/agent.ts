@@ -21,10 +21,11 @@ import {
 import { resolveProjectKbContext } from '@/lib/projects/service'
 import { CONSTRUCT_STATUS_MAP, STAGE_MAP } from '@/lib/projects/constants'
 
-export type KbSourceScope = 'all' | 'public_db' | 'internal_exp'
+export type KbSourceScope = 'all' | 'public_db' | 'internal_exp' | 'genius_report'
 
 const PUBLIC_SOURCE_TYPES = ['uniprot_profile', 'uniprot_features', 'pdb_conditions', 'emdb_map', 'pdbe_kb_sites', 'pubmed_abstract', 'pmc_methods', 'europe_pmc_methods', 'chembl_ligands', 'alphafold_domains', 'string_ppi', 'open_targets']
-const INTERNAL_SOURCE_TYPES = ['internal_note', 'eval_table', 'report_chapter', 'project_overview', 'project_constructs', 'project_execution', 'project_delivery']
+const INTERNAL_SOURCE_TYPES = ['genius_report', 'project_retrospective', 'internal_note', 'eval_table', 'report_chapter', 'project_overview', 'project_constructs', 'project_execution', 'project_delivery']
+const GENIUS_SOURCE_TYPES = ['genius_report', 'project_retrospective']
 
 export interface KbChatTurn {
   role: 'user' | 'assistant'
@@ -80,8 +81,8 @@ const PLANNER_SYSTEM = `你是结构生物学知识库的检索规划器。根�
 2. query_structures: 按实验属性精确筛选 PDB 结构（表达宿主、方法、分辨率上限、配体、构建突变、结晶条件、电镜参数、R-free）。
    args: { "targetId"?: "UniProt ID", "method"?: "xray|cryoem|nmr", "maxResolution"?: number, "hostOrganism"?: "如 coli/Sf9/HEK/Spodoptera/Homo sapiens", "ligand"?: "CCD ID 或配体名", "hasMutation"?: boolean, "directOnly"?: boolean, "limit"?: number }
 3. search_knowledge_chunks: 对文献完整摘要、PMC 开源全文 Methods 实验方案、UniProt 注释、PDB 实验条件、客户评估表、已有评估报告做关键词/语义混合检索。
-   args: { "query": "检索关键词（中英文专业术语组合效果最佳）", "targetId"?: "UniProt ID", "sourceTypes"?: ["pmc_methods"|"europe_pmc_methods"|"emdb_map"|"pdbe_kb_sites"|"string_ppi"|"open_targets"|"chembl_ligands"|"alphafold_domains"|"pubmed_abstract"|"uniprot_profile"|"uniprot_features"|"pdb_conditions"|"internal_note"|"eval_table"|"report_chapter"], "limit"?: number }
-   提示：涉及表达载体/纯化缓冲液/去垢剂/制样细节优先加 "pmc_methods"/"europe_pmc_methods"；涉及电镜显微镜/载网/颗粒数/EMPIAR 优先加 "emdb_map"；涉及配体结合口袋残基/结构质量验证优先加 "pdbe_kb_sites"；涉及共表达伴侣蛋白/互作网络优先加 "string_ppi"；涉及临床药物管线/成药性优先加 "open_targets"；涉及工具化合物亲和力优先加 "chembl_ligands"；涉及截短设计/IDR 优先加 "alphafold_domains"。
+   args: { "query": "检索关键词（中英文专业术语组合效果最佳）", "targetId"?: "UniProt ID", "sourceTypes"?: ["genius_report"|"project_retrospective"|"pmc_methods"|"europe_pmc_methods"|"emdb_map"|"pdbe_kb_sites"|"string_ppi"|"open_targets"|"chembl_ligands"|"alphafold_domains"|"pubmed_abstract"|"uniprot_profile"|"uniprot_features"|"pdb_conditions"|"internal_note"|"eval_table"|"report_chapter"], "limit"?: number }
+   提示：涉及表达载体/纯化缓冲液/去垢剂/制样细节优先加 "pmc_methods"/"europe_pmc_methods"；涉及电镜显微镜/载网/颗粒数/EMPIAR 优先加 "emdb_map"；涉及配体结合口袋残基/结构质量验证优先加 "pdbe_kb_sites"；涉及共表达伴侣蛋白/互作网络优先加 "string_ppi"；涉及临床药物管线/成药性优先加 "open_targets"；涉及工具化合物亲和力优先加 "chembl_ligands"；涉及截短设计/IDR 优先加 "alphafold_domains"；涉及内部制样条件/去垢剂/载网/Blot 参数/冷冻电镜实测结果或历史复盘避坑时，优先加 "genius_report" 与 "project_retrospective"。
 4. get_ligand_structures: 查询某配体的理化性质及所有含该配体的共晶结构。
    args: { "ligand": "CCD ID 或配体名称" }
 5. list_kb_targets: 列出知识库中已收录的靶点清单（当用户问“知识库里有哪些靶点”或跨靶点盘点时使用）。
@@ -97,7 +98,7 @@ const PLANNER_SYSTEM = `你是结构生物学知识库的检索规划器。根�
 const ANSWER_SYSTEM = `你是 TargetEval 知识库的资深结构生物学与药物研发专家助手。请严格基于【检索到的知识库证据】针对性回答用户问题：
 1. 结论先行、结构清晰，使用简体中文（专业术语、基因名、配体名、宿主学名保留英文）。
 2. 每条具体事实、数据、实验条件、突变位点或文献结论后，必须紧跟证据中给出的引用锚点（例如 [PDB:8KFX]、[PMC:PMC10123456]、[PMID:38123456]、[UniProt:P00533]、[评估任务:xxxxxxxx]、[报告:xxxxxxxx]、[合并报告:xxxxxxxx]、[内部记录:xxxxxx]、[评估表:xxxx]），并明确区分「公共数据库/文献报道」与「本实验室内部实测记录/评估任务」，严禁编造不存在的 PDB ID、PMID、分辨率、宿主或突变。
-3. 若问题涉及表达宿主、结晶条件、电镜参数、突变构建或配体对比，优先用紧凑的 Markdown 表格汇总关键先例。
+3. **内部实测优先与外部文献对照**：若检索证据中同时包含本实验室 Genius 实测报告（[Genius:...] / [Genius报告:...]）或项目复盘卡（[复盘:...]）与外部公共库先例（[PDB:...] / [PMC:...]），请优先给出内部实测结论（去垢剂、载网、Blot 参数、表达宿主与实测分辨率），再与外部 PDB/文献报道做并排 Markdown 表格对照，明确指出差异与避坑建议。
 4. 若知识库证据未覆盖用户问及的某项信息，必须如实说明「当前知识库中暂未收录该项数据」，不要凭记忆猜测填补。`
 
 function parsePlannerCalls(raw: string): PlannedToolCall[] {
@@ -279,9 +280,11 @@ async function executeToolCall(
     const q = String(args.query || '').trim()
     const allowedByScope = sourceScope === 'public_db'
       ? PUBLIC_SOURCE_TYPES
-      : sourceScope === 'internal_exp'
-        ? INTERNAL_SOURCE_TYPES
-        : null
+      : sourceScope === 'genius_report'
+        ? GENIUS_SOURCE_TYPES
+        : sourceScope === 'internal_exp'
+          ? INTERNAL_SOURCE_TYPES
+          : null
     let sourceTypes = Array.isArray(args.sourceTypes) ? args.sourceTypes.map(String) : undefined
     if (allowedByScope) {
       const filtered = sourceTypes ? sourceTypes.filter(t => allowedByScope.includes(t)) : []
@@ -634,11 +637,13 @@ ${relevantMd}` : ''}`,
   params.onEvent?.({ type: 'status', phase: 'planning', message: '正在分析问题并规划知识库检索工具…' })
   const plannerPrompt = [
     scopeHeaderForPlanner,
-    sourceScope === 'internal_exp'
-      ? '知识来源限定：仅检索内部实验记录、评估表与已有报告（优先使用 search_knowledge_chunks）'
-      : sourceScope === 'public_db'
-        ? '知识来源限定：仅检索公共数据库与公开文献（UniProt / PDB / PubMed / PMC Methods）'
-        : '知识来源：公共数据库与内部实验记录融合检索',
+    sourceScope === 'genius_report'
+      ? '知识来源限定：仅检索内部 Genius 实测制样/电镜报告与项目复盘偏差卡（仅使用 search_knowledge_chunks）'
+      : sourceScope === 'internal_exp'
+        ? '知识来源限定：仅检索内部实验记录、Genius 实测报告、评估表与已有报告（优先使用 search_knowledge_chunks）'
+        : sourceScope === 'public_db'
+          ? '知识来源限定：仅检索公共数据库与公开文献（UniProt / PDB / PubMed / PMC Methods）'
+          : '知识来源：内部 Genius 实测与项目复盘优先，结合公共数据库（UniProt / PDB / PMC Methods）做并排对照检索',
     history.length ? `近期对话：\n${history.map(h => `${h.role === 'user' ? '用户' : '助手'}: ${h.content.slice(0, 200)}`).join('\n')}` : '',
     `当前用户问题：${question}`,
   ].filter(Boolean).join('\n\n')
@@ -652,11 +657,26 @@ ${relevantMd}` : ''}`,
     if (planResp.ok) plannedCalls = parsePlannerCalls(planResp.text)
   } catch { /* 规划失败走下方确定性兜底 */ }
 
-  // 若限定仅检索内部记录，过滤掉纯公共库工具并保证至少调用 search_knowledge_chunks
-  if (sourceScope === 'internal_exp') {
+  // 若限定仅检索 Genius 实测报告，强制仅召回 genius_report / project_retrospective
+  if (sourceScope === 'genius_report') {
+    plannedCalls = [
+      { tool: 'search_knowledge_chunks', args: { query: question, targetId, sourceTypes: GENIUS_SOURCE_TYPES, limit: 12 } },
+    ]
+  } else if (sourceScope === 'internal_exp') {
     plannedCalls = plannedCalls.filter(c => c.tool === 'search_knowledge_chunks' || c.tool === 'list_kb_targets')
     if (plannedCalls.length === 0) {
       plannedCalls = [{ tool: 'search_knowledge_chunks', args: { query: question, targetId, sourceTypes: INTERNAL_SOURCE_TYPES, limit: 10 } }]
+    }
+  } else if (sourceScope === 'all') {
+    // 融合检索模式下，确保至少并轨检索一次内部 Genius 实测与项目复盘，便于与外部 PDB/文献对照
+    const hasGeniusSearch = plannedCalls.some(
+      c => c.tool === 'search_knowledge_chunks' && Array.isArray(c.args.sourceTypes) && (c.args.sourceTypes as string[]).includes('genius_report'),
+    )
+    if (!hasGeniusSearch && plannedCalls.length > 0 && plannedCalls.length < 4) {
+      plannedCalls.push({
+        tool: 'search_knowledge_chunks',
+        args: { query: question, targetId, sourceTypes: GENIUS_SOURCE_TYPES, limit: 5 },
+      })
     }
   }
 

@@ -6,6 +6,7 @@
 import { NextResponse } from 'next/server'
 import { clearGeniusCreds, maskSecret, readGeniusCreds, saveGeniusCreds } from '@/lib/genius/creds'
 import { normalizeGeniusBaseUrl, testGeniusConnection } from '@/lib/genius/client'
+import { canManageGeniusCreds, parseRoleHeader } from '@/lib/projects/role'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,6 +27,9 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    if (!canManageGeniusCreds(parseRoleHeader(req))) {
+      return NextResponse.json({ ok: false, error: '仅管理员角色可修改全局 Genius LIMS 凭据' }, { status: 403 })
+    }
     const body = await req.json() as {
       baseUrl?: string
       token?: string
@@ -76,7 +80,10 @@ export async function POST(req: Request) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(req: Request) {
+  if (!canManageGeniusCreds(parseRoleHeader(req))) {
+    return NextResponse.json({ ok: false, error: '仅管理员角色可清除全局 Genius LIMS 凭据' }, { status: 403 })
+  }
   await clearGeniusCreds()
   return NextResponse.json({ ok: true, configured: false })
 }

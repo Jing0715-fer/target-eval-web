@@ -22,6 +22,7 @@ export function ProjectShareModal({
   projectCode,
   projectName,
   shareToken,
+  hasSharePasscode,
   shareExpiresAt,
   role,
   actor,
@@ -33,6 +34,7 @@ export function ProjectShareModal({
   projectCode: string
   projectName: string
   shareToken: string | null | undefined
+  hasSharePasscode?: boolean
   shareExpiresAt: string | null | undefined
   role: ProjectRole
   actor: string
@@ -40,6 +42,7 @@ export function ProjectShareModal({
   onUpdated: (msg: string) => void
 }) {
   const [passcode, setPasscode] = useState('')
+  const [clearPasscode, setClearPasscode] = useState(false)
   const [expiresInDays, setExpiresInDays] = useState<number>(30)
   const [saving, setSaving] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -51,6 +54,8 @@ export function ProjectShareModal({
     if (!open) return
     setActiveToken(shareToken ?? null)
     setActiveExpires(shareExpiresAt ?? null)
+    setPasscode('')
+    setClearPasscode(false)
     setError(null)
     setCopied(false)
   }, [open, shareToken, shareExpiresAt])
@@ -78,6 +83,7 @@ export function ProjectShareModal({
         },
         body: JSON.stringify({
           passcode: passcode.trim() || undefined,
+          clearPasscode,
           expiresInDays: expiresInDays > 0 ? expiresInDays : null,
           regenerate,
         }),
@@ -166,14 +172,27 @@ export function ProjectShareModal({
         <div className="space-y-3 text-xs">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block font-medium">访问码（选填，留空则免密访问）</label>
+              <label className="mb-1 block font-medium">
+                {hasSharePasscode ? '访问码（已启用 · 留空保留原访问码）' : '访问码（选填，留空则免密访问）'}
+              </label>
               <input
                 value={passcode}
-                onChange={e => setPasscode(e.target.value)}
-                disabled={!allowed}
-                placeholder="如：8820 或客户简称"
+                onChange={e => { setPasscode(e.target.value); if (e.target.value) setClearPasscode(false) }}
+                disabled={!allowed || clearPasscode}
+                placeholder={hasSharePasscode ? '输入新访问码以替换，或留空保留原码' : '如：8820 或客户简称'}
                 className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono outline-none disabled:opacity-50"
               />
+              {hasSharePasscode && allowed && (
+                <label className="mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={clearPasscode}
+                    onChange={e => { setClearPasscode(e.target.checked); if (e.target.checked) setPasscode('') }}
+                    className="size-3.5 accent-primary"
+                  />
+                  清除访问码（改为免密访问）
+                </label>
+              )}
             </div>
             <div>
               <label className="mb-1 block font-medium">链接有效期</label>
@@ -266,13 +285,16 @@ export function ProjectShareModal({
 
 export function GeniusScheduleModal({
   open,
+  role = 'admin',
   onClose,
   onSynced,
 }: {
   open: boolean
+  role?: ProjectRole
   onClose: () => void
   onSynced: (msg: string) => void
 }) {
+  const canEditSchedule = canManageShareLinks(role)
   const [enabled, setEnabled] = useState(false)
   const [intervalMinutes, setIntervalMinutes] = useState(60)
   const [autoDiscover, setAutoDiscover] = useState(true)
@@ -323,7 +345,7 @@ export function GeniusScheduleModal({
       const personFilters = parseFilters()
       const res = await fetch('/api/genius/schedule', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-project-role': role },
         body: JSON.stringify({ enabled, intervalMinutes, autoDiscover, personFilters, staleDaysThreshold }),
       }).then(r => r.json())
       if (res?.ok) {
@@ -481,15 +503,17 @@ export function GeniusScheduleModal({
                 <button type="button" onClick={onClose} className="h-8 rounded-lg border border-border px-3 text-xs text-muted-foreground hover:bg-accent">
                   取消
                 </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSave()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                >
-                  {saving && <LoaderCircle className="size-3.5 animate-spin" />}
-                  保存策略
-                </button>
+                {canEditSchedule && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSave()}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                  >
+                    {saving && <LoaderCircle className="size-3.5 animate-spin" />}
+                    保存策略
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -41,6 +41,7 @@ import { analyzeOligomericState } from './oligomer'
 import { analyzeInteractionEvidence } from './interaction'
 import { analyzeMwAugmentation } from './mw-augment'
 import { generateReportSections, REPORT_CHAPTERS, type ReportPart } from './report'
+import { getTargetExperienceCalibration } from '@/lib/projects/retrospective'
 import { renderReportHtml } from './report-html'
 import { compareSequences, describeComparison } from './seq-compare'
 import { detectAntibody } from './antibody'
@@ -2694,6 +2695,8 @@ class SegmentRunner {
   // ─── 阶段 8：LLM 报告 ────────────────────────────────────────────────────
 
   /** 报告上下文（report / render 两阶段共用） */
+  private experienceCalibration?: string
+
   private reportContext() {
     const st = this.st
     return {
@@ -2741,6 +2744,7 @@ class SegmentRunner {
       esmfold: st.esmSummary ?? undefined,
       mwAugment: st.mwAugment!,
       interaction: st.interaction ?? undefined,
+      experienceCalibration: this.experienceCalibration,
     }
   }
 
@@ -2778,6 +2782,12 @@ class SegmentRunner {
       const fails: Partial<Record<string, number>> = { ...(st.reportPartFails ?? {}) }
       const giveUpKeys = Object.keys(fails).filter(k => (fails[k] ?? 0) >= 3)
       const prevKeys = new Set(st.reportParts.map(p => p.key))
+      if (st.uniprotInfo?.uniprotId) {
+        const expCal = await getTargetExperienceCalibration(st.uniprotInfo.uniprotId).catch(() => null)
+        if (expCal && expCal.calibrationNotes.length > 0) {
+          this.experienceCalibration = expCal.calibrationNotes.join('；')
+        }
+      }
       const gen = await generateReportSections(this.reportContext(), this.signal, {
         deadline: this.cb.deadline,
         completedParts: st.reportParts.length ? st.reportParts : undefined,

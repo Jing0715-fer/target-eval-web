@@ -2,8 +2,20 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight, FlaskConical, Link2, LoaderCircle, Play, Sparkles } from 'lucide-react'
+import {
+  ArrowRight,
+  CheckCircle2,
+  FlaskConical,
+  Layers,
+  Link2,
+  LoaderCircle,
+  Play,
+  Sparkles,
+  X,
+} from 'lucide-react'
 import type { MilestoneParams } from '@/lib/projects/constants'
+import type { EvalConstructMatrixPreview } from '@/lib/projects/eval-to-constructs'
+import { cn } from '@/lib/utils'
 
 export interface LinkedJobSummary {
   id: string
@@ -30,6 +42,13 @@ export interface ConstructLite {
   sequence?: string | null
 }
 
+const CATEGORY_LABELS: Record<string, string> = {
+  full_length: '全长/ΔSP',
+  tm_boundary: '跨膜边界',
+  domain: '结构域截短',
+  pdb_validated: 'PDB 验证',
+}
+
 export function EvalVsActualCard({
   projectId,
   targetIds,
@@ -47,8 +66,11 @@ export function EvalVsActualCard({
 }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [matrixPreview, setMatrixPreview] = useState<EvalConstructMatrixPreview | null>(null)
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
 
   const bestJob = linkedJobs.find(j => j.status === 'done') ?? linkedJobs[0] ?? null
+  const canGenerateMatrix = Boolean(bestJob || targetIds.length > 0 || constructs.some(c => c.targetId))
 
   // 汇总实测参数
   const actualHosts = [...new Set([
@@ -103,6 +125,56 @@ export function EvalVsActualCard({
     }
   }
 
+  async function handlePreviewMatrix() {
+    if (busy) return
+    setBusy('matrix_preview')
+    setErr(null)
+    try {
+      const qs = bestJob ? `?jobId=${encodeURIComponent(bestJob.id)}` : ''
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/constructs/from-eval${qs}`).then(r => r.json())
+      if (!res?.ok || !res.preview) {
+        setErr(res?.error || '无法从评估报告生成构建体预览')
+        return
+      }
+      const p = res.preview as EvalConstructMatrixPreview
+      setMatrixPreview(p)
+      setSelectedKeys(new Set(p.proposals.filter(x => !x.alreadyExists).map(x => x.key)))
+    } catch {
+      setErr('请求构建体矩阵预览失败')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function handleApplyMatrix() {
+    if (busy || !matrixPreview || selectedKeys.size === 0) return
+    setBusy('matrix_apply')
+    setErr(null)
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/constructs/from-eval`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jobId: matrixPreview.sourceJobId || undefined,
+          selectedKeys: [...selectedKeys],
+        }),
+      }).then(r => r.json())
+      if (res?.ok && res.project) {
+        setMatrixPreview(null)
+        onProjectUpdated(
+          res.project,
+          `已从评估结果一键预填 ${res.createdCount ?? 0} 个构建体${res.skippedCount ? `（跳过重复 ${res.skippedCount} 个）` : ''}并同步知识库`,
+        )
+      } else {
+        setErr(res?.error || '写入构建体矩阵失败')
+      }
+    } catch {
+      setErr('批量写入构建体失败')
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const evalCandidates = constructs.filter(c => c.targetId || (c.sequence && c.sequence.length >= 15))
 
   return (
@@ -112,7 +184,18 @@ export function EvalVsActualCard({
           <Sparkles className="size-3.5 text-primary" />
           评估预测 vs Genius 实测进展复盘
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canGenerateMatrix && (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => void handlePreviewMatrix()}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[11px] font-medium text-primary hover:bg-primary/15 disabled:opacity-50"
+            >
+              {busy === 'matrix_preview' ? <LoaderCircle className="size-3 animate-spin" /> : <Layers className="size-3" />}
+              从评估预填构建体矩阵
+            </button>
+          )}
           <button
             type="button"
             disabled={Boolean(busy)}
@@ -139,6 +222,107 @@ export function EvalVsActualCard({
       {err && (
         <div className="mb-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
           {err}
+        </div>
+      )}
+
+      {/* 评估 → 构建体矩阵预填确认面板 */}
+      {matrixPreview && (
+        <div className="mb-3 rounded-xl border border-primary/30 bg-primary/[0.04] p-3">
+          <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+                <Layers className="size-3.5" />
+                推荐构建体初始矩阵（{matrixPreview.proteinName}
+                {matrixPreview.targetId ? ` · ${matrixPreview.targetId}` : ''}）
+              </div>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                优先宿主：<strong className="text-foreground">{matrixPreview.preferredHost}</strong>（备选 {matrixPreview.backupHost}）
+                {matrixPreview.tmCount > 0 ? ` · ${matrixPreview.tmCount} 次跨膜 (${matrixPreview.tmSpan})` : ''}
+                {matrixPreview.signalEnd ? ` · 信号肽 1-${matrixPreview.signalEnd}` : ''}
+                {' · '}
+                {matrixPreview.hostReason}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMatrixPreview(null)}
+              className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+
+          <div className="divide-y divide-border rounded-lg border border-border bg-card">
+            {matrixPreview.proposals.map(item => {
+              const checked = selectedKeys.has(item.key)
+              return (
+                <label
+                  key={item.key}
+                  className={cn(
+                    'flex cursor-pointer items-start gap-2.5 px-3 py-2 text-[11px] hover:bg-accent/40',
+                    item.alreadyExists && 'opacity-60',
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={item.alreadyExists}
+                    onChange={() => {
+                      setSelectedKeys(prev => {
+                        const next = new Set(prev)
+                        if (next.has(item.key)) next.delete(item.key)
+                        else next.add(item.key)
+                        return next
+                      })
+                    }}
+                    className="mt-0.5 size-3.5 accent-primary"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-semibold text-foreground">{item.name}</span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">{item.range}</span>
+                      <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                        {CATEGORY_LABELS[item.category] || item.category}
+                      </span>
+                      <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
+                        {item.host} · {item.vector} · {item.tag}
+                      </span>
+                      {item.alreadyExists && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                          <CheckCircle2 className="size-2.5" /> 已存在
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-muted-foreground">{item.rationale}</div>
+                  </div>
+                </label>
+              )
+            })}
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              已勾选 {selectedKeys.size} / {matrixPreview.proposals.length} 个推荐构建体
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMatrixPreview(null)}
+                className="inline-flex h-7 items-center rounded-md border border-border px-2.5 text-[11px] hover:bg-accent"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={busy === 'matrix_apply' || selectedKeys.size === 0}
+                onClick={() => void handleApplyMatrix()}
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-3 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              >
+                {busy === 'matrix_apply' ? <LoaderCircle className="size-3 animate-spin" /> : <Layers className="size-3" />}
+                一键写入所选构建体 ({selectedKeys.size})
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

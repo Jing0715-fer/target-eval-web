@@ -1,47 +1,29 @@
 /**
  * GET /api/genius/file?path=<oss_path>&mode=inline|download|text|pptx|pptx_pdf|zip|zip_entry&entry=<inner>&name=<fileName>
  * 安全的 Genius 只读文件/图片/文档/PPTX/ZIP/3D结构(PDB/CIF/MRC)预览代理：
- * - 白名单前缀：deliverables/、delivery-reports/、crm/、contracts/、sample-experiments/、experiments/
- * - 磁盘缓存（db/cache/genius-files/）+ 并发去重：大文件（ZIP/MRC）只从 Genius 流式下载一次，后续毫秒级复用
- * - mode=zip / zip_entry：直接 seek 本地缓存 ZIP 末尾 64KB Central Directory，毫秒级列目录与单文件按需解压
- * - mode=inline（.mrc/.map/.ccp4）：服务端自动降采样至 ≤72³ int8（体积缩小 64x~256x），保留物理盒尺寸，秒开 3D 大体轮廓
- * - mode=pptx_pdf：若环境装有 LibreOffice 则高保真转 PDF（带缓存）；否则毫秒级回退到精准 16:9 坐标排版视图
- * - mode=pptx：解析每页真实 EMU 坐标、字体、表格与图片，返回精准 16:9 排版数据
- * - mode=download：直接流式透传下载原文件（不占大内存）
+ * - 白名单前缀校验 + 磁盘缓存（LRU 2 GB 上限）+ 并发去重
+ * - 大文件直接流式读盘返回，SVG 内联附加 sandbox CSP 防 XSS
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { execFile } from 'node:child_process'
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
-import { promisify } from 'node:util'
 import { NextResponse } from 'next/server'
 import mammoth from 'mammoth'
 import * as XLSX from 'xlsx'
 import { normalizeGeniusBaseUrl } from '@/lib/genius/client'
 import { readGeniusCreds } from '@/lib/genius/creds'
-
-type GeniusCredsObj = NonNullable<Awaited<ReturnType<typeof readGeniusCreds>>>
+import { convertPptxToPdf, pruneCacheDir, sanitizeGeniusImagePath } from '@/lib/genius/file-utils'
 import { downsampleMrcForPreview } from '@/lib/projects/mrc-downsample'
 import { parsePptxPositionedDeck } from '@/lib/projects/pptx-layout'
 import { extractZipEntryFromFile, listZipEntriesFromFile } from '@/lib/projects/zip-fast'
 
+type GeniusCredsObj = NonNullable<Awaited<ReturnType<typeof readGeniusCreds>>>
+
 export const dynamic = 'force-dynamic'
 export const maxDuration = 180
-
-const execFileAsync = promisify(execFile)
-
-const ALLOWED_PREFIXES = [
-  'deliverables/',
-  'delivery-reports/',
-  'crm/',
-  'contracts/',
-  'sample-experiments/',
-  'experiments/',
-]
 
 const PREVIEWABLE_EXTS = new Set([
   'pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp',
@@ -50,19 +32,9 @@ const PREVIEWABLE_EXTS = new Set([
 ])
 
 const MRC_EXTS = new Set(['mrc', 'map', 'ccp4'])
-const MAX_PREVIEW_CACHE_BYTES = 350 * 1024 * 1024 // 350 MB 预览缓存安全上限
+const MAX_PREVIEW_CACHE_BYTES = 350 * 1024 * 1024 // 单文件 350 MB 预览上限
+const MAX_CACHE_DIR_BYTES = 2 * 1024 * 1024 * 1024 // 缓存目录 2 GB LRU 上限
 const inflightDownloads = new Map<string, Promise<{ filePath: string; size: number; contentType: string }>>()
-
-export function sanitizeGeniusImagePath(raw: string): string | null {
-  let clean = raw.trim()
-  const marker = '/api/files/preview/'
-  const idx = clean.indexOf(marker)
-  if (idx >= 0) clean = clean.slice(idx + marker.length)
-  clean = clean.replace(/^\/+/, '').split('?')[0] || ''
-  if (!clean || clean.includes('..') || clean.includes('\\')) return null
-  if (!ALLOWED_PREFIXES.some(p => clean.startsWith(p))) return null
-  return clean
-}
 
 function guessContentType(filePath: string, upstreamCt = ''): string {
   const ct = upstreamCt.split(';')[0]?.trim().toLowerCase() || ''
@@ -88,12 +60,6 @@ function buildGeniusUpstream(creds: GeniusCredsObj, cleanPath: string): { url: s
   return { url: `${origin}/api/files/preview/${encoded}`, headers }
 }
 
-/**
- * 将 Genius 远程文件流式落盘到本地缓存（db/cache/genius-files/<sha24>.bin）。
- * - 命中磁盘缓存直接返回（0ms 网络耗时）
- * - 并发同一路径自动合并为单次下载
- * - 流式写入磁盘，避免大 ZIP / 大 MRC 撑爆 Node 堆内存
- */
 async function fetchGeniusFileToDiskCache(
   creds: GeniusCredsObj,
   cleanPath: string,
@@ -149,6 +115,7 @@ async function fetchGeniusFileToDiskCache(
         }
         await fs.rename(tmpPath, finalPath)
         const st = await fs.stat(finalPath)
+        void pruneCacheDir(cacheDir, MAX_CACHE_DIR_BYTES)
         return {
           filePath: finalPath,
           size: st.size,
@@ -170,85 +137,6 @@ async function fetchGeniusFileToDiskCache(
   return { ...result, cached: false }
 }
 
-/** 将 .pptx 高保真转为 PDF（仅在服务器安装 LibreOffice 时生效，否则毫秒级回退精准坐标画布） */
-export async function convertPptxToPdf(buffer: Buffer): Promise<Buffer | null> {
-  const sha = createHash('sha256').update(buffer).digest('hex').slice(0, 20)
-  const cacheDir = path.join(process.cwd(), 'db', 'cache', 'pptx-pdf')
-  const cachedPdf = path.join(cacheDir, `${sha}.pdf`)
-
-  try {
-    const existing = await fs.readFile(cachedPdf)
-    if (existing.length > 100) return existing
-  } catch {
-    /* cache miss */
-  }
-
-  const sofficeCandidates = [
-    ...(process.env.LIBREOFFICE_PATH ? [process.env.LIBREOFFICE_PATH] : []),
-    ...(process.platform === 'win32'
-      ? [
-          path.join(os.homedir(), 'LibreOffice', 'program', 'soffice.com'),
-          'C:\\Program Files\\LibreOffice\\program\\soffice.com',
-          'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.com',
-          path.join(os.homedir(), 'LibreOffice', 'program', 'soffice.exe'),
-          'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
-          'soffice',
-        ]
-      : ['soffice', 'libreoffice']),
-  ]
-
-  // 快速检测可执行文件是否存在，避免无 LibreOffice 时浪费时间写临时文件
-  let availableBin: string | null = null
-  for (const bin of sofficeCandidates) {
-    if (bin.includes('\\') || bin.includes('/')) {
-      const exists = await fs.access(bin).then(() => true).catch(() => false)
-      if (exists) {
-        availableBin = bin
-        break
-      }
-    } else {
-      try {
-        await execFileAsync(bin, ['--version'], { timeout: 2_000, windowsHide: true })
-        availableBin = bin
-        break
-      } catch {
-        /* not found */
-      }
-    }
-  }
-  if (!availableBin) return null
-
-  const tmpDir = path.join(os.tmpdir(), `te_pptx_${randomUUID()}`)
-  const inPptx = path.join(tmpDir, 'input.pptx')
-  const outPdf = path.join(tmpDir, 'input.pdf')
-  await fs.mkdir(tmpDir, { recursive: true })
-  await fs.writeFile(inPptx, buffer)
-
-  try {
-    const profileDir = path.join(tmpDir, 'lo_profile')
-    const profileUrl = `file:///${profileDir.replace(/\\/g, '/')}`
-    await execFileAsync(
-      availableBin,
-      [`-env:UserInstallation=${profileUrl}`, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', tmpDir, inPptx],
-      {
-        timeout: 60_000,
-        windowsHide: true,
-      },
-    )
-    const pdfBuf = await fs.readFile(outPdf).catch(() => null)
-    if (pdfBuf && pdfBuf.length > 100) {
-      await fs.mkdir(cacheDir, { recursive: true })
-      await fs.writeFile(cachedPdf, pdfBuf).catch(() => undefined)
-      return pdfBuf
-    }
-    return null
-  } catch {
-    return null
-  } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)
-  }
-}
-
 async function handleRenderedBuffer(
   buf: Buffer,
   fileName: string,
@@ -257,7 +145,6 @@ async function handleRenderedBuffer(
   upstreamCt = '',
   fullMrc = false,
 ): Promise<Response> {
-  // 1) PPTX 高保真转 PDF（仅当环境有 LibreOffice 时）
   if (mode === 'pptx_pdf') {
     if (ext !== 'pptx') {
       return NextResponse.json({ ok: false, error: '仅支持 .pptx 转 PDF 预览' }, { status: 415 })
@@ -280,7 +167,6 @@ async function handleRenderedBuffer(
     })
   }
 
-  // 2) PPTX 精准 16:9 坐标排版视图
   if (mode === 'pptx' || (mode === 'text' && ext === 'pptx')) {
     if (ext !== 'pptx') {
       return NextResponse.json({ ok: false, error: '仅支持 .pptx 格式在线幻灯片预览' }, { status: 415 })
@@ -296,7 +182,6 @@ async function handleRenderedBuffer(
     })
   }
 
-  // 3) 文档文本预览（DOCX / XLSX / CSV / TXT / MD）
   if (mode === 'text') {
     if (ext === 'docx') {
       const extracted = await mammoth.extractRawText({ buffer: buf })
@@ -317,7 +202,6 @@ async function handleRenderedBuffer(
     return NextResponse.json({ ok: false, error: `暂不支持 .${ext} 文本预览，请直接下载查看` }, { status: 415 })
   }
 
-  // 4) Cryo-EM MRC / MAP / CCP4 密度图内联预览：自动降采样压缩（≤128³ int8，保留清晰轮廓）
   if (mode === 'inline' && MRC_EXTS.has(ext) && !fullMrc) {
     const ds = await downsampleMrcForPreview(buf, 128)
     const encodedName = encodeURIComponent(fileName)
@@ -336,18 +220,20 @@ async function handleRenderedBuffer(
     return new Response(new Uint8Array(ds.buffer), { headers: respHeaders })
   }
 
-  // 5) 原文件内联 / 下载返回
   const ct = guessContentType(fileName, upstreamCt)
   const disposition = mode === 'download' ? 'attachment' : 'inline'
   const encodedName = encodeURIComponent(fileName)
-  return new Response(new Uint8Array(buf), {
-    headers: {
-      'Content-Type': ct,
-      'Content-Length': String(buf.length),
-      'Content-Disposition': `${disposition}; filename*=UTF-8''${encodedName}`,
-      'Cache-Control': 'private, max-age=300',
-    },
-  })
+  const headers: Record<string, string> = {
+    'Content-Type': ct,
+    'Content-Length': String(buf.length),
+    'Content-Disposition': `${disposition}; filename*=UTF-8''${encodedName}`,
+    'Cache-Control': 'private, max-age=300',
+    'X-Content-Type-Options': 'nosniff',
+  }
+  if (ct.includes('svg')) {
+    headers['Content-Security-Policy'] = "default-src 'none'; sandbox"
+  }
+  return new Response(new Uint8Array(buf), { headers })
 }
 
 export async function GET(req: Request) {
@@ -368,7 +254,6 @@ export async function GET(req: Request) {
       return NextResponse.json({ ok: false, error: '非法的文件路径' }, { status: 400 })
     }
 
-    // 顶层文件直接下载：若已缓存则直接流式读盘，否则直接流式透传，不占堆内存
     if (mode === 'download' && !entry) {
       const cacheDir = path.join(process.cwd(), 'db', 'cache', 'genius-files')
       const sha = createHash('sha256').update(cleanPath).digest('hex').slice(0, 24)
@@ -384,6 +269,7 @@ export async function GET(req: Request) {
             'Content-Type': ct,
             'Content-Length': String(cachedStat.size),
             'Content-Disposition': `attachment; filename*=UTF-8''${encodedName}`,
+            'X-Content-Type-Options': 'nosniff',
           },
         })
       }
@@ -396,16 +282,15 @@ export async function GET(req: Request) {
       const respHeaders: Record<string, string> = {
         'Content-Type': guessContentType(fileName, upstream.headers.get('content-type') || ''),
         'Content-Disposition': `attachment; filename*=UTF-8''${encodedName}`,
+        'X-Content-Type-Options': 'nosniff',
       }
       const cl = upstream.headers.get('content-length')
       if (cl) respHeaders['Content-Length'] = cl
       return new Response(upstream.body, { headers: respHeaders })
     }
 
-    // 所有预览模式统一走磁盘缓存（首次流式落盘，后续 0ms 复用）
     const cachedFile = await fetchGeniusFileToDiskCache(creds, cleanPath)
 
-    // 1) ZIP 极速列目录：直接 seek 文件末尾 64KB Central Directory，不整包读入内存
     if (mode === 'zip') {
       const { totalFiles, entries } = await listZipEntriesFromFile(cachedFile.filePath, 600)
       return NextResponse.json({
@@ -426,7 +311,6 @@ export async function GET(req: Request) {
       })
     }
 
-    // 2) ZIP 内单文件按需解压（按 localHeaderOffset 直接定址解压单条目，支持内嵌 MRC 自动降采样与 PPTX 预览）
     if (mode === 'zip_entry' && entry) {
       if (entry.includes('..')) {
         return NextResponse.json({ ok: false, error: '非法的压缩包内路径' }, { status: 400 })
@@ -437,9 +321,33 @@ export async function GET(req: Request) {
       return handleRenderedBuffer(innerBuf, innerName, innerExt, submode, '', fullMrc)
     }
 
-    // 3) 其他预览模式（图片 / PDF / PPTX / DOCX / XLSX / PDB / MRC）
-    const buf = await fs.readFile(cachedFile.filePath)
     const ext = (fileName.split('.').pop() || cleanPath.split('.').pop() || '').toLowerCase()
+
+    // 无需服务端二次转换的直出内联文件（图片/PDF/全量MRC等）：流式读盘返回，避免整包读入 Node 堆内存
+    const needsTransform =
+      mode === 'pptx_pdf' ||
+      mode === 'pptx' ||
+      mode === 'text' ||
+      (mode === 'inline' && MRC_EXTS.has(ext) && !fullMrc)
+
+    if (!needsTransform) {
+      const ct = guessContentType(fileName, cachedFile.contentType)
+      const encodedName = encodeURIComponent(fileName)
+      const headers: Record<string, string> = {
+        'Content-Type': ct,
+        'Content-Length': String(cachedFile.size),
+        'Content-Disposition': `inline; filename*=UTF-8''${encodedName}`,
+        'Cache-Control': 'private, max-age=300',
+        'X-Content-Type-Options': 'nosniff',
+      }
+      if (ct.includes('svg')) {
+        headers['Content-Security-Policy'] = "default-src 'none'; sandbox"
+      }
+      const webStream = Readable.toWeb(createReadStream(cachedFile.filePath)) as unknown as ReadableStream
+      return new Response(webStream, { headers })
+    }
+
+    const buf = await fs.readFile(cachedFile.filePath)
     return handleRenderedBuffer(buf, fileName, ext, mode, cachedFile.contentType, fullMrc)
   } catch (e) {
     return NextResponse.json(

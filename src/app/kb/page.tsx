@@ -10,6 +10,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  FlaskConical,
   HardDrive,
   LoaderCircle,
   MessageSquare,
@@ -22,6 +23,9 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { KbChatDrawer } from '@/components/eval/kb-chat-drawer'
+import { WorkspaceHeader, WorkspaceHero } from '@/components/eval/app-shell'
+import { AppFooter } from '@/components/eval/app-footer'
+import { GeniusCompareTab } from '@/components/kb/genius-compare-tab'
 
 interface KbStatsResp {
   ok: boolean
@@ -125,7 +129,7 @@ interface BackupRow {
   kbCounts: Record<string, number>
 }
 
-type TabKey = 'targets' | 'structures' | 'notes' | 'backups'
+type TabKey = 'targets' | 'genius_reports' | 'structures' | 'notes' | 'backups'
 
 const CATEGORY_LABELS: Record<string, string> = {
   expression: '表达纯化',
@@ -300,28 +304,12 @@ export default function KnowledgeBasePage() {
   }
 
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      {/* 顶栏 */}
-      <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-background/90 px-4 backdrop-blur sm:px-6">
-        <Link href="/" className="flex items-center gap-2 font-semibold">
-          <span className="flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#6d74e0] via-[#5e6ad2] to-[#7a5ce4] text-xs font-bold text-white">
-            T
-          </span>
-          <span className="text-sm font-bold">TargetEval</span>
-        </Link>
-        <span className="h-4 w-px bg-border" />
-        <nav className="flex items-center gap-1" aria-label="主工作区导航">
-          <Link href="/" className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground">
-            靶点评估
-          </Link>
-          <Link href="/projects" className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground">
-            项目管理
-          </Link>
-          <Link href="/kb" className="rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-semibold text-primary">
-            知识库
-          </Link>
-        </nav>
-        <div className="ml-auto flex items-center gap-1.5">
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+      {/* 统一三工作区顶栏 */}
+      <WorkspaceHeader
+        activeTab="kb"
+        actions={
+          <>
           <button
             type="button"
             disabled={Boolean(opsBusy)}
@@ -384,10 +372,25 @@ export default function KnowledgeBasePage() {
             <MessageSquare className="size-3.5" />
             知识库问答
           </button>
-        </div>
-      </header>
+          </>
+        }
+      />
 
-      <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
+      <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 pt-6 pb-8 sm:px-6">
+        <WorkspaceHero
+          eyebrow="Knowledge Studio"
+          eyebrowRight="靶点与实验知识沉淀"
+          titlePrefix="结构生物学"
+          titleAccent="靶点知识库"
+          description={
+            <>
+              沉淀全量历史评估、PDB/EMDB 结构与宿主参数、PMC Methods 原文及内部避坑实验记录，支持
+              <span className="font-medium text-foreground/80"> FTS5 + 向量混合检索 </span>
+              与跨项目引用溯源问答。
+            </>
+          }
+          chips={['7 源扩展补全', 'FTS5 + 向量混合检索', 'PMC Methods', '内部实验沉淀', 'Raw Lake 热备份']}
+        />
         {notice && (
           <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-700 dark:text-emerald-300">
             {notice}
@@ -415,6 +418,7 @@ export default function KnowledgeBasePage() {
         <div className="flex flex-wrap gap-1.5 border-b border-border pb-2">
           {([
             ['targets', '靶点档案', Database],
+            ['genius_reports', 'Genius 制样对比与检索', FlaskConical],
             ['structures', '结构与宿主分析', BarChart3],
             ['notes', '内部实验记录 & 文档导入', FileText],
             ['backups', 'Raw Lake 与热备份', HardDrive],
@@ -569,6 +573,16 @@ export default function KnowledgeBasePage() {
               </table>
             </div>
           </section>
+        )}
+
+        {/* Tab 1.5: Genius 跨项目制样条件对比与专属检索 */}
+        {tab === 'genius_reports' && (
+          <GeniusCompareTab
+            onAskCompare={tid => {
+              setChatTarget(tid)
+              setChatOpen(true)
+            }}
+          />
         )}
 
         {/* Tab 2: 结构与宿主分析 */}
@@ -835,6 +849,7 @@ export default function KnowledgeBasePage() {
         )}
       </main>
 
+      <AppFooter />
       <KbChatDrawer open={chatOpen} onOpenChange={setChatOpen} activeTargetId={chatTarget} />
     </div>
   )

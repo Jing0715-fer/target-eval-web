@@ -21,7 +21,7 @@ import { enrichOpenTargetsForKb } from '@/lib/kb/open-targets'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
-export type EnrichMode =
+type EnrichMode =
   | 'all'
   | 'chembl'
   | 'alphafold'

@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { type ProjectRole } from '@/lib/projects/role'
 import { GeniusFilePreviewModal, type PreviewFileTarget } from './genius-file-preview-modal'
 
 interface GeniusConfigState {
@@ -124,12 +125,14 @@ export function GeniusSyncModal({
   open,
   activeProjectId,
   activeProjectLabel,
+  role = 'admin',
   onClose,
   onSynced,
 }: {
   open: boolean
   activeProjectId?: string | null
   activeProjectLabel?: string | null
+  role?: ProjectRole
   onClose: () => void
   onSynced: (project: unknown, msg: string) => void
 }) {
@@ -255,7 +258,7 @@ export function GeniusSyncModal({
     try {
       const res = await fetch('/api/genius/config', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-project-role': role },
         body: JSON.stringify({
           baseUrl: baseUrl.trim(),
           token: token.trim() || undefined,
@@ -287,7 +290,14 @@ export function GeniusSyncModal({
 
   async function handleClearConfig() {
     if (!confirm('确认清除服务端保存的 Genius LIMS 凭据？')) return
-    await fetch('/api/genius/config', { method: 'DELETE' })
+    const delRes = await fetch('/api/genius/config', {
+      method: 'DELETE',
+      headers: { 'x-project-role': role },
+    }).then(r => r.json()).catch(() => null)
+    if (!delRes?.ok) {
+      setMsg({ ok: false, text: delRes?.error || '无权清除凭据' })
+      return
+    }
     setCfg({ configured: false })
     setExpProjects([])
     setServices([])

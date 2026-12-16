@@ -128,7 +128,7 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId, activeJob, on
   const [stats, setStats] = useState<KbStatsData | null>(null)
   const [targets, setTargets] = useState<KbTargetOption[]>([])
   const [selectedTarget, setSelectedTarget] = useState<string>('')
-  const [sourceScope, setSourceScope] = useState<'all' | 'public_db' | 'internal_exp'>('all')
+  const [sourceScope, setSourceScope] = useState<'all' | 'public_db' | 'internal_exp' | 'genius_report'>('all')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -566,12 +566,13 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId, activeJob, on
           <select
             aria-label="知识来源范围"
             value={sourceScope}
-            onChange={e => setSourceScope(e.target.value as 'all' | 'public_db' | 'internal_exp')}
+            onChange={e => setSourceScope(e.target.value as 'all' | 'public_db' | 'internal_exp' | 'genius_report')}
             className="h-7 rounded-md border border-border bg-background px-2 text-xs outline-none focus:ring-2 focus:ring-ring/30"
           >
             <option value="all">全部来源</option>
             <option value="public_db">仅公共库</option>
             <option value="internal_exp">仅内部记录</option>
+            <option value="genius_report">仅 Genius 实测/复盘</option>
           </select>
           <div className="ml-auto flex items-center gap-1.5">
             <button

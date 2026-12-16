@@ -1,5 +1,6 @@
 'use client'
 
+import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { useTheme } from 'next-themes'
 import {
@@ -18,7 +19,7 @@ import { APP_VERSION } from '@/lib/version'
 /** 项目 GitHub 仓库地址 */
 const GITHUB_REPO_URL = 'https://github.com/Jing0715-fer/target-eval-web'
 
-function ThemeToggle({ className }: { className?: string }) {
+export function ThemeToggle({ className }: { className?: string }) {
   const { resolvedTheme, setTheme } = useTheme()
   return (
     <button
@@ -56,7 +57,6 @@ export function BrandMark({
         canHome && 'cursor-pointer',
       )}
     >
-      {/* Claude 式品牌图标：渐变底 + 光晕阴影 + 20s 缓慢旋转（参考项目 header-icon-wrap） */}
       <span
         aria-hidden
         className="header-icon-wrap flex size-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#6d74e0] via-[#5e6ad2] to-[#7a5ce4] text-[13px] font-bold text-white shadow-[0_2px_8px_rgb(94_106_210/0.35)] ring-1 ring-[#5e6ad2]/20"
@@ -82,7 +82,157 @@ export function BrandMark({
   )
 }
 
-/* ---------------- 顶部应用栏（v2.86 玻璃拟态升级） ---------------- */
+/** 三大工作区统一顶部应用栏（评估 / 项目管理 / 知识库共用） */
+export function WorkspaceHeader({
+  activeTab,
+  actions,
+  compactBrand = false,
+}: {
+  activeTab: 'eval' | 'projects' | 'kb'
+  actions?: ReactNode
+  compactBrand?: boolean
+}) {
+  return (
+    <header className="header-gradient-border header-enhanced-bg sticky top-0 z-40 flex h-12 shrink-0 items-center gap-1.5 px-3 sm:h-14 sm:gap-2 sm:px-6 print:hidden">
+      <Link href="/" aria-label="返回靶点评估首页" className="shrink-0">
+        <BrandMark compact={compactBrand} />
+      </Link>
+      <span className="mx-1 hidden h-4 w-px bg-border sm:block" aria-hidden />
+      <nav className="flex items-center gap-0.5" aria-label="主工作区导航">
+        <Link
+          href="/"
+          className={cn(
+            'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition sm:px-2.5',
+            activeTab === 'eval'
+              ? 'bg-primary/10 font-semibold text-primary'
+              : 'font-medium text-muted-foreground hover:bg-accent hover:text-foreground',
+          )}
+        >
+          靶点评估
+        </Link>
+        <Link
+          href="/projects"
+          className={cn(
+            'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition sm:px-2.5',
+            activeTab === 'projects'
+              ? 'bg-primary/10 font-semibold text-primary'
+              : 'font-medium text-muted-foreground hover:bg-accent hover:text-foreground',
+          )}
+        >
+          <FolderKanban className="hidden size-3.5 sm:inline" aria-hidden />
+          项目管理
+        </Link>
+        <Link
+          href="/kb"
+          className={cn(
+            'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition sm:px-2.5',
+            activeTab === 'kb'
+              ? 'bg-primary/10 font-semibold text-primary'
+              : 'font-medium text-muted-foreground hover:bg-accent hover:text-foreground',
+          )}
+        >
+          <Database className="hidden size-3.5 sm:inline" aria-hidden />
+          知识库
+        </Link>
+      </nav>
+
+      <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
+        {actions}
+        <a
+          href={GITHUB_REPO_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="GitHub 仓库"
+          title="GitHub 仓库"
+          className="hidden size-8 items-center justify-center rounded-lg text-muted-foreground transition-all duration-200 hover:bg-accent hover:text-foreground hover:shadow-sm active:scale-95 sm:inline-flex"
+        >
+          <Github className="size-4" />
+        </a>
+        <ThemeToggle />
+      </div>
+    </header>
+  )
+}
+
+/** 三大工作区统一首屏 Hero（Refined Studio 视觉语言） */
+export function WorkspaceHero({
+  eyebrow,
+  eyebrowRight,
+  titlePrefix,
+  titleAccent,
+  description,
+  chips,
+  compact = false,
+  aside,
+}: {
+  eyebrow: string
+  eyebrowRight: string
+  titlePrefix: string
+  titleAccent: string
+  description: ReactNode
+  chips: string[]
+  compact?: boolean
+  aside?: ReactNode
+}) {
+  return (
+    <div className={cn('relative shrink-0', compact ? 'pb-1' : '')}>
+      <div aria-hidden className="studio-ambient absolute -inset-x-8 -top-10 bottom-0 -z-10" />
+      <div aria-hidden className="studio-grid absolute -inset-x-8 -top-10 bottom-0 -z-10" />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0 max-w-3xl xl:max-w-4xl">
+          <div className="anim-fade-up flex items-center gap-2.5">
+            <span className="lin-eyebrow rounded-md border border-primary/25 bg-primary/[0.05] px-1.5 py-0.5 text-primary">
+              {eyebrow}
+            </span>
+            <span
+              aria-hidden
+              className="h-px w-10 bg-gradient-to-r from-primary/50 to-transparent"
+            />
+            <span className="lin-eyebrow text-muted-foreground/60">
+              {eyebrowRight}
+            </span>
+          </div>
+          <h1
+            className={cn(
+              'anim-fade-up font-semibold tracking-[-0.025em] text-foreground',
+              compact
+                ? 'mt-1.5 text-[20px] leading-[1.15] sm:text-[22px]'
+                : 'mt-2.5 text-[26px] leading-[1.1] sm:text-[30px] xl:text-[34px]',
+            )}
+            style={{ animationDelay: '60ms' }}
+          >
+            {titlePrefix}
+            <span className="text-gradient-brand">{titleAccent}</span>
+          </h1>
+          {!compact && (
+            <>
+              <p
+                className="anim-fade-up mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground sm:text-[13.5px]"
+                style={{ animationDelay: '120ms' }}
+              >
+                {description}
+              </p>
+              <div
+                className="anim-fade-up mt-3.5 flex flex-wrap items-center gap-1.5"
+                style={{ animationDelay: '180ms' }}
+              >
+                {chips.map((chip) => (
+                  <span
+                    key={chip}
+                    className="rounded-md border border-border bg-card/80 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground shadow-[0_1px_2px_rgb(22_23_29/0.03)] dark:bg-card/60"
+                  >
+                    {chip}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+        {aside && <div className="shrink-0">{aside}</div>}
+      </div>
+    </div>
+  )
+}
 
 export interface AppHeaderProps {
   onOpenHistory: () => void
@@ -91,14 +241,9 @@ export interface AppHeaderProps {
   onOpenLlmConfig: () => void
   onOpenKb?: () => void
   engineIsBuiltin?: boolean
-  /** idle 视图才显示的新建态 */
   isIdle: boolean
 }
 
-/**
- * 顶部应用栏（全断点）：玻璃拟态画布 + 渐变发丝线底边；
- * 品牌 + 返回 + 知识库问答 / LLM 引擎 / 历史评估 / GitHub / 主题切换。
- */
 export function AppHeader({
   onOpenHistory,
   onHome,
@@ -110,9 +255,8 @@ export function AppHeader({
 }: AppHeaderProps) {
   return (
     <header
-      className="header-gradient-border header-enhanced-bg sticky top-0 z-40 flex h-12 shrink-0 items-center gap-1.5 px-3 sm:h-14 sm:gap-2 sm:px-6"
+      className="header-gradient-border header-enhanced-bg sticky top-0 z-40 flex h-12 shrink-0 items-center gap-1.5 px-3 sm:h-14 sm:gap-2 sm:px-6 print:hidden"
     >
-      {/* Claude 式头部：对角微染背景 + 底边主色渐变描边（::after）— 去 backdrop 玻璃，质感靠色彩层 */}
       {canGoHome ? (
         <button
           type="button"
@@ -145,7 +289,6 @@ export function AppHeader({
         </Link>
       </nav>
 
-      {/* 右侧功能组：知识库问答 · LLM 引擎 · 历史评估 · GitHub · 主题 */}
       <div className="ml-auto flex items-center gap-0.5 sm:gap-1">
         {onOpenKb && (
           <button

@@ -6,7 +6,11 @@
  * - 解压单个包内文件时直接按 localHeaderOffset 定位并只解压该文件字节流（< 20ms）
  */
 import { promises as fs } from 'node:fs'
-import { inflateRawSync } from 'node:zlib'
+import { promisify } from 'node:util'
+import { inflateRaw } from 'node:zlib'
+
+const inflateRawAsync = promisify(inflateRaw)
+const MAX_UNCOMPRESSED_ENTRY_BYTES = 200 * 1024 * 1024
 
 export interface FastZipEntry {
   path: string
@@ -117,8 +121,8 @@ export async function extractZipEntryFromFile(filePath: string, targetEntryPath:
   const { entries } = await listZipEntriesFromFile(filePath, 10_000)
   const hit = entries.find(e => !e.dir && e.path === targetEntryPath)
   if (!hit) throw new Error('压缩包内未找到指定文件')
-  if (hit.compressedSize > 150 * 1024 * 1024) {
-    throw new Error('压缩包内该单文件超过 150 MB，请下载整个压缩包后本地查看')
+  if (hit.compressedSize > 150 * 1024 * 1024 || hit.size > MAX_UNCOMPRESSED_ENTRY_BYTES) {
+    throw new Error('压缩包内该单文件解压后超过 200 MB，请下载整个压缩包后本地查看')
   }
 
   const fh = await fs.open(filePath, 'r')
@@ -139,7 +143,7 @@ export async function extractZipEntryFromFile(filePath: string, targetEntryPath:
       return { buffer: compBuf, entry: hit }
     }
     if (hit.compressionMethod === 8) {
-      const inflated = inflateRawSync(compBuf)
+      const inflated = await inflateRawAsync(compBuf, { maxOutputLength: MAX_UNCOMPRESSED_ENTRY_BYTES })
       return { buffer: inflated, entry: hit }
     }
     throw new Error(`不支持的 ZIP 压缩方式 (${hit.compressionMethod})，请下载后本地解压`)

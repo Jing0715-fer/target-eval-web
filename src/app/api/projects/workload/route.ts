@@ -8,7 +8,7 @@ import { STAGE_MAP } from '@/lib/projects/constants'
 
 export const dynamic = 'force-dynamic'
 
-export interface OwnerWorkloadItem {
+interface OwnerWorkloadItem {
   owner: string
   totalCount: number
   activeCount: number

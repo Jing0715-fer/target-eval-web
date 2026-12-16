@@ -314,7 +314,13 @@ export function ensureKbSchema(): Promise<{ fts5: boolean }> {
           await db.$executeRawUnsafe(`ALTER TABLE "Project" ADD COLUMN "${col}" ${colType}`)
         }
       }
-      // 自愈补列：ProjectConstruct.sequence（Phase 8）
+      // 自愈补列：KbTarget.experienceWeightsJson（Phase 14 复盘闭环经验权重）
+      const tgtCols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("KbTarget")`)
+      const tgtColSet = new Set(tgtCols.map(c => String(c.name)))
+      if (!tgtColSet.has('experienceWeightsJson')) {
+        await db.$executeRawUnsafe(`ALTER TABLE "KbTarget" ADD COLUMN "experienceWeightsJson" TEXT`)
+      }
+            // 自愈补列：ProjectConstruct.sequence（Phase 8）
       const pcCols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("ProjectConstruct")`)
       const pcColSet = new Set(pcCols.map(c => String(c.name)))
       if (!pcColSet.has('sequence')) {

@@ -643,3 +643,26 @@ footer.header-gradient-border::after {
     scroll-behavior: auto;
   }
 }
+
+/* ── 报告弹窗打印隔离：仅打印弹窗正文，不混入背景列表 ── */
+@media print {
+  body:has(.print-modal-root) * {
+    visibility: hidden !important;
+  }
+  .print-modal-root,
+  .print-modal-root * {
+    visibility: visible !important;
+  }
+  .print-modal-root {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    padding: 0 !important;
+    backdrop-filter: none !important;
+  }
+  .print-modal-root > div {
+    max-height: none !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+}

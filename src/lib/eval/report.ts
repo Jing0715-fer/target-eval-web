@@ -33,6 +33,8 @@ export interface ReportContext {
   identityAlignment?: IdentityAlignment
   /** 批次关系说明（v1.8+ 非关联批量：LLM 在执行摘要中说明独立/复合物项目定位） */
   batchNote?: string
+  /** Phase 14：来自 KbTarget 历史项目复盘闭环的内部经验校准（宿主/去垢剂/分辨率偏差） */
+  experienceCalibration?: string
   /** 客户提供的伴随序列（合并评估：UniProt 为主 + 构建边界分析） */
   providedSequence?: { sequence: string; comparison: SequenceComparison }
   /** v1.23：用户指定的评估范围（UniProt 残基编号，1-based 闭区间）；报告题目与摘要中体现 */

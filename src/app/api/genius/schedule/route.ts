@@ -5,6 +5,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
+import { canManageShareLinks, parseRoleHeader } from '@/lib/projects/role'
 import { testGeniusConnection } from '@/lib/genius/client'
 import { readGeniusCreds } from '@/lib/genius/creds'
 import {
@@ -69,6 +70,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: result.ok, result, schedule }, { status: result.ok ? 200 : 400 })
     }
 
+    if (!canManageShareLinks(parseRoleHeader(req))) {
+      return NextResponse.json({ ok: false, error: '仅项目经理或管理员可修改定时同步策略' }, { status: 403 })
+    }
     const schedule = await updateGeniusSchedule({
       enabled: body.enabled,
       intervalMinutes: body.intervalMinutes,

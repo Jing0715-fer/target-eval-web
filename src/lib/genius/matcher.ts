@@ -30,7 +30,9 @@ import {
   type GeniusServiceBundle,
   type GeniusServiceSummary,
 } from './client'
+import { indexProjectGeniusToKb } from './kb-indexer'
 import { fetchAndParseGeniusReport } from './report-parser'
+import type { GeniusSyncFieldKey } from './sync-diff'
 
 export interface GeniusMatchCandidate {
   service: GeniusServiceSummary
@@ -47,6 +49,11 @@ export interface ParsedMinimalInput {
   query: string
 }
 
+export interface GeniusSyncApplyOptions {
+  /** 指定允许写入/覆盖的字段列表；未传入时采用默认保守策略（仅回填空字段 + 自动向前推进阶段） */
+  applyFields?: GeniusSyncFieldKey[]
+}
+
 export interface GeniusSyncStats {
   milestonesAdded: number
   deliverablesAdded: number
@@ -54,6 +61,7 @@ export interface GeniusSyncStats {
   reportsParsed: number
   jobsLinked?: number
   stageAdvancedTo: string | null
+  fieldsUpdated?: string[]
 }
 
 const GENERIC_TOKENS = new Set([
@@ -380,6 +388,7 @@ export async function syncBoundGeniusExperimentProject(
   projectId: string,
   creds: GeniusConnConfig,
   experimentProjectId: string,
+  applyOpts?: GeniusSyncApplyOptions,
 ): Promise<{ project: Awaited<ReturnType<typeof getProjectDetail>>; stats: GeniusSyncStats }> {
   const existing = await getProjectDetail(projectId)
   if (!existing) throw new Error('目标项目不存在')
@@ -447,15 +456,18 @@ export async function syncBoundGeniusExperimentProject(
     reportsParsed += r.reportsParsed
   }
 
+  const explicitFields = applyOpts?.applyFields ? new Set<GeniusSyncFieldKey>(applyOpts.applyFields) : null
   const curProg = STAGE_MAP[existing.stage]?.progress ?? 0
   const nextProg = STAGE_MAP[epBundle.suggestedStage]?.progress ?? 0
-  const shouldAdvanceStage = nextProg > curProg && existing.stage !== 'paused' && existing.stage !== 'delivered'
-  const deltaChanges = milestonesAdded + deliverablesAdded + constructsAdded + (shouldAdvanceStage ? 1 : 0)
+  const defaultAdvanceStage = nextProg > curProg && existing.stage !== 'paused' && existing.stage !== 'delivered'
+  const shouldAdvanceStage = explicitFields
+    ? explicitFields.has('stage') && Boolean(epBundle.suggestedStage) && epBundle.suggestedStage !== existing.stage
+    : defaultAdvanceStage
 
   const firstOrderId = epBundle.linkedServices.find(s => s.orderId)?.orderId || existing.geniusOrderId || null
-  const nextOwner = existing.owner || epBundle.scientistNames[0] || epBundle.creatorName || null
-  const nextClientOrg = existing.clientOrg || epBundle.customerOrg || (epBundle.businessType === 'self_developed' ? '内部自研' : null)
-  const nextClientContact = existing.clientContact || epBundle.customerName || null
+  const remoteOwner = epBundle.scientistNames[0] || epBundle.creatorName || null
+  const remoteClientOrg = epBundle.customerOrg || (epBundle.businessType === 'self_developed' ? '内部自研' : null)
+  const remoteClientContact = epBundle.customerName || null
 
   const servicesMeta: ProjectGeniusServiceMeta[] = epBundle.serviceBundles.map(sb => ({
     serviceId: sb.serviceId,
@@ -495,6 +507,34 @@ export async function syncBoundGeniusExperimentProject(
   const autoStartDate = allEpNodes.map(n => n.plannedStartDate).filter(Boolean).sort()[0] || epBundle.startDate || null
   const autoDueDate = allEpNodes.map(n => n.plannedDueDate).filter(Boolean).sort().reverse()[0] || epBundle.endDate || null
 
+  const fieldsUpdated: string[] = []
+  const fieldPatch: Record<string, unknown> = {}
+  const applyText = (
+    key: Exclude<GeniusSyncFieldKey, 'stage'>,
+    label: string,
+    localVal: string | null | undefined,
+    remoteVal: string | null | undefined,
+  ) => {
+    const r = (remoteVal ?? '').trim()
+    const l = (localVal ?? '').trim()
+    if (!r || r === l) return
+    if (explicitFields ? explicitFields.has(key) : !l) {
+      fieldPatch[key] = r
+      fieldsUpdated.push(label)
+    }
+  }
+  applyText('startDate', '开始日期', existing.startDate, autoStartDate)
+  applyText('dueDate', '计划交付日', existing.dueDate, autoDueDate)
+  applyText('owner', '负责人', existing.owner, remoteOwner)
+  applyText('clientOrg', '客户单位', existing.clientOrg, remoteClientOrg)
+  applyText('clientContact', '客户联系人', existing.clientContact, remoteClientContact)
+  if (shouldAdvanceStage) {
+    fieldPatch.stage = epBundle.suggestedStage
+    fieldsUpdated.push('项目阶段')
+  }
+
+  const deltaChanges = milestonesAdded + deliverablesAdded + constructsAdded + (fieldsUpdated.length > 0 ? 1 : 0)
+
   await db.project.update({
     where: { id: projectId },
     data: {
@@ -504,12 +544,7 @@ export async function syncBoundGeniusExperimentProject(
       geniusMetaJson: JSON.stringify(geniusMeta),
       geniusLastSyncedAt: new Date(),
       targetIdsJson: JSON.stringify([...mergedTargetIds]),
-      ...(autoStartDate && !existing.startDate ? { startDate: autoStartDate } : {}),
-      ...(autoDueDate && !existing.dueDate ? { dueDate: autoDueDate } : {}),
-      ...(nextOwner && !existing.owner ? { owner: nextOwner } : {}),
-      ...(nextClientOrg && !existing.clientOrg ? { clientOrg: nextClientOrg } : {}),
-      ...(nextClientContact && !existing.clientContact ? { clientContact: nextClientContact } : {}),
-      ...(shouldAdvanceStage ? { stage: epBundle.suggestedStage } : {}),
+      ...fieldPatch,
       ...(deltaChanges > 0 ? { unreadChanges: { increment: deltaChanges } } : {}),
     },
   })
@@ -521,12 +556,13 @@ export async function syncBoundGeniusExperimentProject(
     data: {
       projectId,
       action: 'genius_synced',
-      detail: `Genius 研发项目（${epBundle.code}）全量同步完成：+${constructsAdded} 个靶点构建体、+${milestonesAdded} 条动态、+${deliverablesAdded} 份交付物${jobsLinked > 0 ? `、自动关联 ${jobsLinked} 份本地评估报告` : ''}（覆盖 ${epBundle.serviceBundles.length} 个关联实验）${shouldAdvanceStage ? `，阶段推进至「${STAGE_MAP[epBundle.suggestedStage]?.label}」` : ''}`,
+      detail: `Genius 研发项目（${epBundle.code}）全量同步完成：+${constructsAdded} 个靶点构建体、+${milestonesAdded} 条动态、+${deliverablesAdded} 份交付物${jobsLinked > 0 ? `、自动关联 ${jobsLinked} 份本地评估报告` : ''}（覆盖 ${epBundle.serviceBundles.length} 个关联实验）${fieldsUpdated.length > 0 ? `，更新字段：${fieldsUpdated.join('、')}` : ''}`,
       actor: 'Genius 同步',
     },
   })
 
   await syncProjectToKb(projectId)
+  await indexProjectGeniusToKb(projectId, { includeCachedFiles: true, fetchRemoteReports: false }).catch(() => undefined)
   const project = await getProjectDetail(projectId)
   return {
     project,
@@ -537,6 +573,7 @@ export async function syncBoundGeniusExperimentProject(
       reportsParsed,
       jobsLinked,
       stageAdvancedTo: shouldAdvanceStage ? epBundle.suggestedStage : null,
+      fieldsUpdated,
     },
   }
 }
@@ -555,6 +592,7 @@ export async function syncBoundGeniusService(
     owner?: string
     status?: string
   },
+  applyOpts?: GeniusSyncApplyOptions,
 ): Promise<{ project: Awaited<ReturnType<typeof getProjectDetail>>; stats: GeniusSyncStats }> {
   const existing = await getProjectDetail(projectId)
   if (!existing) throw new Error('目标项目不存在')
@@ -564,7 +602,7 @@ export async function syncBoundGeniusService(
 
   // 若绑定的是 Genius 研发项目（ep:<id>），走研发项目全量同步链
   if (rawServiceId.startsWith('ep:')) {
-    return syncBoundGeniusExperimentProject(projectId, creds, rawServiceId.slice(3))
+    return syncBoundGeniusExperimentProject(projectId, creds, rawServiceId.slice(3), applyOpts)
   }
 
   const serviceId = rawServiceId
@@ -589,10 +627,13 @@ export async function syncBoundGeniusService(
 
   const merged = await mergeServiceBundleIntoProject(projectId, creds, bundle, state)
 
+  const explicitFields = applyOpts?.applyFields ? new Set<GeniusSyncFieldKey>(applyOpts.applyFields) : null
   const curProg = STAGE_MAP[existing.stage]?.progress ?? 0
   const nextProg = STAGE_MAP[bundle.suggestedStage]?.progress ?? 0
-  const shouldAdvanceStage = nextProg > curProg && existing.stage !== 'paused' && existing.stage !== 'delivered'
-  const deltaChanges = merged.milestonesAdded + merged.deliverablesAdded + merged.constructsAdded + (shouldAdvanceStage ? 1 : 0)
+  const defaultAdvanceStage = nextProg > curProg && existing.stage !== 'paused' && existing.stage !== 'delivered'
+  const shouldAdvanceStage = explicitFields
+    ? explicitFields.has('stage') && Boolean(bundle.suggestedStage) && bundle.suggestedStage !== existing.stage
+    : defaultAdvanceStage
 
   const curMeta = existing.geniusMeta ?? {}
   const prevServices = Array.isArray(curMeta.services) ? curMeta.services : []
@@ -630,6 +671,34 @@ export async function syncBoundGeniusService(
   const svcAutoStart = bundle.nodes.map(n => n.plannedStartDate).filter(Boolean).sort()[0] || bundle.contract?.signDateStart || null
   const svcAutoDue = bundle.nodes.map(n => n.plannedDueDate).filter(Boolean).sort().reverse()[0] || null
 
+  const fieldsUpdated: string[] = []
+  const fieldPatch: Record<string, unknown> = {}
+  const applyText = (
+    key: Exclude<GeniusSyncFieldKey, 'stage'>,
+    label: string,
+    localVal: string | null | undefined,
+    remoteVal: string | null | undefined,
+  ) => {
+    const r = (remoteVal ?? '').trim()
+    const l = (localVal ?? '').trim()
+    if (!r || r === l) return
+    if (explicitFields ? explicitFields.has(key) : !l) {
+      fieldPatch[key] = r
+      fieldsUpdated.push(label)
+    }
+  }
+  applyText('startDate', '开始日期', existing.startDate, svcAutoStart)
+  applyText('dueDate', '计划交付日', existing.dueDate, svcAutoDue)
+  applyText('clientOrg', '客户单位', existing.clientOrg, bundle.customer)
+  applyText('clientContact', '客户联系人', existing.clientContact, bundle.contactName)
+  applyText('owner', '负责人', existing.owner, bundle.owner)
+  if (shouldAdvanceStage) {
+    fieldPatch.stage = bundle.suggestedStage
+    fieldsUpdated.push('项目阶段')
+  }
+
+  const deltaChanges = merged.milestonesAdded + merged.deliverablesAdded + merged.constructsAdded + (fieldsUpdated.length > 0 ? 1 : 0)
+
   await db.project.update({
     where: { id: projectId },
     data: {
@@ -638,12 +707,7 @@ export async function syncBoundGeniusService(
       geniusCode: override?.code || bundle.code || existing.geniusCode || null,
       geniusMetaJson: JSON.stringify(nextMeta),
       geniusLastSyncedAt: new Date(),
-      ...(svcAutoStart && !existing.startDate ? { startDate: svcAutoStart } : {}),
-      ...(svcAutoDue && !existing.dueDate ? { dueDate: svcAutoDue } : {}),
-      ...(!existing.clientOrg && bundle.customer ? { clientOrg: bundle.customer } : {}),
-      ...(!existing.clientContact && bundle.contactName ? { clientContact: bundle.contactName } : {}),
-      ...(!existing.owner && bundle.owner ? { owner: bundle.owner } : {}),
-      ...(shouldAdvanceStage ? { stage: bundle.suggestedStage } : {}),
+      ...fieldPatch,
       ...(deltaChanges > 0 ? { unreadChanges: { increment: deltaChanges } } : {}),
     },
   })
@@ -654,12 +718,13 @@ export async function syncBoundGeniusService(
     data: {
       projectId,
       action: 'genius_synced',
-      detail: `Genius LIMS（${override?.code || bundle.code}）增量同步完成：+${merged.constructsAdded} 个样品/构建体、+${merged.milestonesAdded} 条动态、+${merged.deliverablesAdded} 份交付物${jobsLinked > 0 ? `、自动关联 ${jobsLinked} 份本地评估报告` : ''}${merged.reportsParsed > 0 ? `（深度解析 ${merged.reportsParsed} 份报告参数）` : ''}${shouldAdvanceStage ? `，阶段自动推进至「${STAGE_MAP[bundle.suggestedStage]?.label}」` : ''}`,
+      detail: `Genius LIMS（${override?.code || bundle.code}）增量同步完成：+${merged.constructsAdded} 个样品/构建体、+${merged.milestonesAdded} 条动态、+${merged.deliverablesAdded} 份交付物${jobsLinked > 0 ? `、自动关联 ${jobsLinked} 份本地评估报告` : ''}${merged.reportsParsed > 0 ? `（深度解析 ${merged.reportsParsed} 份报告参数）` : ''}${fieldsUpdated.length > 0 ? `，更新字段：${fieldsUpdated.join('、')}` : ''}`,
       actor: 'Genius 同步',
     },
   })
 
   await syncProjectToKb(projectId)
+  await indexProjectGeniusToKb(projectId, { includeCachedFiles: true, fetchRemoteReports: false }).catch(() => undefined)
   const project = await getProjectDetail(projectId)
 
   return {
@@ -668,6 +733,7 @@ export async function syncBoundGeniusService(
       ...merged,
       jobsLinked,
       stageAdvancedTo: shouldAdvanceStage ? bundle.suggestedStage : null,
+      fieldsUpdated,
     },
   }
 }
