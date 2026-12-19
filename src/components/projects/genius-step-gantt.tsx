@@ -243,37 +243,72 @@ export function GeniusStepGantt({
               </div>
 
               <div className="relative h-9">
-                {/* 仅存在未完成步骤时显示今日红线 */}
+                {/* 仅存在未完成步骤时显示今日红线（置于底层不遮挡文字） */}
                 {showTodayLine && (
-                  <div style={{ left: `${todayPct}%` }} className="pointer-events-none absolute inset-y-0 z-10 w-px bg-red-500/70" />
+                  <div style={{ left: `${todayPct}%` }} className="pointer-events-none absolute inset-y-0 z-0 w-px bg-red-500/55" />
                 )}
 
-                {/* 上轨：预期周期条 */}
-                <div
-                  style={{ left: `${pLeft}%`, width: `${pWidth}%` }}
-                  title={`预期周期：${n.plannedStartDate} ~ ${n.plannedDueDate}\n${n.cycleDescription || ''}`}
-                  className="absolute top-1 flex h-3 items-center overflow-hidden rounded-xs border border-blue-500/40 bg-blue-500/20 px-1 text-[9px] text-blue-700 dark:text-blue-300"
-                >
-                  <span className="truncate">预期 {n.plannedDueDate?.slice(5)}</span>
-                </div>
+                {/* 上轨：预期周期条（窄条时标签外置右侧，避免截断成单字） */}
+                {(() => {
+                  const pLabel = `预期 ${n.plannedDueDate?.slice(5)}`
+                  const pOutside = pWidth < 13
+                  const pShowRight = pLeft + pWidth < 84
+                  return (
+                    <>
+                      <div
+                        style={{ left: `${pLeft}%`, width: `${pWidth}%` }}
+                        title={`预期周期：${n.plannedStartDate} ~ ${n.plannedDueDate}\n${n.cycleDescription || ''}`}
+                        className="absolute top-1 z-10 flex h-3 items-center overflow-hidden rounded-xs border border-blue-500/40 bg-blue-500/20 px-1 text-[9px] text-blue-700 dark:text-blue-300"
+                      >
+                        {!pOutside && <span className="truncate">{pLabel}</span>}
+                      </div>
+                      {pOutside && (
+                        <span
+                          style={pShowRight ? { left: `calc(${pLeft + pWidth}% + 4px)` } : { right: `calc(${100 - pLeft}% + 4px)` }}
+                          className="pointer-events-none absolute top-0.5 z-20 whitespace-nowrap rounded bg-card/85 px-0.5 text-[9px] text-blue-700 dark:text-blue-300"
+                        >
+                          {pLabel}
+                        </span>
+                      )}
+                    </>
+                  )
+                })()}
 
-                {/* 下轨：实际进度/交付条 */}
-                {aWidth > 0 && (
-                  <div
-                    style={{ left: `${aLeft}%`, width: `${aWidth}%` }}
-                    title={`实际区间：${n.actualStartDate || n.plannedStartDate} ~ ${n.actualDeliveredDate || '进行中'}`}
-                    className={cn(
-                      'absolute bottom-1 flex h-3 items-center overflow-hidden rounded-xs px-1 text-[9px] font-medium text-white',
-                      isDone
-                        ? isDelayed ? 'bg-rose-500/85' : 'bg-emerald-500/85'
-                        : 'bg-primary/80',
-                    )}
-                  >
-                    <span className="truncate">
-                      {n.actualDeliveredDate ? `实际 ${n.actualDeliveredDate.slice(5)}` : '进行中'}
-                    </span>
-                  </div>
-                )}
+                {/* 下轨：实际进度/交付条（窄条时标签外置右侧） */}
+                {aWidth > 0 && (() => {
+                  const aLabel = n.actualDeliveredDate ? `实际 ${n.actualDeliveredDate.slice(5)}` : '进行中'
+                  const aOutside = aWidth < 13
+                  const aShowRight = aLeft + aWidth < 84
+                  return (
+                    <>
+                      <div
+                        style={{ left: `${aLeft}%`, width: `${aWidth}%` }}
+                        title={`实际区间：${n.actualStartDate || n.plannedStartDate} ~ ${n.actualDeliveredDate || '进行中'}`}
+                        className={cn(
+                          'absolute bottom-1 z-10 flex h-3 items-center overflow-hidden rounded-xs px-1 text-[9px] font-medium text-white',
+                          isDone
+                            ? isDelayed ? 'bg-rose-500/85' : 'bg-emerald-500/85'
+                            : 'bg-primary/80',
+                        )}
+                      >
+                        {!aOutside && <span className="truncate">{aLabel}</span>}
+                      </div>
+                      {aOutside && (
+                        <span
+                          style={aShowRight ? { left: `calc(${aLeft + aWidth}% + 4px)` } : { right: `calc(${100 - aLeft}% + 4px)` }}
+                          className={cn(
+                            'pointer-events-none absolute bottom-0.5 z-20 whitespace-nowrap rounded bg-card/85 px-0.5 text-[9px] font-medium',
+                            isDone
+                              ? isDelayed ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-primary',
+                          )}
+                        >
+                          {aLabel}
+                        </span>
+                      )}
+                    </>
+                  )
+                })()}
               </div>
             </div>
           )

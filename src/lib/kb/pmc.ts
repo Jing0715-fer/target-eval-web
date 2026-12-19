@@ -257,7 +257,7 @@ export async function resolvePmcidsFromPmids(pmids: string[]): Promise<Map<strin
 }
 
 /** 双源抓取单篇 PMC 全文 JATS XML：优先 Europe PMC，失败回退 NCBI PMC */
-async function fetchPmcFullTextXml(pmcid: string): Promise<{
+export async function fetchPmcFullTextXml(pmcid: string): Promise<{
   xml: string | null
   source?: 'europepmc' | 'ncbi_pmc'
   notFound?: boolean

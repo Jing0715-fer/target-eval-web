@@ -361,7 +361,7 @@ export default function Home() {
 
                   {/* 工作台双栏：左 = 评估表单；右 = 管线导引 + 历史记录（v1.3：历史放在 workflow 下面）
                       v2.4 宽屏：xl 起 7/5 比例（表单更饱满 + 最近评估列表更宽敞）；双栏铺满视口剩余高度 */}
-                  <div className="mt-4 grid flex-1 grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
+                  <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
                     <div className="lg:col-span-8 xl:col-span-7">
                       <InputPanel
                         submitting={flow.submitting || ht.starting}
@@ -384,7 +384,7 @@ export default function Home() {
                       {/* 最近评估（常驻右栏，workflow 下方；内部滚动；宽屏放开高度上限充分利用纵向空间）
                           v2.87：高度上限放开从 xl 提前到 lg — lg 档 max-h-400 与左栏拉伸高度
                           不匹配，卡底到栏底留出 ~100px 空洞（右侧排版被扰乱）；lg 起即随栏伸展填满 */}
-                      <div className="studio-card flex max-h-[400px] min-h-[220px] flex-col overflow-hidden rounded-xl border border-border bg-card lg:max-h-none lg:flex-1">
+                      <div className="studio-card flex max-h-[460px] flex-col overflow-hidden rounded-xl border border-border bg-card">
                         <RecentEvaluations
                           refreshKey={historyKey}
                           onOpenJob={openHistoryJob}

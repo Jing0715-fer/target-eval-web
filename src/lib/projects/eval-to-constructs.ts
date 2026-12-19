@@ -10,8 +10,26 @@
  */
 import { db } from '@/lib/db'
 import type { AfDomainRange, UniprotFeature } from '@/lib/eval/types'
-import { addProjectConstruct, getProjectDetail, syncProjectToKb } from './service'
+import {
+  extractLiteratureProtocols,
+  summarizeAutoVectorDesign,
+  type AutoVectorDesignSummary,
+  type LiteraturePurificationProtocol,
+} from '@/lib/eval/literature-protocol'
+import { addProjectConstruct, addProjectMilestone, getProjectDetail, syncProjectToKb } from './service'
 import { getTargetExperienceCalibration } from './retrospective'
+
+export interface ConstructPurificationRecipe {
+  sourcePmid?: string
+  sourceTitle?: string
+  cleavageSite?: string
+  lysisBuffer?: string
+  detergent?: string
+  affinityStep?: string
+  polishingSteps?: string
+  finalConcentration?: string
+  methodExcerpt?: string
+}
 
 export interface ProposedConstructItem {
   key: string
@@ -24,8 +42,9 @@ export interface ProposedConstructItem {
   host: string
   sequence?: string
   rationale: string
-  category: 'full_length' | 'tm_boundary' | 'domain' | 'pdb_validated'
+  category: 'literature_method' | 'full_length' | 'tm_boundary' | 'domain' | 'pdb_validated'
   alreadyExists: boolean
+  purification?: ConstructPurificationRecipe
 }
 
 export interface EvalConstructMatrixPreview {
@@ -41,6 +60,8 @@ export interface EvalConstructMatrixPreview {
   preferredHost: string
   backupHost: string
   hostReason: string
+  autoVectorSummary?: AutoVectorDesignSummary
+  literatureProtocols?: LiteraturePurificationProtocol[]
   proposals: ProposedConstructItem[]
 }
 
@@ -427,17 +448,73 @@ export async function buildEvalConstructMatrix(
     })
   }
 
+  // 5.5 文献 Methods 实测蛋白纯化与载体方案（支持人工勾选与按实际微调）
+  const literatureProtocols = await extractLiteratureProtocols({
+    targetId,
+    maxProtocols: 5,
+    maxLiveFetch: 3,
+    timeoutMs: 8_000,
+  }).catch(() => [])
+
+  const autoVectorSummary = summarizeAutoVectorDesign(literatureProtocols, {
+    isMembrane,
+    fallbackHost: preferredHost,
+  })
+
+  for (const proto of literatureProtocols.slice(0, 4)) {
+    const litHost = proto.host ? (normalizeHostLabel(proto.host) || proto.host) : preferredHost
+    const litPreset = hostToPreset(litHost, Boolean(proto.detergent) || isMembrane)
+    const rangeStr = proto.constructRange || (signalEnd && seqLen ? `${signalEnd + 1}-${seqLen}` : seqLen ? `1-${seqLen}` : 'FL')
+    const parsedLitRange = proto.constructRange ? parsePdbChainRange(proto.constructRange) : null
+    const tagWithCleavage = [proto.tags || litPreset.tag, proto.cleavageSite].filter(Boolean).join(' / ')
+    pushProposal({
+      name: `${shortPrefix}_PMID_${proto.pmid}`,
+      targetId,
+      range: rangeStr,
+      mutation: proto.mutations,
+      vector: proto.vector || litPreset.vector,
+      tag: tagWithCleavage || litPreset.tag,
+      host: litHost,
+      sequence: parsedLitRange ? sliceSeq(sequence, parsedLitRange.start, parsedLitRange.end) : undefined,
+      rationale: `文献 Methods 方案（PMID ${proto.pmid}${proto.year ? `, ${proto.year}` : ''}）：${[
+        proto.host ? `宿主 ${proto.host}` : null,
+        proto.vector ? `载体 ${proto.vector}` : null,
+        proto.detergent ? `去垢剂 ${proto.detergent}` : null,
+        proto.affinityStep,
+        proto.secColumn ? `SEC ${proto.secColumn}` : null,
+      ].filter(Boolean).join(' · ')}`,
+      category: 'literature_method',
+      purification: {
+        sourcePmid: proto.pmid,
+        sourceTitle: proto.title,
+        cleavageSite: proto.cleavageSite,
+        lysisBuffer: proto.lysisBuffer,
+        detergent: proto.detergent,
+        affinityStep: proto.affinityStep,
+        polishingSteps: proto.polishingSteps,
+        finalConcentration: proto.finalConcentration,
+        methodExcerpt: proto.methodExcerpt,
+      },
+    })
+  }
+
   // 兜底：若无任何序列长度/域信息，至少生成一个基于首选宿主的初始表达构建体
   if (proposals.length === 0) {
     pushProposal({
       name: `${shortPrefix}_Initial`,
       targetId,
       range: 'FL',
-      vector: primaryPreset.vector,
-      tag: primaryPreset.tag,
-      host: primaryPreset.host,
-      rationale: `基于评估报告推荐表达宿主（${primaryPreset.host}）生成的初始筛选构建体`,
+      vector: autoVectorSummary.recommendedVector || primaryPreset.vector,
+      tag: [autoVectorSummary.recommendedTag || primaryPreset.tag, autoVectorSummary.recommendedCleavage].filter(Boolean).join(' / '),
+      host: autoVectorSummary.recommendedHost || primaryPreset.host,
+      rationale: `基于评估报告与自动载体设计总结（${autoVectorSummary.recommendedHost} + ${autoVectorSummary.recommendedVector}）生成的初始筛选构建体`,
       category: 'full_length',
+      purification: {
+        cleavageSite: autoVectorSummary.recommendedCleavage,
+        detergent: autoVectorSummary.recommendedDetergent,
+        affinityStep: autoVectorSummary.recommendedAffinity,
+        polishingSteps: autoVectorSummary.recommendedPolishing,
+      },
     })
   }
 
@@ -454,11 +531,13 @@ export async function buildEvalConstructMatrix(
     preferredHost,
     backupHost,
     hostReason,
+    autoVectorSummary,
+    literatureProtocols,
     proposals,
   }
 }
 
-/** 批量将选中的评估推荐构建体写入项目 ProjectConstruct 并同步知识库 */
+/** 批量将选中的（可经人工微调的）评估/文献构建体与纯化方案写入项目并同步知识库 */
 export async function applyEvalConstructMatrix(
   projectId: string,
   items: Array<{
@@ -471,8 +550,10 @@ export async function applyEvalConstructMatrix(
     host?: string
     sequence?: string
     rationale?: string
+    purification?: ConstructPurificationRecipe
   }>,
-): Promise<{ createdCount: number; skippedCount: number }> {
+  opts?: { savePurificationPlan?: boolean },
+): Promise<{ createdCount: number; skippedCount: number; milestoneCreated: boolean }> {
   const project = await getProjectDetail(projectId)
   if (!project) throw new Error('项目不存在')
 
@@ -482,12 +563,40 @@ export async function applyEvalConstructMatrix(
 
   let createdCount = 0
   let skippedCount = 0
+  const protocolSummaries: string[] = []
+  let firstBuffer = ''
+  let firstDetergent = ''
+
   for (const item of items) {
     const key = `${item.name.trim().toLowerCase()}|${(item.range ?? '').trim()}`
     if (!item.name.trim() || existingKeys.has(key)) {
       skippedCount++
       continue
     }
+    const p = item.purification
+    const purifLines = p
+      ? [
+          p.sourcePmid ? `参考来源：PMID ${p.sourcePmid}` : null,
+          p.cleavageSite ? `酶切位点：${p.cleavageSite}` : null,
+          p.lysisBuffer ? `裂解/缓冲液：${p.lysisBuffer}` : null,
+          p.detergent ? `去垢剂：${p.detergent}` : null,
+          p.affinityStep ? `亲和纯化：${p.affinityStep}` : null,
+          p.polishingSteps ? `抛光/SEC：${p.polishingSteps}` : null,
+          p.finalConcentration ? `目标终浓度：${p.finalConcentration}` : null,
+        ].filter(Boolean)
+      : []
+
+    if (p?.lysisBuffer && !firstBuffer) firstBuffer = p.lysisBuffer
+    if (p?.detergent && !firstDetergent) firstDetergent = p.detergent
+    if (purifLines.length > 0) {
+      protocolSummaries.push(`【${item.name.trim()}（${item.host || '未定宿主'} / ${item.vector || '未定载体'} / ${item.tag || '未定标签'}）】\n${purifLines.map(l => `- ${l}`).join('\n')}`)
+    }
+
+    const noteParts = [
+      item.rationale ? `[TargetEval 方案选型] ${item.rationale}` : '[TargetEval 方案选型]',
+      purifLines.length > 0 ? `纯化方案：${purifLines.join('；')}` : null,
+    ].filter(Boolean)
+
     await addProjectConstruct(projectId, {
       name: item.name.trim(),
       targetId: item.targetId || undefined,
@@ -498,23 +607,39 @@ export async function applyEvalConstructMatrix(
       host: item.host || undefined,
       status: 'designing',
       sequence: item.sequence || undefined,
-      notes: item.rationale ? `[TargetEval 自动预填] ${item.rationale}` : '[TargetEval 自动预填]',
+      notes: noteParts.join('\n'),
     })
     existingKeys.add(key)
     createdCount++
   }
 
-  if (createdCount > 0) {
+  let milestoneCreated = false
+  if (opts?.savePurificationPlan !== false && protocolSummaries.length > 0) {
+    await addProjectMilestone(projectId, {
+      stage: 'purification',
+      title: `选定蛋白表达纯化方案（基于文献 Methods 微调 · ${protocolSummaries.length} 套）`,
+      status: 'in_progress',
+      params: {
+        ...(firstBuffer ? { buffer: firstBuffer.slice(0, 180) } : {}),
+        ...(firstDetergent ? { detergent: firstDetergent.slice(0, 120) } : {}),
+      },
+      notes: protocolSummaries.join('\n\n'),
+      recordedAt: new Date().toISOString().slice(0, 10),
+    })
+    milestoneCreated = true
+  }
+
+  if (createdCount > 0 || milestoneCreated) {
     await db.projectActivity.create({
       data: {
         projectId,
         action: 'eval_constructs_generated',
-        detail: `从靶点评估结果一键预填 ${createdCount} 个初始构建体矩阵并同步知识库`,
+        detail: `从靶点评估与文献 Methods 方案选型写入 ${createdCount} 个构建体${milestoneCreated ? '并生成初始纯化方案记录' : ''}，已同步知识库`,
         actor: 'TargetEval 评估闭环',
       },
     })
     await syncProjectToKb(projectId).catch(() => undefined)
   }
 
-  return { createdCount, skippedCount }
+  return { createdCount, skippedCount, milestoneCreated }
 }

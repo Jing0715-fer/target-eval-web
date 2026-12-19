@@ -18,7 +18,7 @@ export function ProjectKanbanView({
   onSelect: (id: string) => void
 }) {
   return (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-4">
       {KANBAN_GROUPS.map(grp => {
         const items = projects.filter(p => (grp.stages as readonly string[]).includes(p.stage))
         return (
@@ -40,25 +40,27 @@ export function ProjectKanbanView({
                     onClick={() => onSelect(p.id)}
                     className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-3 text-left transition hover:border-primary/40 hover:shadow-sm"
                   >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[10.5px] font-semibold text-primary">{p.geniusCode || p.code}</span>
-                      {p.priority === 'high' && (
-                        <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-600 dark:text-rose-300">
-                          高优先
-                        </span>
-                      )}
-                      {p.geniusServiceId && (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300" title={`已对接 Genius: ${p.geniusCode || p.geniusServiceId}`}>
-                          Genius
-                        </span>
-                      )}
-                      {(p.unreadChanges ?? 0) > 0 && (
-                        <span className="inline-flex items-center gap-0.5 rounded bg-rose-500 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-white" title="Genius 自动同步发现新动态或报告">
-                          <Bell className="size-2.5" />+{p.unreadChanges}
-                        </span>
-                      )}
-                      <span className={cn('ml-auto rounded border px-1.5 py-0.5 text-[10px] font-medium', STAGE_BADGE[p.stage] ?? 'border-border')}>
-                        {STAGE_MAP[p.stage]?.label ?? p.stage}
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+                        <span className="truncate font-mono text-[10.5px] font-semibold text-primary" title={p.geniusCode || p.code}>{p.geniusCode || p.code}</span>
+                        {p.priority === 'high' && (
+                          <span className="shrink-0 whitespace-nowrap rounded bg-rose-500/15 px-1 py-0.5 text-[9.5px] font-semibold text-rose-600 dark:text-rose-300">
+                            高优
+                          </span>
+                        )}
+                        {p.geniusServiceId && (
+                          <span className="shrink-0 whitespace-nowrap rounded bg-emerald-500/15 px-1 py-0.5 font-mono text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300" title={`已对接 Genius: ${p.geniusCode || p.geniusServiceId}`}>
+                            G
+                          </span>
+                        )}
+                        {(p.unreadChanges ?? 0) > 0 && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-rose-500 px-1 py-0.5 font-mono text-[9.5px] font-semibold text-white" title="Genius 自动同步发现新动态或报告">
+                            <Bell className="size-2.5" />+{p.unreadChanges}
+                          </span>
+                        )}
+                      </div>
+                      <span className={cn('shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium', STAGE_BADGE[p.stage] ?? 'border-border')}>
+                        {STAGE_MAP[p.stage]?.short ?? STAGE_MAP[p.stage]?.label ?? p.stage}
                       </span>
                     </div>
                     <div className="line-clamp-2 text-xs font-semibold text-foreground">{p.name}</div>

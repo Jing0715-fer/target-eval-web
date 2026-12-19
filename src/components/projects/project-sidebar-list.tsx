@@ -31,18 +31,18 @@ export function ProjectSidebarList({
               )}
             >
               <div className="flex items-center gap-1.5">
-                <span className="font-mono text-[10.5px] font-semibold text-primary">{p.geniusCode || p.code}</span>
+                <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] font-semibold text-primary">{p.geniusCode || p.code}</span>
                 {p.priority === 'high' && (
-                  <span className="rounded bg-rose-500/15 px-1 py-0.5 text-[9.5px] font-semibold text-rose-600 dark:text-rose-300">高</span>
+                  <span className="shrink-0 rounded bg-rose-500/15 px-1 py-0.5 text-[9.5px] font-semibold text-rose-600 dark:text-rose-300">高</span>
                 )}
                 {p.geniusServiceId && (
-                  <span className="rounded bg-emerald-500/15 px-1 py-0.5 font-mono text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300">G</span>
+                  <span className="shrink-0 rounded bg-emerald-500/15 px-1 py-0.5 font-mono text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300">G</span>
                 )}
                 {(p.unreadChanges ?? 0) > 0 && (
-                  <span className="rounded bg-rose-500 px-1 py-0.5 font-mono text-[9.5px] font-semibold text-white">+{p.unreadChanges}</span>
+                  <span className="shrink-0 rounded bg-rose-500 px-1 py-0.5 font-mono text-[9.5px] font-semibold text-white">+{p.unreadChanges}</span>
                 )}
-                <span className="truncate text-xs font-semibold">{p.name}</span>
-                <span className={cn('ml-auto shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium', STAGE_BADGE[p.stage] ?? 'border-border')}>
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold">{p.name}</span>
+                <span className={cn('ml-auto shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium', STAGE_BADGE[p.stage] ?? 'border-border')}>
                   {STAGE_MAP[p.stage]?.short ?? p.stage}
                 </span>
               </div>

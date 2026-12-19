@@ -4,17 +4,22 @@ import { useState } from 'react'
 import Link from 'next/link'
 import {
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   FlaskConical,
   Layers,
   Link2,
   LoaderCircle,
   Play,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react'
 import type { MilestoneParams } from '@/lib/projects/constants'
-import type { EvalConstructMatrixPreview } from '@/lib/projects/eval-to-constructs'
+import type {
+  EvalConstructMatrixPreview,
+  ProposedConstructItem,
+} from '@/lib/projects/eval-to-constructs'
 import { cn } from '@/lib/utils'
 
 export interface LinkedJobSummary {
@@ -43,6 +48,7 @@ export interface ConstructLite {
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
+  literature_method: '文献 Method',
   full_length: '全长/ΔSP',
   tm_boundary: '跨膜边界',
   domain: '结构域截短',
@@ -68,6 +74,10 @@ export function EvalVsActualCard({
   const [err, setErr] = useState<string | null>(null)
   const [matrixPreview, setMatrixPreview] = useState<EvalConstructMatrixPreview | null>(null)
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
+  const [drafts, setDrafts] = useState<Record<string, ProposedConstructItem>>({})
+  const [tweakedKeys, setTweakedKeys] = useState<Set<string>>(new Set())
+  const [editingKey, setEditingKey] = useState<string | null>(null)
+  const [savePurificationPlan, setSavePurificationPlan] = useState(true)
 
   const bestJob = linkedJobs.find(j => j.status === 'done') ?? linkedJobs[0] ?? null
   const canGenerateMatrix = Boolean(bestJob || targetIds.length > 0 || constructs.some(c => c.targetId))
@@ -139,6 +149,9 @@ export function EvalVsActualCard({
       const p = res.preview as EvalConstructMatrixPreview
       setMatrixPreview(p)
       setSelectedKeys(new Set(p.proposals.filter(x => !x.alreadyExists).map(x => x.key)))
+      setDrafts(Object.fromEntries(p.proposals.map(x => [x.key, { ...x, purification: x.purification ? { ...x.purification } : undefined }])))
+      setTweakedKeys(new Set())
+      setEditingKey(null)
     } catch {
       setErr('请求构建体矩阵预览失败')
     } finally {
@@ -146,24 +159,54 @@ export function EvalVsActualCard({
     }
   }
 
+  function updateDraft(key: string, patch: Partial<ProposedConstructItem>) {
+    setDrafts(prev => {
+      const cur = prev[key]
+      if (!cur) return prev
+      return { ...prev, [key]: { ...cur, ...patch } }
+    })
+    setTweakedKeys(prev => new Set(prev).add(key))
+  }
+
+  function updateDraftPurification(key: string, patch: Partial<NonNullable<ProposedConstructItem['purification']>>) {
+    setDrafts(prev => {
+      const cur = prev[key]
+      if (!cur) return prev
+      return {
+        ...prev,
+        [key]: {
+          ...cur,
+          purification: { ...(cur.purification ?? {}), ...patch },
+        },
+      }
+    })
+    setTweakedKeys(prev => new Set(prev).add(key))
+  }
+
   async function handleApplyMatrix() {
     if (busy || !matrixPreview || selectedKeys.size === 0) return
     setBusy('matrix_apply')
     setErr(null)
     try {
+      const customItems = matrixPreview.proposals
+        .filter(p => selectedKeys.has(p.key))
+        .map(p => drafts[p.key] ?? p)
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/constructs/from-eval`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           jobId: matrixPreview.sourceJobId || undefined,
           selectedKeys: [...selectedKeys],
+          customItems,
+          savePurificationPlan,
         }),
       }).then(r => r.json())
       if (res?.ok && res.project) {
         setMatrixPreview(null)
+        setEditingKey(null)
         onProjectUpdated(
           res.project,
-          `已从评估结果一键预填 ${res.createdCount ?? 0} 个构建体${res.skippedCount ? `（跳过重复 ${res.skippedCount} 个）` : ''}并同步知识库`,
+          `已写入 ${res.createdCount ?? 0} 个构建体方案${res.milestoneCreated ? '并生成纯化方案进展记录' : ''}${res.skippedCount ? `（跳过重复 ${res.skippedCount} 个）` : ''}，已同步知识库`,
         )
       } else {
         setErr(res?.error || '写入构建体矩阵失败')
@@ -193,7 +236,7 @@ export function EvalVsActualCard({
               className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[11px] font-medium text-primary hover:bg-primary/15 disabled:opacity-50"
             >
               {busy === 'matrix_preview' ? <LoaderCircle className="size-3 animate-spin" /> : <Layers className="size-3" />}
-              从评估预填构建体矩阵
+              文献纯化方案与构建体选型
             </button>
           )}
           <button
@@ -225,14 +268,14 @@ export function EvalVsActualCard({
         </div>
       )}
 
-      {/* 评估 → 构建体矩阵预填确认面板 */}
+      {/* 评估 → 文献纯化方案选型与载体微调面板 */}
       {matrixPreview && (
         <div className="mb-3 rounded-xl border border-primary/30 bg-primary/[0.04] p-3">
           <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
             <div>
               <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
                 <Layers className="size-3.5" />
-                推荐构建体初始矩阵（{matrixPreview.proteinName}
+                载体设计与文献纯化方案选型（{matrixPreview.proteinName}
                 {matrixPreview.targetId ? ` · ${matrixPreview.targetId}` : ''}）
               </div>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -252,58 +295,241 @@ export function EvalVsActualCard({
             </button>
           </div>
 
+          {/* 自动载体设计与纯化方案总结卡片 */}
+          {matrixPreview.autoVectorSummary && (
+            <div className="mb-2.5 rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+                <BookOpen className="size-3.5 shrink-0" />
+                <span>自动载体与纯化设计总结</span>
+                {matrixPreview.autoVectorSummary.protocolCount > 0 && (
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px]">
+                    基于 {matrixPreview.autoVectorSummary.protocolCount} 篇文献 Methods
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10.5px] text-foreground/90">
+                <span>宿主：<strong>{matrixPreview.autoVectorSummary.recommendedHost}</strong></span>
+                <span>载体：<strong>{matrixPreview.autoVectorSummary.recommendedVector}</strong></span>
+                <span>标签：<strong>{matrixPreview.autoVectorSummary.recommendedTag}</strong></span>
+                <span>酶切：<strong>{matrixPreview.autoVectorSummary.recommendedCleavage}</strong></span>
+                <span>亲和：<strong>{matrixPreview.autoVectorSummary.recommendedAffinity}</strong></span>
+                <span>抛光：<strong>{matrixPreview.autoVectorSummary.recommendedPolishing}</strong></span>
+                {matrixPreview.autoVectorSummary.recommendedDetergent && (
+                  <span>去垢剂：<strong>{matrixPreview.autoVectorSummary.recommendedDetergent}</strong></span>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="divide-y divide-border rounded-lg border border-border bg-card">
-            {matrixPreview.proposals.map(item => {
-              const checked = selectedKeys.has(item.key)
+            {matrixPreview.proposals.map(rawItem => {
+              const item = drafts[rawItem.key] ?? rawItem
+              const checked = selectedKeys.has(rawItem.key)
+              const isEditing = editingKey === rawItem.key
+              const isTweaked = tweakedKeys.has(rawItem.key)
+              const isLit = rawItem.category === 'literature_method'
+
               return (
-                <label
-                  key={item.key}
-                  className={cn(
-                    'flex cursor-pointer items-start gap-2.5 px-3 py-2 text-[11px] hover:bg-accent/40',
-                    item.alreadyExists && 'opacity-60',
-                  )}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={item.alreadyExists}
-                    onChange={() => {
-                      setSelectedKeys(prev => {
-                        const next = new Set(prev)
-                        if (next.has(item.key)) next.delete(item.key)
-                        else next.add(item.key)
-                        return next
-                      })
-                    }}
-                    className="mt-0.5 size-3.5 accent-primary"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono font-semibold text-foreground">{item.name}</span>
-                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">{item.range}</span>
-                      <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                        {CATEGORY_LABELS[item.category] || item.category}
-                      </span>
-                      <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
-                        {item.host} · {item.vector} · {item.tag}
-                      </span>
-                      {item.alreadyExists && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground">
-                          <CheckCircle2 className="size-2.5" /> 已存在
+                <div key={rawItem.key} className={cn('px-3 py-2 text-[11px]', rawItem.alreadyExists && 'opacity-60')}>
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={rawItem.alreadyExists}
+                      onChange={() => {
+                        setSelectedKeys(prev => {
+                          const next = new Set(prev)
+                          if (next.has(rawItem.key)) next.delete(rawItem.key)
+                          else next.add(rawItem.key)
+                          return next
+                        })
+                      }}
+                      className="mt-0.5 size-3.5 shrink-0 cursor-pointer accent-primary"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-semibold text-foreground">{item.name}</span>
+                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">{item.range}</span>
+                        <span className={cn(
+                          'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                          isLit
+                            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                            : 'bg-primary/10 text-primary',
+                        )}>
+                          {CATEGORY_LABELS[rawItem.category] || rawItem.category}
                         </span>
+                        <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
+                          {item.host} · {item.vector} · {item.tag}
+                        </span>
+                        {isTweaked && (
+                          <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:text-violet-300">
+                            已人工微调
+                          </span>
+                        )}
+                        {rawItem.alreadyExists && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                            <CheckCircle2 className="size-2.5" /> 已存在
+                          </span>
+                        )}
+                        {!rawItem.alreadyExists && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingKey(isEditing ? null : rawItem.key)}
+                            className="ml-auto inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded border border-border px-2 text-[10.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                          >
+                            <SlidersHorizontal className="size-3" />
+                            {isEditing ? '收起微调' : '微调方案'}
+                          </button>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[10.5px] text-muted-foreground">{item.rationale}</div>
+                      {item.purification && (item.purification.detergent || item.purification.lysisBuffer || item.purification.affinityStep || item.purification.polishingSteps) && (
+                        <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
+                          {item.purification.detergent && (
+                            <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-sky-700 dark:text-sky-300">
+                              去垢剂：{item.purification.detergent}
+                            </span>
+                          )}
+                          {item.purification.affinityStep && (
+                            <span className="rounded border border-border bg-muted/40 px-1.5 py-0.5 text-foreground/80">
+                              亲和：{item.purification.affinityStep}
+                            </span>
+                          )}
+                          {item.purification.polishingSteps && (
+                            <span className="max-w-md truncate rounded border border-border bg-muted/40 px-1.5 py-0.5 text-foreground/80" title={item.purification.polishingSteps}>
+                              抛光：{item.purification.polishingSteps}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* 展开人工微调编辑器（支持在文献方案基础上按实际情况调整） */}
+                      {isEditing && (
+                        <div className="mt-2 space-y-2 rounded-lg border border-primary/25 bg-muted/25 p-2.5">
+                          <div className="text-[10.5px] font-semibold text-primary">
+                            在推荐/文献方案基础上按实验室实际情况微调：
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-muted-foreground">构建体名称</span>
+                              <input
+                                value={item.name}
+                                onChange={e => updateDraft(rawItem.key, { name: e.target.value })}
+                                className="h-7 w-full rounded border border-border bg-background px-2 font-mono text-[11px]"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-muted-foreground">截短区间 (Range)</span>
+                              <input
+                                value={item.range}
+                                onChange={e => updateDraft(rawItem.key, { range: e.target.value })}
+                                className="h-7 w-full rounded border border-border bg-background px-2 font-mono text-[11px]"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-muted-foreground">突变位点 (可选)</span>
+                              <input
+                                value={item.mutation ?? ''}
+                                onChange={e => updateDraft(rawItem.key, { mutation: e.target.value })}
+                                placeholder="如 D123N / Δloop"
+                                className="h-7 w-full rounded border border-border bg-background px-2 font-mono text-[11px]"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-muted-foreground">表达宿主</span>
+                              <input
+                                value={item.host}
+                                onChange={e => updateDraft(rawItem.key, { host: e.target.value })}
+                                className="h-7 w-full rounded border border-border bg-background px-2 text-[11px]"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-muted-foreground">表达载体</span>
+                              <input
+                                value={item.vector}
+                                onChange={e => updateDraft(rawItem.key, { vector: e.target.value })}
+                                className="h-7 w-full rounded border border-border bg-background px-2 text-[11px]"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-muted-foreground">纯化标签 / 酶切位点</span>
+                              <input
+                                value={item.tag}
+                                onChange={e => updateDraft(rawItem.key, { tag: e.target.value })}
+                                className="h-7 w-full rounded border border-border bg-background px-2 text-[11px]"
+                              />
+                            </label>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-muted-foreground">去垢剂策略（膜蛋白可微调）</span>
+                              <input
+                                value={item.purification?.detergent ?? ''}
+                                onChange={e => updateDraftPurification(rawItem.key, { detergent: e.target.value })}
+                                placeholder="如 1% LMNG/0.1% CHS → 0.005% GDN"
+                                className="h-7 w-full rounded border border-border bg-background px-2 text-[11px]"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-muted-foreground">亲和纯化步骤</span>
+                              <input
+                                value={item.purification?.affinityStep ?? ''}
+                                onChange={e => updateDraftPurification(rawItem.key, { affinityStep: e.target.value })}
+                                placeholder="如 Strep-Tactin / Ni-NTA"
+                                className="h-7 w-full rounded border border-border bg-background px-2 text-[11px]"
+                              />
+                            </label>
+                            <label className="space-y-0.5 sm:col-span-2">
+                              <span className="text-[10px] text-muted-foreground">裂解与缓冲液配方</span>
+                              <input
+                                value={item.purification?.lysisBuffer ?? ''}
+                                onChange={e => updateDraftPurification(rawItem.key, { lysisBuffer: e.target.value })}
+                                placeholder="如 20 mM HEPES pH 7.5, 150 mM NaCl, 5% glycerol, 1 mM TCEP"
+                                className="h-7 w-full rounded border border-border bg-background px-2 text-[11px]"
+                              />
+                            </label>
+                            <label className="space-y-0.5 sm:col-span-2">
+                              <span className="text-[10px] text-muted-foreground">离子交换 / 分子筛抛光步骤</span>
+                              <input
+                                value={item.purification?.polishingSteps ?? ''}
+                                onChange={e => updateDraftPurification(rawItem.key, { polishingSteps: e.target.value })}
+                                placeholder="如 Superose 6 Increase 10/300 GL"
+                                className="h-7 w-full rounded border border-border bg-background px-2 text-[11px]"
+                              />
+                            </label>
+                          </div>
+
+                          {item.purification?.methodExcerpt && (
+                            <details className="rounded border border-border/70 bg-background/70 px-2 py-1 text-[10px] text-muted-foreground">
+                              <summary className="cursor-pointer font-medium text-foreground/80">
+                                查看文献 Methods 原文摘录（PMID {item.purification.sourcePmid}）
+                              </summary>
+                              <p className="mt-1 leading-relaxed">{item.purification.methodExcerpt}</p>
+                            </details>
+                          )}
+                        </div>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[10.5px] text-muted-foreground">{item.rationale}</div>
                   </div>
-                </label>
+                </div>
               )
             })}
           </div>
 
-          <div className="mt-2.5 flex items-center justify-between gap-2">
-            <span className="text-[11px] text-muted-foreground">
-              已勾选 {selectedKeys.size} / {matrixPreview.proposals.length} 个推荐构建体
-            </span>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+              <span>已勾选 {selectedKeys.size} / {matrixPreview.proposals.length} 个方案</span>
+              <label className="inline-flex cursor-pointer items-center gap-1 text-foreground/90">
+                <input
+                  type="checkbox"
+                  checked={savePurificationPlan}
+                  onChange={e => setSavePurificationPlan(e.target.checked)}
+                  className="size-3 accent-primary"
+                />
+                同步将纯化配方写入「实验进展」
+              </label>
+            </div>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -319,7 +545,7 @@ export function EvalVsActualCard({
                 className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-3 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 {busy === 'matrix_apply' ? <LoaderCircle className="size-3 animate-spin" /> : <Layers className="size-3" />}
-                一键写入所选构建体 ({selectedKeys.size})
+                确认写入所选方案 ({selectedKeys.size})
               </button>
             </div>
           </div>

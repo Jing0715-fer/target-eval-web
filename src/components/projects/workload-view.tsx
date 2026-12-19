@@ -165,10 +165,10 @@ export function WorkloadView({
                   onClick={() => onSelectProject(p.id)}
                   className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11.5px] hover:bg-accent/50"
                 >
-                  <span className="font-mono text-[10px] text-muted-foreground">{p.code}</span>
-                  <span className="truncate font-medium">{p.name}</span>
+                  <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground">{p.code}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
                   {p.overdue && <AlertTriangle className="size-3 shrink-0 text-rose-500" />}
-                  <span className="ml-auto shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <span className="ml-auto shrink-0 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                     {p.stageLabel}
                   </span>
                 </button>

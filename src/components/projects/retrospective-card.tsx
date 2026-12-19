@@ -32,11 +32,13 @@ export function RetrospectiveCard({
   const [card, setCard] = useState<ProjectRetrospectiveCard | null>(null)
   const [calibrations, setCalibrations] = useState<Array<{ targetId: string; weights: KbTargetExperienceWeights }>>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
 
   const loadSnapshot = useCallback(async () => {
     setLoading(true)
+    setLoadError(null)
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/retrospective`)
         .then(r => r.json())
@@ -44,7 +46,11 @@ export function RetrospectiveCard({
       if (res?.ok && res.card) {
         setCard(res.card)
         setCalibrations(res.targetCalibrations ?? [])
+      } else {
+        setLoadError(res?.error || '复盘数据加载失败')
       }
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : '复盘数据请求异常')
     } finally {
       setLoading(false)
     }
@@ -81,6 +87,22 @@ export function RetrospectiveCard({
       <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
         <LoaderCircle className="size-3.5 animate-spin text-primary" />
         正在计算项目预测偏差与复盘权重…
+      </div>
+    )
+  }
+
+  if (loadError && !card) {
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-600 dark:text-rose-300">
+        <span>复盘卡片加载失败：{loadError}</span>
+        <button
+          type="button"
+          onClick={() => void loadSnapshot()}
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-rose-500/30 px-2 text-[11px] hover:bg-rose-500/10"
+        >
+          <RefreshCw className="size-3" />
+          重试
+        </button>
       </div>
     )
   }

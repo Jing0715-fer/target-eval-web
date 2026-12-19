@@ -470,16 +470,16 @@ function safeJson<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-/** 读取指定靶点的复盘经验权重校准信息（供评估流程与构建体预填调用） */
+/** 读取指定靶点的复盘经验权重校准信息（供评估流程与构建体预填调用；使用原生 SQL 兼容未重新生成 Prisma Client 的运行环境） */
 export async function getTargetExperienceCalibration(targetId: string | null | undefined): Promise<KbTargetExperienceWeights | null> {
   if (!targetId?.trim()) return null
   await ensureKbSchema()
   const key = targetId.trim().toUpperCase()
-  const row = await db.kbTarget.findUnique({
-    where: { id: key },
-    select: { experienceWeightsJson: true },
-  })
-  return safeJson<KbTargetExperienceWeights | null>(row?.experienceWeightsJson, null)
+  const rows = await db.$queryRawUnsafe<Array<{ experienceWeightsJson: string | null }>>(
+    `SELECT "experienceWeightsJson" FROM "KbTarget" WHERE "id" = ? LIMIT 1`,
+    key,
+  )
+  return safeJson<KbTargetExperienceWeights | null>(rows[0]?.experienceWeightsJson, null)
 }
 
 /** 执行单个项目的复盘生成、知识库入库与 KbTarget 经验权重回写 */
@@ -555,18 +555,20 @@ export async function runProjectRetrospective(
   for (const tidRaw of targetIds) {
     const tid = tidRaw.trim().toUpperCase()
     if (!tid) continue
-    const existing = await db.kbTarget.findUnique({
-      where: { id: tid },
-      select: { id: true, experienceWeightsJson: true },
-    })
+    const existingRows = await db.$queryRawUnsafe<Array<{ id: string; experienceWeightsJson: string | null }>>(
+      `SELECT "id", "experienceWeightsJson" FROM "KbTarget" WHERE "id" = ? LIMIT 1`,
+      tid,
+    )
+    const existing = existingRows[0]
     if (!existing) continue
     if (!primaryTargetId) primaryTargetId = existing.id
     const prevWeights = safeJson<KbTargetExperienceWeights | null>(existing.experienceWeightsJson, null)
     const nextWeights = mergeTargetExperienceWeights(prevWeights, card)
-    await db.kbTarget.update({
-      where: { id: existing.id },
-      data: { experienceWeightsJson: JSON.stringify(nextWeights) },
-    })
+    await db.$executeRawUnsafe(
+      `UPDATE "KbTarget" SET "experienceWeightsJson" = ?, "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = ?`,
+      JSON.stringify(nextWeights),
+      existing.id,
+    )
     targetsUpdated++
   }
 

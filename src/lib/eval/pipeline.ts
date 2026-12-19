@@ -42,6 +42,11 @@ import { analyzeInteractionEvidence } from './interaction'
 import { analyzeMwAugmentation } from './mw-augment'
 import { generateReportSections, REPORT_CHAPTERS, type ReportPart } from './report'
 import { getTargetExperienceCalibration } from '@/lib/projects/retrospective'
+import {
+  extractLiteratureProtocols,
+  formatProtocolsForReportContext,
+  summarizeAutoVectorDesign,
+} from './literature-protocol'
 import { renderReportHtml } from './report-html'
 import { compareSequences, describeComparison } from './seq-compare'
 import { detectAntibody } from './antibody'
@@ -2696,6 +2701,7 @@ class SegmentRunner {
 
   /** 报告上下文（report / render 两阶段共用） */
   private experienceCalibration?: string
+  private literatureProtocolsText?: string
 
   private reportContext() {
     const st = this.st
@@ -2745,6 +2751,7 @@ class SegmentRunner {
       mwAugment: st.mwAugment!,
       interaction: st.interaction ?? undefined,
       experienceCalibration: this.experienceCalibration,
+      literatureProtocolsText: this.literatureProtocolsText,
     }
   }
 
@@ -2786,6 +2793,25 @@ class SegmentRunner {
         const expCal = await getTargetExperienceCalibration(st.uniprotInfo.uniprotId).catch(() => null)
         if (expCal && expCal.calibrationNotes.length > 0) {
           this.experienceCalibration = expCal.calibrationNotes.join('；')
+        }
+      }
+      // 从文献 Methods 抓取蛋白纯化方案并自动总结载体设计（限时保护，绝不阻塞主报告）
+      if (!this.literatureProtocolsText && (st.literature.length > 0 || st.uniprotInfo?.uniprotId)) {
+        const protoBudget = segMode ? Math.min(8_000, Math.max(0, budgetLeft(this.cb) - 12_000)) : 12_000
+        if (protoBudget >= 2_000) {
+          const protocols = await extractLiteratureProtocols({
+            targetId: st.uniprotInfo?.uniprotId,
+            literature: st.literature,
+            maxProtocols: 5,
+            maxLiveFetch: 4,
+            timeoutMs: protoBudget,
+          }).catch(() => [])
+          const isMem = (st.uniprotInfo?.features ?? []).some(f => /transmembrane/i.test(f.type))
+          const summary = summarizeAutoVectorDesign(protocols, { isMembrane: isMem })
+          this.literatureProtocolsText = formatProtocolsForReportContext(protocols, summary)
+          if (protocols.length > 0) {
+            this.log(`文献 Methods 纯化与载体方案提取完成：命中 ${protocols.length} 篇文献方案（推荐 ${summary.recommendedHost} + ${summary.recommendedVector}）`)
+          }
         }
       }
       const gen = await generateReportSections(this.reportContext(), this.signal, {

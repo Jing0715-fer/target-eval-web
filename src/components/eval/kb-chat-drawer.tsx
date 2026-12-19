@@ -448,47 +448,47 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId, activeJob, on
         aria-label="靶点结构知识库问答"
       >
         {/* 顶栏 */}
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <div className="flex items-center gap-2">
-            <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Database className="size-4" />
             </span>
-            <div>
-              <h2 className="text-sm font-semibold">靶点结构知识库问答</h2>
-              <p className="text-[11px] text-muted-foreground">
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold">靶点结构知识库问答</h2>
+              <p className="truncate text-[11px] text-muted-foreground">
                 {stats
-                  ? `已收录 ${stats.counts.targets} 靶点 · ${stats.counts.structures} PDB · ${stats.counts.literature} 文献（${stats.counts.methodsLiterature ?? 0} 篇含 Methods）· ${stats.counts.chunks} 检索块`
+                  ? `${stats.counts.targets} 靶点 · ${stats.counts.structures} PDB · ${stats.counts.literature} 文献 (${stats.counts.methodsLiterature ?? 0} Methods) · ${stats.counts.chunks} 切块`
                   : '正在读取知识库统计…'}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={handleFetchPmcMethods}
               disabled={fetchingPmc}
               title="为当前范围文献批量抓取 PMC 开源全文 Methods 章节并切块入库"
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[11px] font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border px-2 text-[11px] font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
             >
-              <BookOpen className={cn('size-3', fetchingPmc && 'animate-pulse text-primary')} />
-              {fetchingPmc ? '抓取中…' : '抓 PMC Methods'}
+              <BookOpen className={cn('size-3 shrink-0', fetchingPmc && 'animate-pulse text-primary')} />
+              {fetchingPmc ? '抓取中…' : '抓 PMC'}
             </button>
             <button
               type="button"
               onClick={handleBackfill}
               disabled={backfilling}
               title="将历史已完成的评估作业一键同步到知识库"
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[11px] font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border px-2 text-[11px] font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
             >
-              <RefreshCw className={cn('size-3', backfilling && 'animate-spin')} />
-              同步历史评估
+              <RefreshCw className={cn('size-3 shrink-0', backfilling && 'animate-spin')} />
+              同步历史
             </button>
             {messages.length > 0 && (
               <button
                 type="button"
                 onClick={() => setMessages([])}
                 title="清空对话"
-                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <Trash2 className="size-3.5" />
               </button>
@@ -496,16 +496,16 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId, activeJob, on
             <a
               href="/kb"
               title="打开独立知识库浏览与管理页（支持内部记录导入、宿主聚合分析与热备份下载）"
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 text-[11px] font-medium text-primary transition hover:bg-primary/15"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-primary/30 bg-primary/5 px-2 text-[11px] font-medium text-primary transition hover:bg-primary/15"
             >
               管理页
-              <ExternalLink className="size-3" />
+              <ExternalLink className="size-3 shrink-0" />
             </a>
             <button
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label="关闭知识库问答"
-              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <X className="size-4" />
             </button>

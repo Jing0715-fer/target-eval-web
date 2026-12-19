@@ -8,6 +8,7 @@ import { NextResponse } from 'next/server'
 import {
   applyEvalConstructMatrix,
   buildEvalConstructMatrix,
+  type ConstructPurificationRecipe,
 } from '@/lib/projects/eval-to-constructs'
 import { getProjectDetail } from '@/lib/projects/service'
 
@@ -31,6 +32,20 @@ export async function GET(
   }
 }
 
+interface CustomConstructSubmission {
+  key?: string
+  name: string
+  targetId?: string
+  range?: string
+  mutation?: string
+  vector?: string
+  tag?: string
+  host?: string
+  sequence?: string
+  rationale?: string
+  purification?: ConstructPurificationRecipe
+}
+
 export async function POST(
   req: Request,
   context: { params: Promise<{ id: string }> },
@@ -40,17 +55,27 @@ export async function POST(
     const body = await req.json().catch(() => ({})) as {
       jobId?: string
       selectedKeys?: string[]
+      customItems?: CustomConstructSubmission[]
+      savePurificationPlan?: boolean
     }
 
-    const preview = await buildEvalConstructMatrix(projectId, body.jobId)
-    const keySet = Array.isArray(body.selectedKeys) && body.selectedKeys.length > 0
-      ? new Set(body.selectedKeys)
-      : null
-    const chosen = preview.proposals.filter(p =>
-      keySet ? keySet.has(p.key) : !p.alreadyExists,
-    )
+    let chosen: CustomConstructSubmission[]
+    if (Array.isArray(body.customItems) && body.customItems.length > 0) {
+      // 用户在前端勾选并在文献/自动设计方案基础上进行了人工微调
+      chosen = body.customItems.filter(it => it && typeof it.name === 'string' && it.name.trim().length > 0)
+    } else {
+      const preview = await buildEvalConstructMatrix(projectId, body.jobId)
+      const keySet = Array.isArray(body.selectedKeys) && body.selectedKeys.length > 0
+        ? new Set(body.selectedKeys)
+        : null
+      chosen = preview.proposals.filter(p =>
+        keySet ? keySet.has(p.key) : !p.alreadyExists,
+      )
+    }
 
-    const result = await applyEvalConstructMatrix(projectId, chosen)
+    const result = await applyEvalConstructMatrix(projectId, chosen, {
+      savePurificationPlan: body.savePurificationPlan !== false,
+    })
     const project = await getProjectDetail(projectId)
     return NextResponse.json({
       ok: true,

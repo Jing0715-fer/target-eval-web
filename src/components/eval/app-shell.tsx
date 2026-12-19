@@ -299,7 +299,7 @@ export function AppHeader({
             className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium text-muted-foreground outline-none transition-all duration-200 hover:bg-accent hover:text-foreground active:scale-[0.97] focus-visible:ring-[3px] focus-visible:ring-ring/30 sm:px-2.5"
           >
             <Database className="size-4 shrink-0 text-primary/85" aria-hidden />
-            <span className="hidden sm:inline">知识库</span>
+            <span className="hidden whitespace-nowrap sm:inline">知识库问答</span>
           </button>
         )}
         <button

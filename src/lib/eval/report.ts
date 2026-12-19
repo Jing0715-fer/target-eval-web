@@ -76,6 +76,8 @@ export interface ReportContext {
   mwAugment?: MwAugmentAnalysis
   /** v1.29：互作复合物证据分析（interaction.ts 产出；无直接结构时有证据则 hasEvidence=true） */
   interaction?: InteractionAnalysis
+  /** 文献 Methods 提取的蛋白纯化方案与自动载体设计总结 */
+  literatureProtocolsText?: string
 }
 
 const SYSTEM = `你是一位资深结构生物学专家（CRO 结构解析项目负责人视角），为蛋白靶点撰写专业的结构解析可行性评估报告。写作要求：
@@ -403,6 +405,12 @@ function buildDigest(ctx: ReportContext): string {
     if (excerpts.length) lines.push(`摘要节选:\n${excerpts.join('\n')}`)
   }
 
+  if (ctx.literatureProtocolsText) {
+    lines.push('')
+    lines.push('【文献 Methods 蛋白纯化方案与自动载体设计总结】')
+    lines.push(ctx.literatureProtocolsText)
+  }
+
   if (ctx.images.length) {
     lines.push('')
     lines.push('【客户提供的实验数据（评估表图片）】')
@@ -591,13 +599,13 @@ function chC3(ctx: ReportContext): string {
   return `撰写报告的「实验方案建议」一章（以 ## 实验方案建议 开头，仅输出这一章，不要输出其他章节）：
 
 ## 实验方案建议
-- ### 构建设计：${cmp
-      ? `客户已提供构建序列（${cmp.providedLength} aa${cmp.start != null && cmp.end != null ? `，估计对应全长 ${cmp.start}-${cmp.end} 位` : ''}，与全长一致性 ${cmp.identity}%）— 先评估该构建边界的合理性（与已有结构覆盖区间/结构域边界的匹配度），再给出微调建议（标签位置、端部微调、是否需稳定化突变）
+- ### 自动载体设计总结与构建方案：${cmp
+      ? `客户已提供构建序列（${cmp.providedLength} aa${cmp.start != null && cmp.end != null ? `，估计对应全长 ${cmp.start}-${cmp.end} 位` : ''}，与全长一致性 ${cmp.identity}%）— 先评估该构建边界的合理性（与已有结构覆盖区间/结构域边界的匹配度），再结合文献 Methods 载体先例给出自动载体设计总结（推荐表达宿主、载体、标签、蛋白酶切位点、端部微调与稳定化突变）
 - 禁止无视客户已有构建而另给一套完全不同的边界；若现有构建存在明显缺陷（如包含无序区/缺失关键结构域/跨膜区未处理），需明确指出并给出具体调整区间`
-      : '基于结构域特征与覆盖空白，建议截短边界（引用具体区间号）、标签位置、是否需要点突变（如无序区删除/糖基化位点突变/稳定化突变）'}${ctx.oligomer ? '；聚集形式考量：若为同源寡聚体，截短边界必须保留寡聚化界面/组装结构域（引用证据中的多拷贝链结构）；若为异源复合物依赖，说明单独亚基构建与复合物构建的分阶段策略' : ''}
-- ### 表达与纯化策略：推荐表达系统（基于物种与结构域类型）、纯化流程要点（含去垢剂选择若为膜蛋白）${ctx.oligomer && ctx.oligomer.category !== 'monomer' ? '；组装验证：SEC-MALS/DLS 验证实际聚集状态与化学计量（引用寡聚态分析判定），同源寡聚体验证表观分子量为单体整数倍，异源复合物需确定亚基化学计量比' : ''}
+      : '结合结构域特征、覆盖空白与文献 Methods 载体先例，给出可直接落地的自动载体设计总结（推荐宿主、载体、标签与酶切位点、截短边界区间号、点突变与备选微调方案）'}${ctx.oligomer ? '；聚集形式考量：若为同源寡聚体，截短边界必须保留寡聚化界面/组装结构域（引用证据中的多拷贝链结构）；若为异源复合物依赖，说明单独亚基构建与复合物构建的分阶段策略' : ''}
+- ### 文献蛋白纯化方案与纯化策略：${ctx.literatureProtocolsText ? '优先基于数据上下文中【文献 Methods 蛋白纯化方案】用紧凑 Markdown 表格汇总关键文献（PMID / 宿主与载体 / 裂解液与去垢剂 / 亲和与分子筛纯化步骤），再给出推荐的一套落地纯化流程及可根据实测情况微调的关键参数（缓冲液 pH/盐浓度、去垢剂替换、标签切除时机）' : '推荐表达系统（基于物种与结构域类型）、纯化流程要点（含去垢剂选择若为膜蛋白、亲和与分子筛步骤）'}${ctx.oligomer && ctx.oligomer.category !== 'monomer' ? '；组装验证：SEC-MALS/DLS 验证实际聚集状态与化学计量（引用寡聚态分析判定），同源寡聚体验证表观分子量为单体整数倍，异源复合物需确定亚基化学计量比' : ''}
 - ### 时间规划：Markdown 表格（阶段/预计时间/关键里程碑/风险点），总计给出一个现实的时间范围
-- 篇幅 300-500 字${itxC}`
+- 篇幅 450-700 字${itxC}`
 }
 
 /** C4 总结 */

@@ -217,31 +217,57 @@ export function GanttView({
               </div>
 
               <div className="relative h-7">
-                {/* 今日红线 */}
+                {/* 今日红线（置于进度条底层，不遮挡文字） */}
                 <div
                   style={{ left: `${todayPct}%` }}
-                  className="pointer-events-none absolute inset-y-0 z-10 w-px bg-red-500/70"
+                  className="pointer-events-none absolute inset-y-0 z-0 w-px bg-red-500/55"
                 />
                 {/* 甘特进度条 */}
-                <div
-                  style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                  title={`${p.name}\n阶段：${stageMeta?.label ?? p.stage} (${stageMeta?.progress ?? 0}%)\n周期：${p.startDate || '自动'} ~ ${p.dueDate || '未设'}`}
-                  className={cn(
-                    'absolute top-1/2 flex h-5 -translate-y-1/2 items-center overflow-hidden rounded px-1.5 text-[10px] font-medium transition-all',
-                    !hasExplicitDue && 'border border-dashed',
-                    isOverdue
-                      ? 'border-red-500 bg-red-500/20 text-red-700 dark:text-red-300'
-                      : p.stage === 'delivered'
-                        ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-                        : p.stage === 'paused'
-                          ? 'border-muted-foreground/40 bg-muted text-muted-foreground'
-                          : 'border-primary/40 bg-primary/15 text-primary',
-                  )}
-                >
-                  <span className="truncate">
-                    {stageMeta?.label ?? p.stage} · {stageMeta?.progress ?? 0}%
-                  </span>
-                </div>
+                {(() => {
+                  const barLabel = `${stageMeta?.label ?? p.stage} · ${stageMeta?.progress ?? 0}%`
+                  const labelOutside = widthPct < 15
+                  const showRight = leftPct + widthPct < 80
+                  return (
+                    <>
+                      <div
+                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                        title={`${p.name}\n阶段：${barLabel}\n周期：${p.startDate || '自动'} ~ ${p.dueDate || '未设'}`}
+                        className={cn(
+                          'absolute top-1/2 z-10 flex h-5 -translate-y-1/2 items-center overflow-hidden rounded px-1.5 text-[10px] font-medium transition-all',
+                          !hasExplicitDue && 'border border-dashed',
+                          isOverdue
+                            ? 'border-red-400 bg-rose-50 text-red-700 dark:border-red-500/60 dark:bg-rose-950 dark:text-red-300'
+                            : p.stage === 'delivered'
+                              ? 'border-emerald-400 bg-emerald-50 text-emerald-700 dark:border-emerald-500/60 dark:bg-emerald-950 dark:text-emerald-300'
+                              : p.stage === 'paused'
+                                ? 'border-muted-foreground/40 bg-muted text-muted-foreground'
+                                : 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/50 dark:bg-indigo-950 dark:text-indigo-200',
+                        )}
+                      >
+                        {!labelOutside && <span className="truncate">{barLabel}</span>}
+                      </div>
+                      {labelOutside && (
+                        <span
+                          style={
+                            showRight
+                              ? { left: `calc(${leftPct + widthPct}% + 6px)` }
+                              : { right: `calc(${100 - leftPct}% + 6px)` }
+                          }
+                          className={cn(
+                            'pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 whitespace-nowrap rounded bg-card/90 px-1 text-[10px] font-medium',
+                            isOverdue
+                              ? 'text-red-600 dark:text-red-300'
+                              : p.stage === 'delivered'
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-foreground/85',
+                          )}
+                        >
+                          {barLabel}
+                        </span>
+                      )}
+                    </>
+                  )
+                })()}
               </div>
             </div>
           )

@@ -165,6 +165,7 @@ export default function KnowledgeBasePage() {
 
   const [agg, setAgg] = useState<AggregateData | null>(null)
   const [structures, setStructures] = useState<KbStructureRow[]>([])
+  const [structuresLoading, setStructuresLoading] = useState(false)
   const [structMethod, setStructMethod] = useState('')
   const [structHost, setStructHost] = useState('')
   const [structMaxRes, setStructMaxRes] = useState('')
@@ -195,17 +196,22 @@ export default function KnowledgeBasePage() {
   }, [targetQuery])
 
   const loadStructures = useCallback(async () => {
-    const params = new URLSearchParams({ limit: '60' })
-    if (structMethod) params.set('method', structMethod)
-    if (structHost) params.set('host', structHost)
-    if (structMaxRes) params.set('maxResolution', structMaxRes)
-    if (structLigand) params.set('ligand', structLigand)
-    const [aRes, stRes] = await Promise.all([
-      fetch('/api/kb/aggregate').then(r => r.json()).catch(() => null),
-      fetch(`/api/kb/structures?${params.toString()}`).then(r => r.json()).catch(() => null),
-    ])
-    if (aRes?.ok) setAgg(aRes)
-    if (stRes?.ok) setStructures(stRes.items ?? [])
+    setStructuresLoading(true)
+    try {
+      const params = new URLSearchParams({ limit: '60' })
+      if (structMethod) params.set('method', structMethod)
+      if (structHost) params.set('host', structHost)
+      if (structMaxRes) params.set('maxResolution', structMaxRes)
+      if (structLigand) params.set('ligand', structLigand)
+      const [aRes, stRes] = await Promise.all([
+        fetch('/api/kb/aggregate').then(r => r.json()).catch(() => null),
+        fetch(`/api/kb/structures?${params.toString()}`).then(r => r.json()).catch(() => null),
+      ])
+      if (aRes?.ok) setAgg(aRes)
+      if (stRes?.ok) setStructures(stRes.items ?? [])
+    } finally {
+      setStructuresLoading(false)
+    }
   }, [structMethod, structHost, structMaxRes, structLigand])
 
   const loadNotes = useCallback(async () => {
@@ -384,8 +390,8 @@ export default function KnowledgeBasePage() {
           titleAccent="靶点知识库"
           description={
             <>
-              沉淀全量历史评估、PDB/EMDB 结构与宿主参数、PMC Methods 原文及内部避坑实验记录，支持
-              <span className="font-medium text-foreground/80"> FTS5 + 向量混合检索 </span>
+              沉淀全量历史评估、PDB/EMDB 结构与宿主参数、PMC Methods 原文及内部避坑实验记录，支持{' '}
+              <span className="whitespace-nowrap font-medium text-foreground/80">FTS5 + 向量混合检索</span>{' '}
               与跨项目引用溯源问答。
             </>
           }
@@ -456,46 +462,46 @@ export default function KnowledgeBasePage() {
               <span className="text-xs text-muted-foreground">共 {targets.length} 个靶点</span>
             </div>
             <div className="overflow-x-auto rounded-xl border border-border bg-card">
-              <table className="w-full text-left text-xs">
+              <table className="w-full min-w-[960px] text-left text-xs">
                 <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
                   <tr>
-                    <th className="px-3 py-2">靶点 ID</th>
-                    <th className="px-3 py-2">蛋白名称 / 基因</th>
-                    <th className="px-3 py-2">种属</th>
-                    <th className="px-3 py-2">长度</th>
-                    <th className="px-3 py-2">PDB</th>
-                    <th className="px-3 py-2">文献</th>
-                    <th className="px-3 py-2">10 源完整度矩阵</th>
-                    <th className="px-3 py-2 text-right">操作</th>
+                    <th className="whitespace-nowrap px-3 py-2">靶点 ID</th>
+                    <th className="whitespace-nowrap px-3 py-2">蛋白名称 / 基因</th>
+                    <th className="whitespace-nowrap px-3 py-2">种属</th>
+                    <th className="whitespace-nowrap px-3 py-2">长度</th>
+                    <th className="whitespace-nowrap px-3 py-2">PDB</th>
+                    <th className="whitespace-nowrap px-3 py-2">文献</th>
+                    <th className="whitespace-nowrap px-3 py-2">10 源完整度矩阵</th>
+                    <th className="whitespace-nowrap px-3 py-2 text-right">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
                   {targets.map(t => (
                     <tr key={t.id} className="hover:bg-muted/20">
-                      <td className="px-3 py-2 font-mono font-medium">
+                      <td className="whitespace-nowrap px-3 py-2 font-mono font-medium">
                         {t.uniprotId ? (
                           <a
                             href={`https://www.uniprot.org/uniprotkb/${t.uniprotId}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                            className="inline-flex items-center gap-1 whitespace-nowrap text-primary hover:underline"
                           >
                             {t.uniprotId}
-                            <ExternalLink className="size-3" />
+                            <ExternalLink className="size-3 shrink-0" />
                           </a>
                         ) : t.id}
                       </td>
-                      <td className="max-w-xs truncate px-3 py-2">
-                        <div className="truncate font-medium">{t.proteinName}</div>
+                      <td className="max-w-[240px] truncate px-3 py-2">
+                        <div className="truncate font-medium" title={t.proteinName}>{t.proteinName}</div>
                         {t.geneNames.length > 0 && (
-                          <div className="text-[10.5px] text-muted-foreground">{t.geneNames.slice(0, 4).join(', ')}</div>
+                          <div className="truncate text-[10.5px] text-muted-foreground">{t.geneNames.slice(0, 4).join(', ')}</div>
                         )}
                       </td>
-                      <td className="px-3 py-2 text-muted-foreground">{t.organism || '—'}</td>
-                      <td className="px-3 py-2 font-mono">{t.sequenceLength ? `${t.sequenceLength} aa` : '—'}</td>
-                      <td className="px-3 py-2 font-mono">{t.counts.structures}</td>
-                      <td className="px-3 py-2 font-mono">{t.counts.literatures}</td>
-                      <td className="px-3 py-2">
+                      <td className="max-w-[150px] truncate whitespace-nowrap px-3 py-2 text-muted-foreground" title={t.organism || ''}>{t.organism || '—'}</td>
+                      <td className="whitespace-nowrap px-3 py-2 font-mono">{t.sequenceLength ? `${t.sequenceLength} aa` : '—'}</td>
+                      <td className="whitespace-nowrap px-3 py-2 font-mono">{t.counts.structures}</td>
+                      <td className="whitespace-nowrap px-3 py-2 font-mono">{t.counts.literatures}</td>
+                      <td className="min-w-[200px] max-w-[240px] px-3 py-2">
                         {(() => {
                           const comp = completeness?.items.find(c => c.targetId === t.id)
                           if (!comp) return <span className="font-mono text-muted-foreground">{t.counts.chunks} 块</span>
@@ -538,24 +544,24 @@ export default function KnowledgeBasePage() {
                           )
                         })()}
                       </td>
-                      <td className="px-3 py-2 text-right">
-                        <div className="inline-flex items-center gap-1">
+                      <td className="whitespace-nowrap px-3 py-2 text-right">
+                        <div className="inline-flex shrink-0 items-center gap-1">
                           <button
                             type="button"
                             disabled={Boolean(opsBusy)}
                             onClick={() => void runOp(`enrich_${t.id}`, '/api/kb/enrich', { mode: 'all', targetId: t.id, limit: 1 }, () => `已完成 ${t.uniprotId || t.id} 的 7 源扩展数据补全`)}
-                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
                             title="为该靶点一键补全 EMDB / PDBe-KB / STRING / Europe PMC / Open Targets / ChEMBL / AlphaFold 域"
                           >
-                            <RefreshCw className={cn('size-3', opsBusy === `enrich_${t.id}` && 'animate-spin')} />
+                            <RefreshCw className={cn('size-3 shrink-0', opsBusy === `enrich_${t.id}` && 'animate-spin')} />
                             补全
                           </button>
                           <button
                             type="button"
                             onClick={() => { setChatTarget(t.id); setChatOpen(true) }}
-                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] hover:bg-accent"
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-border px-2 py-1 text-[11px] hover:bg-accent"
                           >
-                            <MessageSquare className="size-3" />
+                            <MessageSquare className="size-3 shrink-0" />
                             针对提问
                           </button>
                         </div>
@@ -656,6 +662,16 @@ export default function KnowledgeBasePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
+                  {structuresLoading && structures.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5">
+                          <LoaderCircle className="size-3.5 animate-spin text-primary" />
+                          正在加载结构与宿主统计数据…
+                        </span>
+                      </td>
+                    </tr>
+                  )}
                   {structures.map(s => (
                     <tr key={`${s.targetId}:${s.pdbId}`} className="hover:bg-muted/20">
                       <td className="px-3 py-2 font-mono font-medium">
