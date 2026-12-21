@@ -17,7 +17,7 @@
  *    不允许 LLM 直接改总体（保持与规则层口径一致，避免「方法 7 分总体 3 分」矛盾）
  *  - rationale（评分依据）追加「AI 复核」短语 — 报告 digest / 评分卡自动继承
  */
-import type { BlastHit, LlmScoreAdjustInfo, PdbEntry } from './types'
+import type { AgentScoreReviewMeta, BlastHit, LlmScoreAdjustInfo, PdbEntry } from './types'
 import type { FullScoreResult, ScoreInput } from './score'
 import { ratingLabel } from './score'
 import { llmChat } from './llm'
@@ -242,7 +242,7 @@ function applyItem(base: { score: number; maxScore: number; rating: string }, de
 export function applyLlmScoreAdjust(
   scores: FullScoreResult,
   proposal: ScoreReviewProposal,
-  meta: { engine: string; durationMs: number },
+  meta: { engine: string; durationMs: number; agentMeta?: AgentScoreReviewMeta },
 ): { scores: FullScoreResult; info: LlmScoreAdjustInfo } {
   const x = applyItem(scores.xray, proposal.xray, proposal.notes.xray)
   const c = applyItem(scores.cryoem, proposal.cryoem, proposal.notes.cryoem)
@@ -275,6 +275,7 @@ export function applyLlmScoreAdjust(
       notes: proposal.notes,
       engine: meta.engine,
       durationMs: meta.durationMs,
+      ...(meta.agentMeta ? { agentMeta: meta.agentMeta } : {}),
     },
   }
   return { scores: out, info: out.llmAdjust! }

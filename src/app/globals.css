@@ -74,98 +74,96 @@
 
 :root {
   --radius: 0.625rem;
-  /* 浅色主题（默认）— Claude 式紫调暖白画布 */
-  --background: #faf9fc;
-  --foreground: #1c1b22;
+  /* Precision Biotech Studio（浅色默认）— Linear 极简秩序 × 生命科学精密感 */
+  --background: #f8f9fc;
+  --foreground: #0f172a;
   --card: #ffffff;
-  --card-foreground: #1c1b22;
+  --card-foreground: #0f172a;
   --popover: #ffffff;
-  --popover-foreground: #1c1b22;
-  --primary: #5e6ad2; /* Linear lavender-blue（品牌主调保留） */
+  --popover-foreground: #0f172a;
+  --primary: #4f46e5; /* Deep Indigo 品牌主色 */
   --primary-foreground: #ffffff;
-  --secondary: #f3f1f9;
-  --secondary-foreground: #494757;
-  --muted: #f3f1f9;
-  --muted-foreground: #6d6a7e;
-  --accent: #efedf7;
-  --accent-foreground: #1c1b22;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #334155;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --accent: #eef2ff;
+  --accent-foreground: #1e1b4b;
   --destructive: #dc2626;
-  --border: #e7e4ef; /* 紫调发丝线 */
-  --input: #ddd9e8;
-  --ring: #5e6ad2;
-  --chart-1: #5e6ad2;
-  --chart-2: #2d8f8f;
-  --chart-3: #7c5cbf;
-  --chart-4: #c9872e;
-  --chart-5: #8a8f98;
-  --sidebar: #f7f6fa;
-  --sidebar-foreground: #1c1b22;
-  --sidebar-primary: #5e6ad2;
+  --border: #e5e7eb;
+  --input: #d1d5db;
+  --ring: #4f46e5;
+  --chart-1: #4f46e5;
+  --chart-2: #0d9488;
+  --chart-3: #7c3aed;
+  --chart-4: #d97706;
+  --chart-5: #64748b;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0f172a;
+  --sidebar-primary: #4f46e5;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #efedf7;
-  --sidebar-accent-foreground: #1c1b22;
-  --sidebar-border: #e7e4ef;
-  --sidebar-ring: #5e6ad2;
-  /* 语义色配对（Claude 式 fg + bg 淡染）— 浅色 */
-  --cryoem: #2d8f8f;
-  --cryoem-bg: #e8f5f5;
-  --xray: #7c5cbf;
-  --xray-bg: #f0ebf8;
-  --nmr: #c9872e;
-  --nmr-bg: #fdf4e5;
-  --accent-light: #ecebfa;
-  /* Claude 式柔和分层阴影（浅色：大半径低透明度，柔而不锐） */
-  --elev-1: 0 1px 2px rgb(28 27 34 / 0.04), 0 1px 3px rgb(28 27 34 / 0.03);
-  --elev-2: 0 2px 6px rgb(28 27 34 / 0.05), 0 4px 16px rgb(28 27 34 / 0.05);
-  --elev-3: 0 4px 12px rgb(28 27 34 / 0.06), 0 12px 32px rgb(28 27 34 / 0.09), 0 20px 48px rgb(28 27 34 / 0.05);
-  --glow-primary: 0 0 0 1px rgb(94 106 210 / 0.18), 0 2px 10px -2px rgb(94 106 210 / 0.32), 0 10px 28px -8px rgb(94 106 210 / 0.36);
+  --sidebar-accent: #eef2ff;
+  --sidebar-accent-foreground: #4f46e5;
+  --sidebar-border: #e5e7eb;
+  --sidebar-ring: #4f46e5;
+  /* 语义色配对 — Precision Biotech Studio */
+  --cryoem: #0d9488;
+  --cryoem-bg: #f0fdfa;
+  --xray: #7c3aed;
+  --xray-bg: #f5f3ff;
+  --nmr: #d97706;
+  --nmr-bg: #fffbeb;
+  --accent-light: #eef2ff;
+  --elev-1: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.03);
+  --elev-2: 0 2px 6px rgb(15 23 42 / 0.05), 0 6px 20px rgb(15 23 42 / 0.05);
+  --elev-3: 0 4px 12px rgb(15 23 42 / 0.06), 0 14px 36px rgb(15 23 42 / 0.09);
+  --glow-primary: 0 0 0 1px rgb(79 70 229 / 0.2), 0 2px 10px -2px rgb(79 70 229 / 0.3), 0 10px 28px -8px rgb(79 70 229 / 0.32);
 }
 
 .dark {
-  /* 暗色主题 — Claude 式紫调暖黑（替代 Linear 近纯黑：有色温的深底更柔和） */
-  --background: #17171e;
-  --foreground: #eceaf2;
-  --card: #1e1e28;
-  --card-foreground: #eceaf2;
-  --popover: #232331;
-  --popover-foreground: #eceaf2;
-  --primary: #7a84dc;
+  /* Precision Biotech Studio（暗色模式）— 深空石墨高质感层次 */
+  --background: #0f1117;
+  --foreground: #f1f5f9;
+  --card: #161922;
+  --card-foreground: #f1f5f9;
+  --popover: #1b1f2b;
+  --popover-foreground: #f1f5f9;
+  --primary: #6366f1;
   --primary-foreground: #ffffff;
-  --secondary: #24242f;
-  --secondary-foreground: #c9c6d8;
-  --muted: #262632;
-  --muted-foreground: #94919f;
-  --accent: #2a2a38;
-  --accent-foreground: #eceaf2;
-  --destructive: #ef6b6b;
-  --border: #2f2f3e;
-  --input: #3b3a4c;
-  --ring: #7a84dc;
-  --chart-1: #7a84dc;
-  --chart-2: #3db5b5;
-  --chart-3: #9b7ed8;
-  --chart-4: #d9a24e;
-  --chart-5: #94919f;
-  --sidebar: #1b1b24;
-  --sidebar-foreground: #eceaf2;
-  --sidebar-primary: #7a84dc;
+  --secondary: #1e2330;
+  --secondary-foreground: #cbd5e1;
+  --muted: #1e2330;
+  --muted-foreground: #94a3b8;
+  --accent: #232838;
+  --accent-foreground: #f1f5f9;
+  --destructive: #ef4444;
+  --border: #262b3a;
+  --input: #333a4d;
+  --ring: #6366f1;
+  --chart-1: #6366f1;
+  --chart-2: #14b8a6;
+  --chart-3: #a78bfa;
+  --chart-4: #f59e0b;
+  --chart-5: #94a3b8;
+  --sidebar: #13161f;
+  --sidebar-foreground: #f1f5f9;
+  --sidebar-primary: #6366f1;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #24242f;
-  --sidebar-accent-foreground: #eceaf2;
-  --sidebar-border: #2f2f3e;
-  --sidebar-ring: #7a84dc;
-  /* 语义色配对 — 暗色（低亮度色块 + 深染底） */
-  --cryoem: #3db5b5;
-  --cryoem-bg: #1a2e2e;
-  --xray: #9b7ed8;
-  --xray-bg: #28203a;
-  --nmr: #d9a24e;
-  --nmr-bg: #302818;
-  --accent-light: #262638;
-  --elev-1: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(255 255 255 / 0.02);
-  --elev-2: 0 2px 6px rgb(0 0 0 / 0.4), 0 4px 18px rgb(0 0 0 / 0.45);
-  --elev-3: 0 4px 14px rgb(0 0 0 / 0.45), 0 14px 36px rgb(0 0 0 / 0.55), 0 24px 60px rgb(0 0 0 / 0.4);
-  --glow-primary: 0 0 0 1px rgb(122 132 220 / 0.28), 0 2px 12px -2px rgb(122 132 220 / 0.35), 0 12px 32px -8px rgb(122 132 220 / 0.38);
+  --sidebar-accent: #1f2436;
+  --sidebar-accent-foreground: #a5b4fc;
+  --sidebar-border: #262b3a;
+  --sidebar-ring: #6366f1;
+  --cryoem: #14b8a6;
+  --cryoem-bg: #112a29;
+  --xray: #a78bfa;
+  --xray-bg: #231b36;
+  --nmr: #f59e0b;
+  --nmr-bg: #2e2412;
+  --accent-light: #1e2236;
+  --elev-1: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(255 255 255 / 0.03);
+  --elev-2: 0 2px 6px rgb(0 0 0 / 0.42), 0 6px 20px rgb(0 0 0 / 0.45);
+  --elev-3: 0 4px 14px rgb(0 0 0 / 0.5), 0 14px 36px rgb(0 0 0 / 0.58);
+  --glow-primary: 0 0 0 1px rgb(99 102 241 / 0.3), 0 2px 12px -2px rgb(99 102 241 / 0.35), 0 12px 32px -8px rgb(99 102 241 / 0.38);
 }
 
 @layer base {

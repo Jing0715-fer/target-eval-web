@@ -38,6 +38,11 @@ jobs:
       - name: Check Next.js App Router API exports
         run: node scripts/check-api-routes.mjs
 
+      - name: Generate Prisma Client & Typecheck src
+        run: |
+          bun run db:generate
+          bun run typecheck
+
       - name: Run backend unit tests
         run: bun run test
 

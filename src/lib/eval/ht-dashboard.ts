@@ -1652,7 +1652,7 @@ export async function backfillImportedStats(
   await runBounded(pending, FILE_READ_CONCURRENCY, async (t) => {
     const path = resolveImportedReportPath(reportPathById, t)!
     try {
-      const fh = await open(path, 'r')
+      const fh = await open(/* turbopackIgnore: true */ path, 'r')
       try {
         const buf = Buffer.alloc(IMPORTED_BACKFILL_PREFIX_BYTES)
         const { bytesRead } = await fh.read(buf, 0, IMPORTED_BACKFILL_PREFIX_BYTES, 0)

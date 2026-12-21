@@ -442,6 +442,26 @@ export interface Scores {
   llmAdjust?: LlmScoreAdjustInfo
 }
 
+export interface AgentTraceStepSummary {
+  step: number
+  kind: 'skill' | 'tool' | 'compaction' | 'critic' | 'revision'
+  name: string
+  hitCount?: number
+  summary: string
+  durationMs: number
+}
+
+export interface AgentScoreReviewMeta {
+  skillsLoaded: string[]
+  internalHitCount: number
+  criticPassed: boolean
+  criticIssues: string[]
+  revised: boolean
+  userHypothesis?: string
+  reevalAt?: string
+  toolTrace: AgentTraceStepSummary[]
+}
+
 /** v2.18：LLM 智能复核调整明细（score-llm.ts 产出并应用；评分卡展示） */
 export interface LlmScoreAdjustInfo {
   /** AI 复核是否实际调整了分数（false = 复核确认维持系统分） */
@@ -460,6 +480,8 @@ export interface LlmScoreAdjustInfo {
   engine?: string
   /** 复核耗时 ms */
   durationMs: number
+  /** P0：多阶段 Agent 评估轨迹与质检元数据 */
+  agentMeta?: AgentScoreReviewMeta
 }
 
 export interface MethodStats {
@@ -939,6 +961,8 @@ export interface JobDetail {
   status: JobStatus
   mode: InputMode
   uniprotId: string | null
+  /** 作业标题（蛋白名 + 聚合蛋白 nsp 标注），与列表接口 GET /api/jobs 保持一致 */
+  title?: string | null
   goal: string | null
   progress: JobProgress | null
   logs: string[]

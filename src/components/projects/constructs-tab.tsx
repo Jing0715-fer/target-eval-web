@@ -1,9 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Copy, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Copy, Pencil, Plus, Trash2, Wrench } from 'lucide-react'
 import { CONSTRUCT_STATUSES } from '@/lib/projects/constants'
 import { cn } from '@/lib/utils'
+import { TroubleshootPanel } from './troubleshoot-panel'
 import { CONSTRUCT_CLS, type ProjectConstructRow, type ProjectDetail } from './types'
 
 export function ConstructsTab({
@@ -16,6 +17,7 @@ export function ConstructsTab({
   onNotice: (msg: string) => void
 }) {
   const [cFormOpen, setCFormOpen] = useState(false)
+  const [troubleshootOpen, setTroubleshootOpen] = useState(false)
   const [editingConstructId, setEditingConstructId] = useState<string | null>(null)
   const [cName, setCName] = useState('')
   const [cTargetId, setCTargetId] = useState('')
@@ -33,6 +35,7 @@ export function ConstructsTab({
 
   useEffect(() => {
     setCFormOpen(false)
+    setTroubleshootOpen(false)
     setEditingConstructId(null)
     setExpandedSeqIds({})
   }, [detail.id])
@@ -126,22 +129,40 @@ export function ConstructsTab({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11px] text-muted-foreground">
           集中追踪每个截短/突变构建体的载体、标签、表达量与淘汰原因，自动入库知识库供后续参考。
         </p>
-        <button
-          type="button"
-          onClick={() => {
-            if (cFormOpen) { setCFormOpen(false); resetConstructForm() }
-            else { resetConstructForm(); setCFormOpen(true) }
-          }}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90"
-        >
-          <Plus className="size-3.5" />
-          {cFormOpen ? '收起表单' : '新增构建体'}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setTroubleshootOpen(v => !v)}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 text-xs font-medium text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
+          >
+            <Wrench className="size-3" />
+            {troubleshootOpen ? '收起故障诊断' : 'AI 故障诊断 / 二轮救场'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (cFormOpen) { setCFormOpen(false); resetConstructForm() }
+              else { resetConstructForm(); setCFormOpen(true) }
+            }}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+          >
+            <Plus className="size-3.5" />
+            {cFormOpen ? '收起表单' : '新增构建体'}
+          </button>
+        </div>
       </div>
+
+      {troubleshootOpen && (
+        <TroubleshootPanel
+          detail={detail}
+          onDetailUpdated={onDetailUpdated}
+          onClose={() => setTroubleshootOpen(false)}
+        />
+      )}
 
       {cFormOpen && (
         <form onSubmit={handleSaveConstruct} className="space-y-2 rounded-xl border border-primary/25 bg-muted/20 p-3">

@@ -182,6 +182,18 @@ bun run dev                   # http://localhost:3000
 
 生产构建：`bun run build && bun start`
 
+### 本地质量门禁（提交前必跑）
+
+```bash
+bun run verify                # 依次执行 src 类型检查 + API 路由守卫 + 单元测试
+# 或分步执行：
+bun run typecheck             # 校验 src/**（走 bun x tsc -p tsconfig.src.json --noEmit）
+bun run check:routes          # 校验 App Router API 路由无非法导出
+bun run test                  # 运行 tests/unit 单元测试（含 Agent 基准回归）
+```
+
+> **注意**：请务必使用 `bun run typecheck`（不要运行 `npx tsc` — Windows/Bun 环境下 `npx` 找不到 `.cmd` shim 会回退到空占位包并假阳性返回 0）。CI（`.github/workflows/ci.yml`）同样已接入 `bun run typecheck`。
+
 > 首次启动即用内置 Z.ai 引擎，无需任何 Key。EMF/WMF 矢量图转换需安装 `soffice`（Debian/Ubuntu: `apt-get install libreoffice-core`），未安装时自动跳过不影响其余功能。
 
 ## 技术栈
@@ -195,7 +207,7 @@ Next.js 16（App Router）· TypeScript · Tailwind CSS 4 · shadcn/ui · Prisma
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/evaluate` | 创建评估作业（uniprot / sequence / docx；可附构建序列）→ 异步执行 |
-| POST | `/api/evaluate/sync` | 同步流式评估（NDJSON 进度 + 心跳 + 14s 段 checkpoint 续跑）— 无状态部署主路径，前端自动探测切换 |
+| POST | `/api/evaluate/sync` | 同步流式评估（NDJSON 进度 + 心跳 + 18s 段 checkpoint 续跑）— 无状态部署主路径，前端自动探测切换 |
 | POST | `/api/evaluate/upload/init` | 分块上传①：建会话 + 配额检查 → `{uploadId, chunkSize}` |
 | PUT | `/api/evaluate/upload/chunk?uploadId&offset` | 分块上传②：2MB 原始二进制块，逐块重试 |
 | POST | `/api/evaluate/upload/complete` | 分块上传③：触发**后台异步解析**（毫秒级返回） |
@@ -205,6 +217,7 @@ Next.js 16（App Router）· TypeScript · Tailwind CSS 4 · shadcn/ui · Prisma
 | POST | `/api/evaluate/batch-report` | **v1.12 异步**：立即返回 running，LLM 四段式后台生成合并报告（含客户评估表逐条回应） |
 | GET | `/api/evaluate/batch-report?id=` | 查询合并报告状态 / 内容（`&download=1` 下载 HTML） |
 | GET | `/api/jobs` · `/api/jobs/{id}` | 本人作业列表 · 详情 / 进度轮询 |
+| POST | `/api/jobs/{id}/reeval` | 注入科学家假设执行多轮 Agent 局部重评（基于 `llm-ctx.json` 证据快照） |
 | DELETE | `/api/jobs/{id}` | 取消 / 删除作业（含磁盘产物） |
 | GET | `/api/jobs/{id}/report` | 单靶点 HTML 报告（`?download=1` 下载） |
 | GET | `/api/assets/{id}` | 评估表实验图片流（仅归属者） |

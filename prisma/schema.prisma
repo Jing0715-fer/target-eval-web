@@ -344,9 +344,10 @@ model Project {
   clientOrg     String?  // 客户/合作单位
   clientContact String?  // 联系人
   owner         String?  // 内部负责人
-  stage         String   @default("evaluating") // evaluating | contracted | construct_design | expression | purification | cryoem_grid | data_collection | structure_solved | delivered | paused
+  stage         String   @default("evaluating") // lead | evaluating | contracted | construct_design | expression | purification | cryoem_grid | data_collection | structure_solved | delivered | paused
   priority      String   @default("normal") // high | normal | low
   methodGoal    String?  // Cryo-EM | X-ray | NMR | Hybrid
+  leadMetaJson  String?  // JSON: { bdOwner, leadSource, estimatedBudget, winProbability, nextFollowUpAt, leadNotes }
   targetIdsJson String?  // JSON: string[]（关联 UniProt / KbTarget ID）
   jobIdsJson    String?  // JSON: string[]（关联 EvaluationJob ID）
   batchReportId String?  // 关联 BatchReport ID

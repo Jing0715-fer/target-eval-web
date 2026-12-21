@@ -23,7 +23,8 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { KbChatDrawer } from '@/components/eval/kb-chat-drawer'
-import { WorkspaceHeader, WorkspaceHero } from '@/components/eval/app-shell'
+import { WorkspaceHero } from '@/components/eval/app-shell'
+import { StudioShell } from '@/components/layout/studio-shell'
 import { AppFooter } from '@/components/eval/app-footer'
 import { GeniusCompareTab } from '@/components/kb/genius-compare-tab'
 
@@ -310,17 +311,24 @@ export default function KnowledgeBasePage() {
   }
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background text-foreground">
-      {/* 统一三工作区顶栏 */}
-      <WorkspaceHeader
-        activeTab="kb"
-        actions={
-          <>
+    <StudioShell
+      activeNav="kb"
+      pageTitle="结构生物学靶点知识库"
+      pageMeta={
+        stats ? (
+          <span className="rounded-full border border-border bg-muted/60 px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+            {stats.counts.targets} 靶点 · {stats.counts.structures} PDB · {stats.counts.chunks} 切块
+          </span>
+        ) : undefined
+      }
+      onOpenKbAssistant={() => { setChatTarget(null); setChatOpen(true) }}
+      headerActions={
+        <>
           <button
             type="button"
             disabled={Boolean(opsBusy)}
             onClick={() => void runOp('backfill', '/api/kb/backfill', { limit: 100 }, d => `已同步 ${d.processed} 个历史评估作业到知识库`)}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 md:inline-flex"
+            className="hidden h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 md:inline-flex"
           >
             <RefreshCw className={cn('size-3.5', opsBusy === 'backfill' && 'animate-spin')} />
             同步历史
@@ -329,7 +337,7 @@ export default function KnowledgeBasePage() {
             type="button"
             disabled={Boolean(opsBusy)}
             onClick={() => void runOp('pmc', '/api/kb/pmc', { limit: 15 }, d => `PMC Methods 抓取完成：新增 ${d.enriched} 篇（+${d.chunksUpserted} 检索块）`)}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 md:inline-flex"
+            className="hidden h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 md:inline-flex"
           >
             <BookOpen className="size-3.5" />
             抓 PMC Methods
@@ -347,25 +355,25 @@ export default function KnowledgeBasePage() {
               const ot = d.openTargets as { enriched?: number } | null
               return `7 源扩展补全完成：EMDB +${em?.enriched ?? 0} · PDBe-KB +${pk?.enriched ?? 0} · STRING +${sp?.enriched ?? 0} · EuropePMC +${(ep?.recoveredMethods ?? 0) + (ep?.preprintsAdded ?? 0)} · OpenTargets +${ot?.enriched ?? 0} · ChEMBL +${ch?.enriched ?? 0} · AF域 +${af?.enriched ?? 0}`
             })}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-2.5 text-xs font-medium text-primary hover:bg-primary/10 disabled:opacity-50 lg:inline-flex"
+            className="hidden h-8 items-center gap-1 rounded-lg border border-[#0d9488]/35 bg-[#0d9488]/5 px-2.5 text-xs font-medium text-[#0d9488] hover:bg-[#0d9488]/15 disabled:opacity-50 lg:inline-flex"
           >
             <BarChart3 className={cn('size-3.5', opsBusy === 'enrich' && 'animate-pulse')} />
-            {opsBusy === 'enrich' ? '补全中…' : '一键补全 7 源数据'}
+            {opsBusy === 'enrich' ? '补全中…' : '7 源补全'}
           </button>
           <button
             type="button"
             disabled={Boolean(opsBusy)}
             onClick={() => void runOp('reindex', '/api/kb/reindex', { rebuildFts: true }, d => `离线重解析完成：FTS5 重建 ${d.ftsRebuilt} 检索块`)}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 lg:inline-flex"
+            className="hidden h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 xl:inline-flex"
           >
             <RotateCcw className={cn('size-3.5', opsBusy === 'reindex' && 'animate-spin')} />
-            离线重解析
+            重解析
           </button>
           <button
             type="button"
             disabled={Boolean(opsBusy)}
             onClick={() => void runOp('backup', '/api/kb/backup', { includeRawLake: true }, d => `热备份已生成：${(d.backup as BackupRow)?.name}`)}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 lg:inline-flex"
+            className="hidden h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 xl:inline-flex"
           >
             <Download className="size-3.5" />
             热备份
@@ -373,16 +381,16 @@ export default function KnowledgeBasePage() {
           <button
             type="button"
             onClick={() => { setChatTarget(null); setChatOpen(true) }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground shadow-sm transition hover:opacity-90"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90"
           >
             <MessageSquare className="size-3.5" />
             知识库问答
           </button>
-          </>
-        }
-      />
+        </>
+      }
+    >
 
-      <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 pt-6 pb-8 sm:px-6">
+      <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 pt-5 pb-8 sm:px-6">
         <WorkspaceHero
           eyebrow="Knowledge Studio"
           eyebrowRight="靶点与实验知识沉淀"
@@ -867,6 +875,6 @@ export default function KnowledgeBasePage() {
 
       <AppFooter />
       <KbChatDrawer open={chatOpen} onOpenChange={setChatOpen} activeTargetId={chatTarget} />
-    </div>
+    </StudioShell>
   )
 }

@@ -100,7 +100,7 @@ export function WorkspaceHeader({
       <span className="mx-1 hidden h-4 w-px bg-border sm:block" aria-hidden />
       <nav className="flex items-center gap-0.5" aria-label="主工作区导航">
         <Link
-          href="/"
+          href="/eval"
           className={cn(
             'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition sm:px-2.5',
             activeTab === 'eval'
@@ -111,7 +111,7 @@ export function WorkspaceHeader({
           靶点评估
         </Link>
         <Link
-          href="/projects"
+          href="/"
           className={cn(
             'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition sm:px-2.5',
             activeTab === 'projects'
@@ -274,7 +274,7 @@ export function AppHeader({
           靶点评估
         </span>
         <Link
-          href="/projects"
+          href="/"
           className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
         >
           <FolderKanban className="size-3.5" aria-hidden />

@@ -1,7 +1,7 @@
 /**
  * 项目管理模块共享类型、视觉常量与纯函数工具（Phase 13 模块化拆分）。
  */
-import type { MilestoneParams } from '@/lib/projects/constants'
+import type { MilestoneParams, ProjectLeadMeta } from '@/lib/projects/constants'
 import type { ProjectGeniusMeta } from '@/lib/projects/service'
 
 export type ProjectViewMode = 'kanban' | 'list' | 'gantt' | 'workload' | 'analytics'
@@ -30,6 +30,7 @@ export interface ProjectSummary {
   geniusOrderId?: string | null
   geniusCode?: string | null
   geniusMeta?: ProjectGeniusMeta | null
+  leadMeta?: ProjectLeadMeta | null
   geniusLastSyncedAt?: string | null
   hasBlockedMilestone?: boolean
   latestMilestoneFailed?: boolean
@@ -124,15 +125,16 @@ export interface AvailableJobOption {
 }
 
 export const KANBAN_GROUPS = [
+  { key: '意向线索', label: '意向线索 · 商机', stages: ['lead'], accent: 'border-amber-500/30 bg-amber-500/[0.04]' },
   { key: '评估立项', label: '评估与立项', stages: ['evaluating', 'contracted'], accent: 'border-indigo-500/30 bg-indigo-500/[0.04]' },
-  { key: '实验执行', label: '构建 · 表达 · 纯化 · 制样', stages: ['construct_design', 'expression', 'purification', 'cryoem_grid'], accent: 'border-cyan-500/30 bg-cyan-500/[0.04]' },
-  { key: '结构解析', label: '数据收集与解析', stages: ['data_collection', 'structure_solved'], accent: 'border-amber-500/30 bg-amber-500/[0.04]' },
+  { key: '实验执行', label: '构建 · 表达 · 纯化 · 解析', stages: ['construct_design', 'expression', 'purification', 'cryoem_grid', 'data_collection', 'structure_solved'], accent: 'border-teal-500/30 bg-teal-500/[0.04]' },
   { key: '结果交付', label: '已交付结题 / 暂停', stages: ['delivered', 'paused'], accent: 'border-emerald-500/30 bg-emerald-500/[0.04]' },
 ] as const
 
 export const STAGE_BADGE: Record<string, string> = {
-  evaluating: 'border-slate-400/40 bg-slate-500/10 text-slate-700 dark:text-slate-300',
-  contracted: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
+  lead: 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  evaluating: 'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
+  contracted: 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300',
   construct_design: 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300',
   expression: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300',
   purification: 'border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300',
@@ -178,5 +180,5 @@ export function isProjectAllDelivered(p: Pick<ProjectSummary, 'stage' | 'deliver
 
 export function isLinkableRef(ref: string | null | undefined): boolean {
   if (!ref) return false
-  return ref.startsWith('/api/projects/') || ref.startsWith('/?') || /^https?:\/\//i.test(ref)
+  return ref.startsWith('/api/projects/') || ref.startsWith('/?') || ref.startsWith('/eval?') || /^https?:\/\//i.test(ref)
 }

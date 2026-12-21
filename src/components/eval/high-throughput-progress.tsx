@@ -52,6 +52,7 @@ import { cn } from '@/lib/utils'
 import { formatDuration } from './format'
 import { cacheJobDetail, getCachedJobDetail } from './job-cache'
 import { EvalLogConsole } from './log-console'
+import { MultiTargetCompareDialog } from './multi-target-compare-panel'
 import { ProgressPanel } from './progress-panel'
 import { ReportDownloadMenu } from './report-download-menu'
 import type { BatchItem, BatchState } from './use-evaluation-flow'
@@ -178,6 +179,8 @@ export function HighThroughputView({ flow, onOpenJob, onOpenBatchReport, onNewEv
   const [groupLogs, setGroupLogs] = useState<Record<number, { loading: boolean; lines: string[] }>>({})
   /** v2.25 日志弹窗：当前打开的组（null = 关闭） */
   const [logDialogGroup, setLogDialogGroup] = useState<number | null>(null)
+  /** P5-3：高通量完成靶点直接发起多靶点组合立项对比弹窗 */
+  const [portfolioCompareOpen, setPortfolioCompareOpen] = useState(false)
   /** v2.38 报告 zip 导入（非 running 阶段） */
   const [importingZip, setImportingZip] = useState(false)
   /** v2.83：导入进度（百份级导入可达分钟级 — 按钮实时反馈） */
@@ -203,6 +206,15 @@ export function HighThroughputView({ flow, onOpenJob, onOpenBatchReport, onNewEv
   const isStopped = flow.phase === 'stopped'
   const isDone = flow.phase === 'done'
   const doneTargets = allItems.filter((it) => it.status === 'done').length
+  // P5-3：收集本批次已完成且具备 jobId 的靶点（最多 12 个）用于组合立项分层
+  const htCompareJobIds: string[] = []
+  const htCompareLabels: Record<string, string> = {}
+  for (const it of allItems) {
+    if (it.status === 'done' && it.jobId && !htCompareLabels[it.jobId] && htCompareJobIds.length < 12) {
+      htCompareJobIds.push(it.jobId)
+      htCompareLabels[it.jobId] = it.label || it.jobId
+    }
+  }
   /** v2.60：导入既有报告而跳过的靶点（计入完成口径 — 「N 评估 + M 载入」；
    *  旧版 localStorage 运行无 imported 字段，回退按 skipNote 前缀「已导入」识别） */
   const importedTargets = allItems.filter((it) => isImportedItem(it)).length
@@ -1101,6 +1113,19 @@ export function HighThroughputView({ flow, onOpenJob, onOpenBatchReport, onNewEv
               {directSummaryReady ? '继续运行 · 直接出汇总报告' : '继续运行'}
             </Button>
           )}
+          {htCompareJobIds.length >= 2 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setPortfolioCompareOpen(true)}
+              className="h-9 gap-1.5 rounded-lg border-emerald-500/40 bg-emerald-500/[0.06] px-3.5 text-[12.5px] font-medium text-emerald-700 hover:bg-emerald-500/15 active:scale-[0.97] dark:text-emerald-300"
+              title="调用多靶点立项对比 Agent，对本批次已完成靶点按 P0/P1/P2 分层并支持一键批量立项"
+            >
+              <Layers className="size-3.5" aria-hidden />
+              AI 组合立项分层（{htCompareJobIds.length} 靶点）
+            </Button>
+          )}
           {reportableGroups > 0 && (
             <Button
               type="button"
@@ -1156,6 +1181,14 @@ export function HighThroughputView({ flow, onOpenJob, onOpenBatchReport, onNewEv
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* P5-3：高通量组合立项分层与一键批量立项弹窗 */}
+      <MultiTargetCompareDialog
+        open={portfolioCompareOpen}
+        onOpenChange={setPortfolioCompareOpen}
+        jobIds={htCompareJobIds}
+        jobLabels={htCompareLabels}
+      />
     </div>
   )
 }

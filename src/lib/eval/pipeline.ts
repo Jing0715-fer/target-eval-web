@@ -37,6 +37,7 @@ import { searchRcsbHomologs, fetchUniprotForEntryEntity } from './rcsb-search'
 import { buildLiteratureQuery, searchPubmed, fetchPubmedByPmids } from './pubmed'
 import { computeScores } from './score'
 import { reviewScoresWithLlm, applyLlmScoreAdjust } from './score-llm'
+import { runAgenticScoreReview, type AgenticScoreReviewOutcome } from '@/lib/agent/eval-orchestrator'
 import { analyzeOligomericState } from './oligomer'
 import { analyzeInteractionEvidence } from './interaction'
 import { analyzeMwAugmentation } from './mw-augment'
@@ -51,7 +52,7 @@ import { renderReportHtml } from './report-html'
 import { compareSequences, describeComparison } from './seq-compare'
 import { detectAntibody } from './antibody'
 import { getEngineSummary } from './llm-provider'
-import { hasOtherActiveJobs } from './job-manager'
+import { attachJobSteerHandler, hasOtherActiveJobs } from './job-manager'
 import { splitPdbsByRange, splitBlastByRange, type ResidueRange } from './range-filter'
 import { matchDomainHint } from './domain-range'
 import { extractLigandsFromText, extractLigandCandidatesFromText, fetchLigandStructures, normalizeLigandRaw, resolveLigandInput, enrichLigandDetail, type LigandInput, type LigandResolution } from './ligand'
@@ -2549,17 +2550,17 @@ class SegmentRunner {
     if (!st.scores.llmAdjust && st.scoreLlmAttempts < 2) {
       // 段预算闸门：复核是单次 LLM 调用（含供应商层重试），预留预算才开启；
       // 不足则 handoff（守卫使下一段零成本重入，不重算上游分析）。
-      // v2.18.1（代码审查 P2-2）：闸门随段预算伸缩（min(12s, segBudget×0.85)，下限 6s）—
-      // 小段部署（EVAL_SYNC_SEGMENT_MS 可低至 ~10s）下固定 12s 会造成无限 handoff 乒乓。
-      const needMs = Math.min(12_000, Math.max(6_000, Math.trunc(this.segBudgetMs * 0.85)))
+      // v2.18.1 / N4 修复：闸门随段预算伸缩（min(15s, segBudget×0.85)，下限 6s）—
+      // 保证推理模型快速复核（~12s）获得充足段内余量，同时避免小段部署（如 10-12s）无限 handoff 乒乓。
+      const needMs = Math.min(15_000, Math.max(6_000, Math.trunc(this.segBudgetMs * 0.85)))
       const budget = budgetLeft(this.cb)
       if (budget < needMs) {
         this.report('score', '等待 AI 复核评分（下一段继续）…', 0.75)
         return this.handoff()
       }
-      const timeoutMs = Math.max(6_000, Math.min(30_000, budget - 1_500))
-      this.report('score', 'AI 复核评分（LLM 专家修正，±2 以内）…', 0.75)
-      const out = await reviewScoresWithLlm({
+      const timeoutMs = Math.max(6_000, Math.min(60_000, budget - 800))
+      const useMultiTurnAgent = timeoutMs >= 20_000
+      const reviewPayload = {
         sequenceLength: this.effectiveSequenceLength(),
         features: this.effectiveFeatures(),
         directPdbs: st.directPdbs,
@@ -2585,20 +2586,100 @@ class SegmentRunner {
               return `${b.geneName ?? b.accession}（${lvl === 'complex' ? `复合物结构支持${b.evidencePdbCount ? ` ${b.evidencePdbCount} 个` : ''}` : lvl === 'homolog' ? `同源复合物结构支持${b.evidencePdbCount ? ` ${b.evidencePdbCount} 个` : ''}` : `仅实验证据（低可信${b.pdbCount ? `，伙伴自身 ${b.pdbCount} 个结构不构成互作证据` : ''}）`}）`
             }).join('、')
           : undefined,
-      }, st.scores, AbortSignal.any([this.signal, AbortSignal.timeout(timeoutMs)]))
+      }
+      this.report(
+        'score',
+        useMultiTurnAgent
+          ? 'AI 多轮专家 Agent 复核评分（含内部经验检索与 Critic 校验）…'
+          : 'AI 复核评分（低预算快速通道，±2 以内）…',
+        0.75,
+      )
+      const out = useMultiTurnAgent
+        ? await runAgenticScoreReview(reviewPayload, st.scores, {
+            signal: AbortSignal.any([this.signal, AbortSignal.timeout(timeoutMs)]),
+            parentSignal: this.signal,
+            maxSteps: timeoutMs >= 32_000 ? 3 : 2,
+            enableCritic: timeoutMs >= 28_000,
+            onAgentReady: steer => attachJobSteerHandler(this.input.jobId, steer),
+            onEvent: ev => {
+              if (ev.type === 'status') {
+                this.report('score', ev.message, 0.82)
+                this.log(`[Agent] ${ev.message}`)
+              } else if (ev.type === 'skill') {
+                if (ev.skills.length > 0) {
+                  this.log(`[Agent] 加载领域技能：${ev.skills.join('、')}`)
+                }
+              } else if (ev.type === 'tool_start') {
+                this.report('score', `专家 Agent 正在调用 ${ev.tool}…`, 0.84)
+                this.log(`[Agent] 第 ${ev.step} 轮调用工具：${ev.tool}`)
+              } else if (ev.type === 'tool_end') {
+                if (ev.error) {
+                  this.log(`[Agent] 工具失败：${ev.tool}（${ev.error}）`, 'warn')
+                } else {
+                  this.log(
+                    `[Agent] 工具完成：${ev.tool}（命中 ${ev.hitCount} 条，${(ev.durationMs / 1000).toFixed(1)}s）`,
+                  )
+                }
+              } else if (ev.type === 'compaction') {
+                this.log(`[Agent] 上下文自动压缩：${ev.beforeChars} → ${ev.afterChars} 字符`)
+              } else if (ev.type === 'critic') {
+                const msg = ev.passed
+                  ? 'Critic 质检通过，正在收敛评分…'
+                  : `Critic 发现 ${ev.issues.length} 项潜在矛盾，正在定向修订…`
+                this.report('score', msg, 0.9)
+                this.log(`[Agent] ${msg}`, ev.passed ? 'info' : 'warn')
+              }
+            },
+          })
+        : await reviewScoresWithLlm(
+            reviewPayload,
+            st.scores,
+            AbortSignal.any([this.signal, AbortSignal.timeout(timeoutMs)]),
+          )
       st.scoreLlmAttempts += 1
       // v2.18.1（代码审查 P1-2）：用户取消必须传播（与管线其他阶段同口径 —
       // 路由据此标 canceled）；仅复核超时/失败才软降级保留规则分。
       if (this.signal.aborted) throw new Error('评估已取消（AI 复核评分阶段）')
       if (out.ok && out.proposal) {
         const engine = await getEngineSummary()
-        const applied = applyLlmScoreAdjust(st.scores, out.proposal, { engine, durationMs: out.durationMs })
+        const agentOut: AgenticScoreReviewOutcome | null =
+          'skillsLoaded' in out ? (out as AgenticScoreReviewOutcome) : null
+        const applied = applyLlmScoreAdjust(st.scores, out.proposal, {
+          engine,
+          durationMs: out.durationMs,
+          ...(agentOut
+            ? {
+                agentMeta: {
+                  skillsLoaded: agentOut.skillsLoaded,
+                  internalHitCount: agentOut.internalHitCount,
+                  criticPassed: agentOut.criticPassed,
+                  criticIssues: agentOut.criticIssues,
+                  revised: agentOut.revised,
+                  toolTrace: agentOut.toolTrace.map(t => ({
+                    step: t.step,
+                    kind: t.kind,
+                    name: t.name,
+                    hitCount: t.hitCount,
+                    summary: t.summary,
+                    durationMs: t.durationMs,
+                  })),
+                },
+              }
+            : {}),
+        })
         st.scores = applied.scores
         const adj = applied.info
+        const agentTag = agentOut
+          ? [
+              agentOut.skillsLoaded.length > 0 ? `技能:${agentOut.skillsLoaded.join('/')}` : '',
+              agentOut.internalHitCount > 0 ? `内部经验命中:${agentOut.internalHitCount}条` : '',
+              agentOut.revised ? 'Critic修订' : agentOut.criticPassed ? 'Critic通过' : 'Critic未通过/告警',
+            ].filter(Boolean).join(' · ')
+          : '快速通道'
         if (adj.applied) {
-          this.log(`AI 复核调分：X-ray ${fmtAdj(adj.xray)} · Cryo-EM ${fmtAdj(adj.cryoem)} · NMR ${fmtAdj(adj.nmr)} → 总体 ${fmtAdj(adj.overall)}（置信度${adj.confidence === 'high' ? '高' : adj.confidence === 'medium' ? '中' : '低'}，${(out.durationMs / 1000).toFixed(1)}s）— ${adj.notes.overall || '三方法复核意见综合'}`)
+          this.log(`AI 复核调分：X-ray ${fmtAdj(adj.xray)} · Cryo-EM ${fmtAdj(adj.cryoem)} · NMR ${fmtAdj(adj.nmr)} → 总体 ${fmtAdj(adj.overall)}（置信度${adj.confidence === 'high' ? '高' : adj.confidence === 'medium' ? '中' : '低'}，${(out.durationMs / 1000).toFixed(1)}s${agentTag ? `，${agentTag}` : ''}）— ${adj.notes.overall || '三方法复核意见综合'}`)
         } else {
-          this.log(`AI 复核维持系统评分（X-ray/Cryo-EM/NMR 均 ±0，置信度${adj.confidence === 'high' ? '高' : adj.confidence === 'medium' ? '中' : '低'}）— ${adj.notes.overall || '规则评分与证据一致'}`)
+          this.log(`AI 复核维持系统评分（X-ray/Cryo-EM/NMR 均 ±0，置信度${adj.confidence === 'high' ? '高' : adj.confidence === 'medium' ? '中' : '低'}${agentTag ? `，${agentTag}` : ''}）— ${adj.notes.overall || '规则评分与证据一致'}`)
         }
       } else {
         // v2.18.1（代码审查 P1-1）：失败重试真实可达 — 分段模式交还 checkpoint，
@@ -2939,24 +3020,25 @@ class SegmentRunner {
       st.reportPath = path.join(reportDir, 'report.html')
       await fs.writeFile(st.reportPath, html, 'utf-8')
       st.reportMarkdown = generatedFullMarkdown || null
-      // v2.51：LLM 数据上下文快照（reportContext + 渲染元数据）落盘 — 供
-      // POST /api/jobs/{id}/regenerate-report 原地重跑 LLM 章节（不重收集数据）。
-      // 仅单靶点报告模式（deferred 并入合并报告，HT 有整靶点重跑通道）；失败不
-      // 阻塞评估（旧作业无快照 → 重跑接口明确提示重新评估）。
-      if (!deferReport) {
-        try {
-          const snapshot = {
-            v: 1 as const,
-            ctx: this.reportContext(),
-            methodStats: st.scores!.methodStats,
-            afFigure: st.afFigure,
-            totalPdbFound: st.totalPdbFound,
-            durationMs: Date.now() - st.t0,
-            assetDir: st.assetDir,
-          }
-          await fs.writeFile(path.join(reportDir, 'llm-ctx.json'), JSON.stringify(snapshot), 'utf-8')
-        } catch { /* 快照失败不阻塞报告 */ }
-      }
+    }
+    // v2.51 / N1 修复：LLM 数据上下文快照（reportContext + 渲染元数据）无条件落盘 —
+    // 不仅供单靶点 regenerate-report 重跑章节，也供所有作业（含 deferred 批量关联靶点）
+    // 的 POST /api/jobs/{id}/reeval 基于完整证据重算确定性规则基线。失败不阻塞评估。
+    if (st.scores) {
+      try {
+        const snapshotDir = path.join(process.cwd(), 'db', 'reports', this.input.jobId)
+        await fs.mkdir(snapshotDir, { recursive: true })
+        const snapshot = {
+          v: 1 as const,
+          ctx: this.reportContext(),
+          methodStats: st.scores.methodStats,
+          afFigure: st.afFigure,
+          totalPdbFound: st.totalPdbFound,
+          durationMs: Date.now() - st.t0,
+          assetDir: st.assetDir,
+        }
+        await fs.writeFile(path.join(snapshotDir, 'llm-ctx.json'), JSON.stringify(snapshot), 'utf-8')
+      } catch { /* 快照失败不阻塞报告 */ }
     }
     const reportPath = st.reportPath
 

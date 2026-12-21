@@ -13,7 +13,13 @@
     "db:migrate": "prisma migrate dev",
     "db:reset": "prisma migrate reset",
     "test": "bun test tests/unit",
-    "check:routes": "node scripts/check-api-routes.mjs"
+    "check:routes": "node scripts/check-api-routes.mjs",
+    "typecheck": "bun x tsc -p tsconfig.src.json --noEmit",
+    "typecheck:all": "bun x tsc --noEmit",
+    "verify": "bun run typecheck && bun run check:routes && bun run test",
+    "eval:bench": "bun run scripts/eval-bench.ts",
+    "smoke:standalone": "node scripts/smoke-standalone.mjs",
+    "verify:all": "bun run verify && bun run eval:bench"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

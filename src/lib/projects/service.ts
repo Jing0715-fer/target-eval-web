@@ -13,6 +13,13 @@ import { safeJson, upsertSingleKbChunk } from '@/lib/kb/chunk-utils'
 import { resolveJobKbContext, type JobKbContext } from '@/lib/kb/job-context'
 import { runProjectRetrospective } from './retrospective'
 import {
+  normalizeLeadMeta,
+  readProjectLeadMeta,
+  readProjectLeadMetaMap,
+  writeProjectLeadMeta,
+  type ProjectLeadMeta,
+} from './lead-meta'
+import {
   CONSTRUCT_STATUS_MAP,
   DELIVERABLE_KINDS,
   DELIVERABLE_STATUSES,
@@ -20,6 +27,7 @@ import {
   STAGE_MAP,
   type MilestoneParams,
 } from './constants'
+import { computeProjectDedupeKeys, stripRedundantCodeFromName } from './display'
 
 const KIND_LABEL: Record<string, string> = Object.fromEntries(DELIVERABLE_KINDS.map(k => [k.key, k.label]))
 const DSTATUS_LABEL: Record<string, string> = Object.fromEntries(DELIVERABLE_STATUSES.map(s => [s.key, s.label]))
@@ -63,6 +71,7 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
 
   let chunksUpserted = 0
   const stageLabel = STAGE_MAP[project.stage]?.label ?? project.stage
+  const leadMeta = await readProjectLeadMeta(project.id)
 
   // 1) 项目总览 chunk
   const overviewLines = [
@@ -71,6 +80,11 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
     `当前阶段: ${stageLabel}（优先级: ${project.priority}）`,
     project.clientOrg ? `客户/合作单位: ${project.clientOrg}${project.clientContact ? `（联系人: ${project.clientContact}）` : ''}` : '',
     project.owner ? `项目负责人: ${project.owner}` : '',
+    leadMeta?.bdOwner ? `BD/跟进人: ${leadMeta.bdOwner}` : '',
+    leadMeta?.leadSource ? `线索来源: ${leadMeta.leadSource}` : '',
+    leadMeta?.estimatedBudget ? `预计预算: ${leadMeta.estimatedBudget}` : '',
+    typeof leadMeta?.winProbability === 'number' ? `意向概率: ${leadMeta.winProbability}%` : '',
+    leadMeta?.nextFollowUpAt ? `下次跟进日期: ${leadMeta.nextFollowUpAt}` : '',
     project.methodGoal ? `目标技术路线: ${project.methodGoal}` : '',
     targetIds.length ? `关联靶点: ${targetIds.join(', ')}` : '',
     jobIds.length ? `关联评估作业: ${jobIds.join(', ')}` : '',
@@ -361,8 +375,11 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
     take: 150,
   })
 
+  const leadMetaMap = await readProjectLeadMetaMap(projects.map(p => p.id))
+
   return projects.map(p => {
     const geniusMeta = safeJson<ProjectGeniusMeta | null>(p.geniusMetaJson, null)
+    const leadMeta = leadMetaMap.get(p.id) ?? null
     const hasBlockedMilestone = p.milestones.some(m => m.status === 'blocked')
     const latestMilestoneFailed = p.milestones[0]?.status === 'failed'
     const latestMilestoneAt = p.milestones[0]?.recordedAt || p.milestones[0]?.createdAt?.toISOString() || null
@@ -394,6 +411,7 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
       sampleNames: [...sampleSet],
       latestActivitySummary,
       geniusMeta,
+      leadMeta,
       hasBlockedMilestone,
       latestMilestoneFailed,
       latestMilestoneAt,
@@ -428,6 +446,7 @@ export async function getProjectDetail(id: string) {
     : []
 
   const geniusMeta = safeJson<ProjectGeniusMeta | null>(p.geniusMetaJson, null)
+  const leadMeta = await readProjectLeadMeta(p.id)
 
   const { sharePasscode, ...pSafe } = p
   return {
@@ -436,6 +455,7 @@ export async function getProjectDetail(id: string) {
     targetIds: safeJson<string[]>(p.targetIdsJson, []),
     jobIds,
     geniusMeta,
+    leadMeta,
     linkedJobs: linkedJobs.map(j => {
       const sum = safeJson<Record<string, unknown> | null>(j.summary, null)
       const scores = sum && typeof sum.scores === 'object' ? (sum.scores as Record<string, { score?: number; rating?: string }>) : null
@@ -502,6 +522,7 @@ export interface CreateProjectInput {
   geniusServiceId?: string | null
   geniusOrderId?: string | null
   geniusCode?: string | null
+  leadMeta?: ProjectLeadMeta | null
 }
 
 export async function createProject(input: CreateProjectInput) {
@@ -564,16 +585,76 @@ export async function createProject(input: CreateProjectInput) {
     throw new Error('请填写项目名称，或选择要转立项的评估记录')
   }
 
+  const normalizedGeniusCode = input.geniusCode?.trim() || null
+  const normalizedGeniusServiceId = input.geniusServiceId?.trim() || null
+  const normalizedGeniusOrderId = input.geniusOrderId?.trim() || null
+  const normalizedOwner = input.owner?.trim() || null
+  const cleanName = stripRedundantCodeFromName(name, null, normalizedGeniusCode) || name
+
+  // 入库前自动防重：命中相同 Genius 编号/服务单/订单、同一合并报告/评估任务、或同名同单位时合并返回既有项目
+  const existingDup = await findExistingDuplicateProject({
+    name: cleanName,
+    clientOrg,
+    geniusCode: normalizedGeniusCode,
+    geniusServiceId: normalizedGeniusServiceId,
+    geniusOrderId: normalizedGeniusOrderId,
+    fromJobId: input.fromJobId?.trim() || null,
+    batchReportId,
+  })
+  if (existingDup) {
+    const mergedTargets = new Set<string>([...safeJson<string[]>(existingDup.targetIdsJson, []), ...targetIds])
+    const mergedJobs = new Set<string>([...safeJson<string[]>(existingDup.jobIdsJson, []), ...jobIds])
+    const mergedGeniusCode = existingDup.geniusCode || normalizedGeniusCode
+    const nextCleanName = stripRedundantCodeFromName(existingDup.name, existingDup.code, mergedGeniusCode) || existingDup.name
+
+    await db.project.update({
+      where: { id: existingDup.id },
+      data: {
+        name: nextCleanName,
+        clientOrg: existingDup.clientOrg || clientOrg,
+        clientContact: existingDup.clientContact || clientContact,
+        owner: existingDup.owner || normalizedOwner,
+        methodGoal: existingDup.methodGoal || methodGoal,
+        batchReportId: existingDup.batchReportId || batchReportId,
+        summary: existingDup.summary || (summary || null),
+        dueDate: existingDup.dueDate || input.dueDate || null,
+        geniusServiceId: existingDup.geniusServiceId || normalizedGeniusServiceId,
+        geniusOrderId: existingDup.geniusOrderId || normalizedGeniusOrderId,
+        geniusCode: mergedGeniusCode,
+        targetIdsJson: JSON.stringify([...mergedTargets]),
+        jobIdsJson: JSON.stringify([...mergedJobs]),
+      },
+    })
+
+    if (input.leadMeta) {
+      const existingLead = await readProjectLeadMeta(existingDup.id)
+      if (!existingLead) {
+        await writeProjectLeadMeta(existingDup.id, input.leadMeta)
+      }
+    }
+
+    await db.projectActivity.create({
+      data: {
+        projectId: existingDup.id,
+        action: 'dedupe_merged',
+        detail: `防重机制命中既有项目 ${existingDup.code}，已自动合并新提交的关联信息而非重复建项`,
+        actor: normalizedOwner || input.leadMeta?.bdOwner?.trim() || '系统',
+      },
+    })
+    await syncProjectToKb(existingDup.id)
+    return getProjectDetail(existingDup.id)
+  }
+
   const code = await generateProjectCode()
   const today = new Date().toISOString().slice(0, 10)
 
   const project = await db.project.create({
     data: {
       code,
-      name,
+      name: cleanName,
       clientOrg,
       clientContact,
-      owner: input.owner?.trim() || null,
+      owner: normalizedOwner,
       stage: input.stage && STAGE_MAP[input.stage] ? input.stage : (input.fromJobId || input.fromBatchReportId ? 'contracted' : 'evaluating'),
       priority: input.priority || 'normal',
       methodGoal,
@@ -583,11 +664,15 @@ export async function createProject(input: CreateProjectInput) {
       summary: summary || null,
       startDate: input.startDate || today,
       dueDate: input.dueDate || null,
-      geniusServiceId: input.geniusServiceId?.trim() || null,
-      geniusOrderId: input.geniusOrderId?.trim() || null,
-      geniusCode: input.geniusCode?.trim() || null,
+      geniusServiceId: normalizedGeniusServiceId,
+      geniusOrderId: normalizedGeniusOrderId,
+      geniusCode: normalizedGeniusCode,
     },
   })
+
+  if (input.leadMeta) {
+    await writeProjectLeadMeta(project.id, input.leadMeta)
+  }
 
   await db.projectActivity.create({
     data: {
@@ -597,8 +682,10 @@ export async function createProject(input: CreateProjectInput) {
         ? `由评估任务 #${input.fromJobId.slice(0, 8)} 一键转立项创建（编号 ${code}）`
         : input.fromBatchReportId
           ? `由合并报告 #${input.fromBatchReportId.slice(0, 8)} 一键转立项创建（编号 ${code}）`
-          : `新建项目 ${code} · ${name}`,
-      actor: input.owner?.trim() || '系统',
+          : project.stage === 'lead'
+            ? `新建意向线索 ${code} · ${name}`
+            : `新建项目 ${code} · ${name}`,
+      actor: input.owner?.trim() || input.leadMeta?.bdOwner?.trim() || '系统',
     },
   })
 
@@ -610,7 +697,7 @@ export async function createProject(input: CreateProjectInput) {
         title: input.fromBatchReportId ? '多靶点可行性合并评估报告' : '靶点结构解析可行性评估报告',
         version: 'v1.0',
         status: 'delivered',
-        fileRef: input.fromJobId ? `/?jobId=${input.fromJobId}` : `batch:${input.fromBatchReportId}`,
+        fileRef: input.fromJobId ? `/eval?jobId=${input.fromJobId}` : `batch:${input.fromBatchReportId}`,
         deliveredAt: today,
         notes: '立项前自动关联的评估报告交付物',
       },
@@ -652,6 +739,14 @@ export async function updateProject(id: string, patch: Partial<CreateProjectInpu
       deliveredAt,
     },
   })
+
+  if (patch.leadMeta !== undefined) {
+    const existingLead = await readProjectLeadMeta(id)
+    const merged = patch.leadMeta === null
+      ? null
+      : normalizeLeadMeta({ ...(existingLead ?? {}), ...patch.leadMeta })
+    await writeProjectLeadMeta(id, merged)
+  }
 
   if (nextStage !== prev.stage) {
     await db.projectActivity.create({
@@ -696,6 +791,244 @@ export async function deleteProject(id: string): Promise<boolean> {
     await db.$executeRawUnsafe(`DELETE FROM "KbChunkFts" WHERE "chunkId" = ?`, cid).catch(() => undefined)
   }
   return true
+}
+
+/** 归一并去重批量操作的项目 ID 列表（最多 100 条） */
+export function normalizeBatchProjectIds(rawIds: unknown, maxCount = 100): string[] {
+  if (!Array.isArray(rawIds)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of rawIds) {
+    const id = typeof item === 'string' ? item.trim() : ''
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+    if (out.length >= maxCount) break
+  }
+  return out
+}
+
+export async function deleteProjectsBatch(ids: string[]): Promise<{
+  deletedIds: string[]
+  notFoundIds: string[]
+  deletedCount: number
+}> {
+  const normalized = normalizeBatchProjectIds(ids)
+  const deletedIds: string[] = []
+  const notFoundIds: string[] = []
+  for (const id of normalized) {
+    const ok = await deleteProject(id)
+    if (ok) deletedIds.push(id)
+    else notFoundIds.push(id)
+  }
+  return {
+    deletedIds,
+    notFoundIds,
+    deletedCount: deletedIds.length,
+  }
+}
+
+async function findExistingDuplicateProject(candidate: {
+  name: string
+  clientOrg?: string | null
+  geniusCode?: string | null
+  geniusServiceId?: string | null
+  geniusOrderId?: string | null
+  fromJobId?: string | null
+  batchReportId?: string | null
+}) {
+  const candidateKeys = new Set(computeProjectDedupeKeys(candidate))
+  if (candidateKeys.size === 0 && !candidate.fromJobId && !candidate.batchReportId) {
+    return null
+  }
+
+  const rows = await db.project.findMany({
+    orderBy: { updatedAt: 'desc' },
+    select: {
+      id: true,
+      code: true,
+      name: true,
+      clientOrg: true,
+      clientContact: true,
+      owner: true,
+      methodGoal: true,
+      targetIdsJson: true,
+      jobIdsJson: true,
+      batchReportId: true,
+      summary: true,
+      dueDate: true,
+      geniusServiceId: true,
+      geniusOrderId: true,
+      geniusCode: true,
+    },
+  })
+
+  for (const row of rows) {
+    if (candidate.batchReportId && row.batchReportId && row.batchReportId === candidate.batchReportId) {
+      return row
+    }
+    if (candidate.fromJobId) {
+      const existingJobs = safeJson<string[]>(row.jobIdsJson, [])
+      if (existingJobs.includes(candidate.fromJobId)) {
+        return row
+      }
+    }
+    const rowKeys = computeProjectDedupeKeys(row)
+    if (rowKeys.some(k => candidateKeys.has(k))) {
+      return row
+    }
+  }
+  return null
+}
+
+export async function deduplicateExistingProjects(): Promise<{
+  duplicateGroups: number
+  removedCount: number
+  removedIds: string[]
+  keptIds: string[]
+}> {
+  await ensureKbSchema()
+  const rows = await db.project.findMany({
+    include: {
+      _count: { select: { constructs: true, milestones: true, deliverables: true } },
+    },
+    orderBy: { updatedAt: 'desc' },
+  })
+
+  if (rows.length <= 1) {
+    return { duplicateGroups: 0, removedCount: 0, removedIds: [], keptIds: [] }
+  }
+
+  // Union-Find 按查重键将重复项目归组
+  const parent = new Map<string, string>(rows.map(r => [r.id, r.id]))
+  const find = (id: string): string => {
+    const p = parent.get(id) ?? id
+    if (p === id) return id
+    const root = find(p)
+    parent.set(id, root)
+    return root
+  }
+  const union = (a: string, b: string) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent.set(rb, ra)
+  }
+
+  const keyOwner = new Map<string, string>()
+  for (const row of rows) {
+    const keys = computeProjectDedupeKeys(row)
+    if (row.batchReportId) keys.push(`batch:${row.batchReportId}`)
+    for (const k of keys) {
+      const prev = keyOwner.get(k)
+      if (prev) union(prev, row.id)
+      else keyOwner.set(k, row.id)
+    }
+  }
+
+  const groups = new Map<string, typeof rows>()
+  for (const row of rows) {
+    const root = find(row.id)
+    const list = groups.get(root) ?? []
+    list.push(row)
+    groups.set(root, list)
+  }
+
+  const richness = (r: (typeof rows)[number]) =>
+    r._count.constructs * 3 +
+    r._count.milestones * 2 +
+    r._count.deliverables * 2 +
+    (r.geniusServiceId ? 5 : 0) +
+    (r.geniusCode ? 4 : 0) +
+    (r.clientOrg ? 2 : 0) +
+    (r.owner ? 2 : 0) +
+    (r.summary ? 1 : 0)
+
+  let duplicateGroups = 0
+  const removedIds: string[] = []
+  const keptIds: string[] = []
+
+  for (const members of groups.values()) {
+    if (members.length <= 1) continue
+    duplicateGroups += 1
+    members.sort((a, b) => {
+      const diff = richness(b) - richness(a)
+      if (diff !== 0) return diff
+      return b.updatedAt.getTime() - a.updatedAt.getTime()
+    })
+    const [keeper, ...dups] = members
+    keptIds.push(keeper.id)
+
+    const mergedTargets = new Set<string>(safeJson<string[]>(keeper.targetIdsJson, []))
+    const mergedJobs = new Set<string>(safeJson<string[]>(keeper.jobIdsJson, []))
+    let clientOrg = keeper.clientOrg
+    let clientContact = keeper.clientContact
+    let owner = keeper.owner
+    let methodGoal = keeper.methodGoal
+    let batchReportId = keeper.batchReportId
+    let summary = keeper.summary
+    let dueDate = keeper.dueDate
+    let geniusServiceId = keeper.geniusServiceId
+    let geniusOrderId = keeper.geniusOrderId
+    let geniusCode = keeper.geniusCode
+
+    for (const dup of dups) {
+      for (const t of safeJson<string[]>(dup.targetIdsJson, [])) mergedTargets.add(t)
+      for (const j of safeJson<string[]>(dup.jobIdsJson, [])) mergedJobs.add(j)
+      if (!clientOrg && dup.clientOrg) clientOrg = dup.clientOrg
+      if (!clientContact && dup.clientContact) clientContact = dup.clientContact
+      if (!owner && dup.owner) owner = dup.owner
+      if (!methodGoal && dup.methodGoal) methodGoal = dup.methodGoal
+      if (!batchReportId && dup.batchReportId) batchReportId = dup.batchReportId
+      if (!summary && dup.summary) summary = dup.summary
+      if (!dueDate && dup.dueDate) dueDate = dup.dueDate
+      if (!geniusServiceId && dup.geniusServiceId) geniusServiceId = dup.geniusServiceId
+      if (!geniusOrderId && dup.geniusOrderId) geniusOrderId = dup.geniusOrderId
+      if (!geniusCode && dup.geniusCode) geniusCode = dup.geniusCode
+    }
+
+    const cleanName = stripRedundantCodeFromName(keeper.name, keeper.code, geniusCode) || keeper.name
+
+    await db.project.update({
+      where: { id: keeper.id },
+      data: {
+        name: cleanName,
+        clientOrg,
+        clientContact,
+        owner,
+        methodGoal,
+        batchReportId,
+        summary,
+        dueDate,
+        geniusServiceId,
+        geniusOrderId,
+        geniusCode,
+        targetIdsJson: JSON.stringify([...mergedTargets]),
+        jobIdsJson: JSON.stringify([...mergedJobs]),
+      },
+    })
+
+    await db.projectActivity.create({
+      data: {
+        projectId: keeper.id,
+        action: 'dedupe_merged',
+        detail: `一键查重合并了 ${dups.length} 条重复记录（${dups.map(d => d.code).join('、')}）`,
+        actor: '系统',
+      },
+    })
+
+    for (const dup of dups) {
+      const ok = await deleteProject(dup.id)
+      if (ok) removedIds.push(dup.id)
+    }
+    await syncProjectToKb(keeper.id)
+  }
+
+  return {
+    duplicateGroups,
+    removedCount: removedIds.length,
+    removedIds,
+    keptIds,
+  }
 }
 
 /* ---------------- 动态关联/解绑评估任务 ---------------- */

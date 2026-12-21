@@ -129,6 +129,7 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId, activeJob, on
   const [targets, setTargets] = useState<KbTargetOption[]>([])
   const [selectedTarget, setSelectedTarget] = useState<string>('')
   const [sourceScope, setSourceScope] = useState<'all' | 'public_db' | 'internal_exp' | 'genius_report'>('all')
+  const [enableExternalTools, setEnableExternalTools] = useState(true)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -323,6 +324,7 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId, activeJob, on
           batchReportId: activeJob?.kind === 'batch' ? activeJob.id : undefined,
           projectId: activeJob?.kind === 'project' ? activeJob.id : undefined,
           sourceScope,
+          enableExternalTools: enableExternalTools && sourceScope !== 'internal_exp' && sourceScope !== 'genius_report',
           stream: true,
           llm,
         }),
@@ -574,6 +576,21 @@ export function KbChatDrawer({ open, onOpenChange, activeTargetId, activeJob, on
             <option value="internal_exp">仅内部记录</option>
             <option value="genius_report">仅 Genius 实测/复盘</option>
           </select>
+          <button
+            type="button"
+            disabled={sourceScope === 'internal_exp' || sourceScope === 'genius_report'}
+            onClick={() => setEnableExternalTools(v => !v)}
+            title="允许 Copilot 按需联网补采 RCSB 实验元数据与 Europe PMC Methods 段落（本地 14 天缓存）"
+            className={cn(
+              'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-45',
+              enableExternalTools && sourceScope !== 'internal_exp' && sourceScope !== 'genius_report'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-border bg-background text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <Sparkles className="size-3" />
+            联网补采
+          </button>
           <div className="ml-auto flex items-center gap-1.5">
             <button
               type="button"

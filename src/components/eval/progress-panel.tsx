@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { STAGE_DEFS } from '@/lib/eval/types'
 import {
   Check,
@@ -8,7 +9,9 @@ import {
   Hourglass,
   Layers,
   LoaderCircle,
+  Send,
   ShieldCheck,
+  Sparkles,
   WifiOff,
   XCircle,
 } from 'lucide-react'
@@ -59,6 +62,44 @@ export interface ProgressPanelProps {
 export function ProgressPanel({ job, elapsedSec, networkIssue, canceling, onCancel, batch }: ProgressPanelProps) {
   const progress = job?.progress ?? null
   const isQueued = job?.status === 'pending'
+  const canSteer = Boolean(job?.id && (job.status === 'running' || job.status === 'pending'))
+  const [steerInput, setSteerInput] = useState('')
+  const [steerSending, setSteerSending] = useState(false)
+  const [steerFeedback, setSteerFeedback] = useState<{ ok: boolean; text: string } | null>(null)
+
+  async function handleSendSteer() {
+    const text = steerInput.trim()
+    if (!job?.id || text.length < 2 || steerSending) return
+    setSteerSending(true)
+    setSteerFeedback(null)
+    try {
+      const res = await fetch(`/api/jobs/${encodeURIComponent(job.id)}/steer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instruction: text }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean
+        deliveredImmediately?: boolean
+        error?: string
+      }
+      if (!res.ok || !data.ok) {
+        setSteerFeedback({ ok: false, text: data.error || '干预指令发送失败' })
+      } else {
+        setSteerInput('')
+        setSteerFeedback({
+          ok: true,
+          text: data.deliveredImmediately
+            ? '已实时注入 Specialist Agent，将在下一轮生效'
+            : '已加入干预队列，进入 AI 复核阶段自动生效',
+        })
+      }
+    } catch {
+      setSteerFeedback({ ok: false, text: '网络异常，未能发送干预指令' })
+    } finally {
+      setSteerSending(false)
+    }
+  }
   // 阶段列表：后端 stages 优先；兜底对齐 STAGE_DEFS 真实管线
   // （v2.21 修复旧 fallback 与后端顺序/文案漂移 — 文献检索先于 BLAST）
   // 排队态一律显示全 pending（防御异常快照混入激活态 — 排队时不可能有阶段进行）
@@ -93,6 +134,19 @@ export function ProgressPanel({ job, elapsedSec, networkIssue, canceling, onCanc
       : { icon: <span className="size-1.5 animate-pulse rounded-full bg-primary" />, text: '评估中', cls: 'border-primary/40 bg-primary/[0.07] text-primary' }
 
   const batchRunning = batch && batch.total > 1 && !batch.done
+  // P1-B：从实时日志流（string[]）提取 [Agent] 轨迹，供评分阶段实时可视化展示
+  const liveAgentLogs = (job?.logs ?? [])
+    .filter(line => line.includes('[Agent] '))
+    .map(line => {
+      const idx = line.indexOf('[Agent] ')
+      const prefix = line.slice(0, idx).trim()
+      const tsMatch = prefix.match(/\d{2}:\d{2}:\d{2}/)
+      return {
+        ts: tsMatch?.[0] ?? '',
+        warn: /\[WARN\]|WARN|告警|矛盾/i.test(line),
+        text: line.slice(idx + '[Agent] '.length).trim(),
+      }
+    })
 
   return (
     <div className="flex flex-col gap-6 pb-5 sm:pb-7">
@@ -230,6 +284,97 @@ export function ProgressPanel({ job, elapsedSec, networkIssue, canceling, onCanc
           )}
         </CardContent>
       </Card>
+
+      {/* ── P1-B + P3-4：AI 专家复核实时轨迹 + 运行中实时干预（Steer Agent）── */}
+      {(liveAgentLogs.length > 0 || canSteer) && (
+        <Card className="gap-0 rounded-xl border-primary/25 bg-primary/[0.03] studio-card">
+          <CardContent className="flex flex-col gap-2.5 px-5 py-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-primary">
+                <Sparkles className="size-3.5" aria-hidden />
+                {liveAgentLogs.length > 0
+                  ? 'AI 专家复核实时轨迹 · Live Agent Trace'
+                  : '运行中实时干预 · Steer Agent'}
+              </span>
+              {liveAgentLogs.length > 0 && (
+                <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                  {liveAgentLogs.length} 步
+                </span>
+              )}
+            </div>
+            {liveAgentLogs.length > 0 && (
+              <ol className="flex max-h-44 flex-col gap-1.5 overflow-y-auto pr-1">
+                {liveAgentLogs.map((entry, idx) => (
+                  <li key={`${entry.ts}-${idx}`} className="flex items-start gap-2 text-xs leading-relaxed">
+                    {entry.ts && (
+                      <span className="mt-0.5 shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground/75">
+                        {entry.ts}
+                      </span>
+                    )}
+                    <span
+                      className={cn(
+                        'min-w-0 flex-1',
+                        entry.warn
+                          ? 'text-amber-700 dark:text-amber-300'
+                          : 'text-foreground/85',
+                      )}
+                    >
+                      {entry.text}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {canSteer && (
+              <div className="flex flex-col gap-1.5 pt-0.5">
+                <form
+                  className="flex items-center gap-2"
+                  onSubmit={e => {
+                    e.preventDefault()
+                    void handleSendSteer()
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={steerInput}
+                    onChange={e => setSteerInput(e.target.value)}
+                    placeholder="运行中补充指令或实验约束（如：重点评估 HEK293F + LMNG 膜蛋白路线）…"
+                    maxLength={500}
+                    disabled={steerSending}
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-border/80 bg-background/85 px-3 text-xs text-foreground placeholder:text-muted-foreground/70 focus:border-primary/60 focus:outline-none"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="outline"
+                    disabled={steerSending || steerInput.trim().length < 2}
+                    className="h-8 shrink-0 gap-1.5 border-primary/30 px-3 text-xs text-primary hover:bg-primary/10"
+                  >
+                    {steerSending ? (
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                    ) : (
+                      <Send className="size-3" />
+                    )}
+                    干预
+                  </Button>
+                </form>
+                {steerFeedback && (
+                  <p
+                    className={cn(
+                      'text-[11px] leading-snug',
+                      steerFeedback.ok
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-red-600 dark:text-red-400',
+                    )}
+                  >
+                    {steerFeedback.text}
+                  </p>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* ── 双栏：阶段时间线 + 日志控制台 ── */}
       <div className="grid gap-5 lg:grid-cols-[1fr_1.25fr]">

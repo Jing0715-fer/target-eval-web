@@ -43,6 +43,7 @@ import { alphafoldStructureFor, alphafoldMetaFor, ensure3DmolBundle, plddtStyleA
 import { loadCachedEsmfoldModel } from './esmfold'
 import { splitQaChapter, parseInsightQa, QA_CHAPTER_TITLE } from './qa-chapter'
 import { alignmentForLegacyJob } from './report-upgrade'
+import { formatComparisonBriefForMergedReport, runMultiTargetComparisonAgent, type MultiTargetCandidate } from '@/lib/agent/multi-target-agent'
 
 // ─── 数据结构 ─────────────────────────────────────────────────────────────────
 
@@ -741,7 +742,49 @@ export async function generateMergedReport(input: MergedReportInput, signal?: Ab
 
   await new Promise(r => setTimeout(r, 5000))
 
-  const partC = await callPart('C', `撰写报告的以下两章（以 ## 开头，顺序输出，不要输出其他章节，不要再输出 # 标题）：
+  // P2-A：调用多靶点横向对比 Agent（25s 上限，失败/超时自动降级确定性排序），为整合策略章节注入优先级与风险矩阵参考
+  let compareBrief = ''
+  if (targets.length >= 2 && !signal?.aborted) {
+    try {
+      const candidates: MultiTargetCandidate[] = targets.map(t => {
+        const bestRes = t.directPdbs.reduce<number | null>(
+          (best, p) => (p.resolution != null && (best == null || p.resolution < best) ? p.resolution : best),
+          null,
+        )
+        const bestIdentity = t.blastHits.length > 0 ? Math.max(...t.blastHits.map(b => b.identity)) : null
+        return {
+          jobId: t.jobId,
+          label: t.label,
+          uniprotId: t.uniprotId,
+          proteinName: t.proteinName,
+          organism: t.organism,
+          sequenceLength: t.sequenceLength,
+          overallScore: t.scores.overall.score,
+          xrayScore: t.scores.xray.score,
+          cryoemScore: t.scores.cryoem.score,
+          nmrScore: t.scores.nmr.score,
+          directPdbCount: t.directPdbs.length,
+          bestResolution: bestRes,
+          coveragePercent: t.coveragePercent,
+          blastHitCount: t.blastHits.length,
+          bestIdentity,
+          oligomerSummary: t.oligomer?.label ?? t.oligomer?.summary,
+        }
+      })
+      const cmpSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(25_000)])
+        : AbortSignal.timeout(25_000)
+      const cmpOut = await runMultiTargetComparisonAgent(candidates, {
+        goal: input.goal,
+        relationSummary: `${relName}：${relation.rationale}`,
+        signal: cmpSignal,
+        maxSteps: 2,
+      })
+      compareBrief = `\n\n${formatComparisonBriefForMergedReport(cmpOut.comparison)}\n`
+    } catch { /* 非阻塞，不影响合并报告主链路 */ }
+  }
+
+  const partC = await callPart('C', `${compareBrief}撰写报告的以下两章（以 ## 开头，顺序输出，不要输出其他章节，不要再输出 # 标题）：
 
 ## 整合可行性与实验策略
 - ### 跨靶点对比矩阵：用 Markdown 表格对比各靶点（行：靶点/PDB 数量/最佳分辨率/覆盖率/总体评分/推荐方法/主要风险）

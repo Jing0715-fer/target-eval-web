@@ -16,7 +16,7 @@ interface TestBody {
   useActive?: boolean
 }
 
-const TEST_TIMEOUT_MS = 12_000
+const TEST_TIMEOUT_MS = 25_000
 
 export async function POST(req: Request) {
   let body: TestBody
@@ -66,7 +66,7 @@ export async function POST(req: Request) {
       {
         system: '你是连通性测试助手。只输出指定内容，不要任何多余文字。',
         user: '请原样输出：OK',
-        maxTokens: 16,
+        maxTokens: 256,
         temperature: 0,
       },
       ctrl.signal,

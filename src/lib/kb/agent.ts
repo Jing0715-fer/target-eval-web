@@ -8,9 +8,13 @@
  *    确保每次问答都基于真实知识库证据。
  * 3. 严格防幻觉与引用溯源：返回结构化 `citations`（含原文摘录与外链）及 `toolTrace`（工具调用轨迹）。
  */
+import { z } from 'zod'
 import { db } from '@/lib/db'
 import { unifiedLlmChat, getEngineSummary } from '@/lib/eval/llm-provider'
 import { stripReasoning } from '@/lib/eval/llm'
+import { generateStructured } from '@/lib/agent/runtime'
+import { createExternalEvidenceTools } from '@/lib/agent/tools/external-evidence-tools'
+import type { AgentTool } from '@/lib/agent/types'
 import { ensureKbSchema } from './schema-init'
 import { aggregateKbMetrics, compareKbTargets, getKbTargetProfile, queryKbStructures, searchKbChunks } from './query'
 import {
@@ -61,7 +65,7 @@ export interface KbChatResult {
   durationMs: number
 }
 
-interface PlannedToolCall {
+export interface PlannedToolCall {
   tool:
     | 'get_target_profile'
     | 'query_structures'
@@ -70,8 +74,16 @@ interface PlannedToolCall {
     | 'list_kb_targets'
     | 'aggregate_kb_metrics'
     | 'compare_targets'
+    | 'search_lab_retrospectives'
+    | 'fetch_pdb_experimental_meta'
+    | 'search_pmc_methods'
   args: Record<string, unknown>
 }
+
+const EXTERNAL_COPILOT_TOOLS = new Set<PlannedToolCall['tool']>([
+  'fetch_pdb_experimental_meta',
+  'search_pmc_methods',
+])
 
 const PLANNER_SYSTEM = `你是结构生物学知识库的检索规划器。根据用户问题和可选的当前靶点上下文，输出 1 到 3 个最精准的知识库查询工具调用（严格 JSON 数组，不要输出任何额外解释）。
 
@@ -91,9 +103,15 @@ const PLANNER_SYSTEM = `你是结构生物学知识库的检索规划器。根�
    args: { "targetId"?: "可选单靶点 UniProt ID，省略则聚合全库", "directOnly"?: boolean }
 7. compare_targets: 对 2–10 个靶点做并排结构化对比（结构数、方法分布、最优分辨率、标准表达宿主、配体、文献与 PMC Methods 数、跨膜/糖基化特征）。
    args: { "targets": ["UniProt ID 或基因名或蛋白名", ...] }（空数组默认对比库内最近 8 个靶点）
+8. search_lab_retrospectives: 直接检索本实验室项目里程碑中的实测参数（宿主/去垢剂/产量/分辨率）与失败避坑复盘记录（返回 [项目:CODE] 锚点）。
+   args: { "query"?: "关键词（如 DDM/LMNG/HEK293F/靶点名）", "targetId"?: "UniProt ID", "onlyPitfalls"?: boolean }
+9. fetch_pdb_experimental_meta: 【联网补采·RCSB GraphQL】实时拉取指定 PDB ID（≤5 个）的表达宿主、突变体、结晶条件与 Cryo-EM 载网/颗粒参数（本地库缺失实验细节或用户指定具体 PDB ID 时使用）。
+   args: { "pdbIds": ["4UFR", "4KNG"] }
+10. search_pmc_methods: 【联网补采·Europe PMC】实时检索开源结构论文的 Materials & Methods 实验段落（表达载体、去垢剂、纯化缓冲液与制样条件）。
+   args: { "query": "英文检索词（如 LGR5 HEK293F LMNG cryo-EM）", "maxArticles"?: number }
 
 只返回 JSON 数组，例如：
-[{"tool":"query_structures","args":{"targetId":"P00533","maxResolution":2.5}},{"tool":"search_knowledge_chunks","args":{"query":"EGFR kinase expression host crystallization","targetId":"P00533"}}]`
+[{"tool":"query_structures","args":{"targetId":"P00533","maxResolution":2.5}},{"tool":"search_lab_retrospectives","args":{"targetId":"P00533"}}]`
 
 const ANSWER_SYSTEM = `你是 TargetEval 知识库的资深结构生物学与药物研发专家助手。请严格基于【检索到的知识库证据】针对性回答用户问题：
 1. 结论先行、结构清晰，使用简体中文（专业术语、基因名、配体名、宿主学名保留英文）。
@@ -101,7 +119,7 @@ const ANSWER_SYSTEM = `你是 TargetEval 知识库的资深结构生物学与药
 3. **内部实测优先与外部文献对照**：若检索证据中同时包含本实验室 Genius 实测报告（[Genius:...] / [Genius报告:...]）或项目复盘卡（[复盘:...]）与外部公共库先例（[PDB:...] / [PMC:...]），请优先给出内部实测结论（去垢剂、载网、Blot 参数、表达宿主与实测分辨率），再与外部 PDB/文献报道做并排 Markdown 表格对照，明确指出差异与避坑建议。
 4. 若知识库证据未覆盖用户问及的某项信息，必须如实说明「当前知识库中暂未收录该项数据」，不要凭记忆猜测填补。`
 
-function parsePlannerCalls(raw: string): PlannedToolCall[] {
+export function parsePlannerCalls(raw: string): PlannedToolCall[] {
   const cleaned = stripReasoning(raw)
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
@@ -119,6 +137,9 @@ function parsePlannerCalls(raw: string): PlannedToolCall[] {
       'list_kb_targets',
       'aggregate_kb_metrics',
       'compare_targets',
+      'search_lab_retrospectives',
+      'fetch_pdb_experimental_meta',
+      'search_pmc_methods',
     ])
     const out: PlannedToolCall[] = []
     for (const item of arr) {
@@ -138,6 +159,62 @@ function parsePlannerCalls(raw: string): PlannedToolCall[] {
   } catch {
     return []
   }
+}
+
+/** P4-2：从外部补采工具文本中抽取可点击的 PDB / PMC / PMID 引用锚点 */
+export function extractExternalCitationsFromText(text: string): KbCitation[] {
+  const out: KbCitation[] = []
+  const seen = new Set<string>()
+
+  for (const m of text.matchAll(/\b(?:PDB[:\s]*)?([0-9][A-Z0-9]{3})\b/gi)) {
+    const full = m[0]
+    const id = m[1].toUpperCase()
+    if (/^(19|20)\d{2}$/.test(id)) continue
+    if (!full.toUpperCase().startsWith('PDB')) continue
+    const anchor = `[PDB:${id}]`
+    if (seen.has(anchor)) continue
+    seen.add(anchor)
+    out.push({
+      anchor,
+      entityType: 'structure',
+      entityId: id,
+      title: `RCSB 实验元数据 · ${id}`,
+      snippet: `实时补采自 RCSB PDB GraphQL（${id}）`,
+      url: `https://www.rcsb.org/structure/${id}`,
+    })
+  }
+
+  for (const m of text.matchAll(/\b(PMC\d{5,10})\b/gi)) {
+    const id = m[1].toUpperCase()
+    const anchor = `[PMC:${id}]`
+    if (seen.has(anchor)) continue
+    seen.add(anchor)
+    out.push({
+      anchor,
+      entityType: 'literature',
+      entityId: id,
+      title: `Europe PMC Open Access · ${id}`,
+      snippet: `实时补采自 Europe PMC Materials & Methods（${id}）`,
+      url: `https://pmc.ncbi.nlm.nih.gov/articles/${id}/`,
+    })
+  }
+
+  for (const m of text.matchAll(/PMID[:\s]*(\d{6,9})/gi)) {
+    const id = m[1]
+    const anchor = `[PMID:${id}]`
+    if (seen.has(anchor)) continue
+    seen.add(anchor)
+    out.push({
+      anchor,
+      entityType: 'literature',
+      entityId: id,
+      title: `PubMed 文献 · PMID:${id}`,
+      snippet: `关联文献 PMID:${id}`,
+      url: `https://pubmed.ncbi.nlm.nih.gov/${id}/`,
+    })
+  }
+
+  return out
 }
 
 function externalUrlFor(entityType: KbCitation['entityType'], entityId: string, anchor?: string): string | undefined {
@@ -186,9 +263,18 @@ async function executeToolCall(
   sourceScope: KbSourceScope,
   scope: ActiveScopeConstraint,
   citationMap: Map<string, KbCitation>,
+  externalToolMap?: Map<string, AgentTool>,
+  signal?: AbortSignal,
 ): Promise<{ trace: KbToolTrace; text: string }> {
   const args = { ...call.args }
-  if (defaultTargetId && !args.targetId && (call.tool === 'query_structures' || call.tool === 'search_knowledge_chunks' || call.tool === 'aggregate_kb_metrics')) {
+  if (
+    defaultTargetId &&
+    !args.targetId &&
+    (call.tool === 'query_structures' ||
+      call.tool === 'search_knowledge_chunks' ||
+      call.tool === 'aggregate_kb_metrics' ||
+      call.tool === 'search_lab_retrospectives')
+  ) {
     args.targetId = defaultTargetId
   }
 
@@ -403,6 +489,111 @@ async function executeToolCall(
     }
   }
 
+  if (call.tool === 'search_lab_retrospectives') {
+    const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+    const tid = typeof args.targetId === 'string' ? args.targetId.trim().toUpperCase() : ''
+    const onlyPitfalls = Boolean(args.onlyPitfalls)
+    try {
+      const milestones = await db.projectMilestone.findMany({
+        where: onlyPitfalls
+          ? { status: { in: ['failed', 'blocked'] } }
+          : { OR: [{ lessonsLearned: { not: null } }, { status: { in: ['failed', 'blocked', 'succeeded'] } }] },
+        orderBy: { updatedAt: 'desc' },
+        take: 60,
+        select: {
+          stage: true,
+          status: true,
+          title: true,
+          paramsJson: true,
+          notes: true,
+          lessonsLearned: true,
+          project: { select: { id: true, code: true, name: true, targetIdsJson: true } },
+        },
+      })
+      const matched = milestones
+        .filter(m => {
+          const hay = `${m.project.code} ${m.project.name} ${m.project.targetIdsJson ?? ''} ${m.title} ${m.lessonsLearned ?? ''} ${m.notes ?? ''} ${m.paramsJson ?? ''}`.toLowerCase()
+          if (tid && !hay.includes(tid.toLowerCase())) {
+            if (!q || !hay.includes(q)) return false
+          } else if (q && !hay.includes(q)) {
+            return false
+          }
+          return Boolean(m.lessonsLearned?.trim() || m.paramsJson)
+        })
+        .slice(0, 10)
+
+      const lines = matched.map(m => {
+        const anchor = `[项目:${m.project.code}]`
+        if (!citationMap.has(anchor)) {
+          citationMap.set(anchor, {
+            anchor,
+            entityType: 'project_note',
+            entityId: m.project.id,
+            title: `${m.project.code} · ${m.project.name}`,
+            snippet: (m.lessonsLearned || m.notes || m.title).slice(0, 220),
+          })
+        }
+        return `- ${anchor} [${m.stage}/${m.status}] ${m.title}${m.lessonsLearned ? ` | 复盘：${m.lessonsLearned}` : ''}${m.paramsJson ? ` | 参数：${m.paramsJson.slice(0, 200)}` : ''}`
+      })
+      return {
+        trace: { tool: call.tool, args, hitCount: matched.length },
+        text: lines.length
+          ? `### 本实验室历史项目复盘记录（命中 ${matched.length} 条）\n${lines.join('\n')}`
+          : '### 本实验室历史项目复盘记录\n未命中相关历史复盘记录。',
+      }
+    } catch {
+      return {
+        trace: { tool: call.tool, args, hitCount: 0 },
+        text: '### 本实验室历史项目复盘记录\n当前环境暂无项目复盘表数据。',
+      }
+    }
+  }
+
+  if (call.tool === 'fetch_pdb_experimental_meta' || call.tool === 'search_pmc_methods') {
+    const extTool = externalToolMap?.get(call.tool)
+    if (!extTool) {
+      return {
+        trace: { tool: call.tool, args, hitCount: 0 },
+        text: `### 外部工具 ${call.tool}\n当前来源范围已关闭联网补采，跳过外部检索。`,
+      }
+    }
+    try {
+      const parsed = extTool.parameters.safeParse(args)
+      const validArgs = parsed.success ? parsed.data : args
+      const res = await extTool.execute(validArgs, signal)
+      if (call.tool === 'fetch_pdb_experimental_meta' && Array.isArray(args.pdbIds)) {
+        for (const rawId of args.pdbIds) {
+          const id = String(rawId).trim().toUpperCase()
+          if (/^[0-9][A-Z0-9]{3}$/.test(id)) {
+            const anchor = `[PDB:${id}]`
+            if (!citationMap.has(anchor)) {
+              citationMap.set(anchor, {
+                anchor,
+                entityType: 'structure',
+                entityId: id,
+                title: `RCSB 实验元数据 · ${id}`,
+                snippet: `实时补采自 RCSB PDB GraphQL（${id}）`,
+                url: `https://www.rcsb.org/structure/${id}`,
+              })
+            }
+          }
+        }
+      }
+      for (const c of extractExternalCitationsFromText(res.text)) {
+        if (!citationMap.has(c.anchor)) citationMap.set(c.anchor, c)
+      }
+      return {
+        trace: { tool: call.tool, args, hitCount: res.hitCount ?? 0 },
+        text: `### 外部联网补采 ${call.tool}（命中 ${res.hitCount ?? 0} 条）\n${res.text}`,
+      }
+    } catch (e) {
+      return {
+        trace: { tool: call.tool, args, hitCount: 0 },
+        text: `### 外部联网补采 ${call.tool}\n补采失败：${e instanceof Error ? e.message : '未知错误'}`,
+      }
+    }
+  }
+
   // list_kb_targets
   await ensureKbSchema()
   const q = typeof args.query === 'string' ? args.query.trim() : ''
@@ -426,7 +617,7 @@ async function executeToolCall(
   }
 }
 
-/** 知识库多轮问答主入口 */
+/** 知识库多轮问答主入口（P4-2：支持本地 KB + 项目复盘 + RCSB/PMC 外部联网补采 Copilot） */
 export async function askKnowledgeBase(params: {
   question: string
   history?: KbChatTurn[]
@@ -435,6 +626,7 @@ export async function askKnowledgeBase(params: {
   batchReportId?: string
   projectId?: string
   sourceScope?: KbSourceScope
+  enableExternalTools?: boolean
   signal?: AbortSignal
   onEvent?: (ev: KbStreamEvent) => void
 }): Promise<KbChatResult> {
@@ -444,6 +636,13 @@ export async function askKnowledgeBase(params: {
   const question = params.question.trim()
   let targetId = params.targetId?.trim() ? params.targetId.trim().toUpperCase() : undefined
   const sourceScope: KbSourceScope = params.sourceScope ?? 'all'
+  const allowExternal =
+    params.enableExternalTools !== false &&
+    sourceScope !== 'internal_exp' &&
+    sourceScope !== 'genius_report'
+  const externalToolMap = allowExternal
+    ? new Map(createExternalEvidenceTools({ maxCallsPerRun: 2 }).map(t => [t.name, t]))
+    : undefined
   const history = (params.history ?? []).slice(-6)
 
   const citationMap = new Map<string, KbCitation>()
@@ -657,15 +856,25 @@ ${relevantMd}` : ''}`,
     if (planResp.ok) plannedCalls = parsePlannerCalls(planResp.text)
   } catch { /* 规划失败走下方确定性兜底 */ }
 
-  // 若限定仅检索 Genius 实测报告，强制仅召回 genius_report / project_retrospective
+  if (!allowExternal) {
+    plannedCalls = plannedCalls.filter(c => !EXTERNAL_COPILOT_TOOLS.has(c.tool))
+  }
+
+  // 若限定仅检索 Genius 实测报告，强制仅召回 genius_report / project_retrospective + 实验室复盘
   if (sourceScope === 'genius_report') {
     plannedCalls = [
       { tool: 'search_knowledge_chunks', args: { query: question, targetId, sourceTypes: GENIUS_SOURCE_TYPES, limit: 12 } },
+      { tool: 'search_lab_retrospectives', args: { query: question, targetId } },
     ]
   } else if (sourceScope === 'internal_exp') {
-    plannedCalls = plannedCalls.filter(c => c.tool === 'search_knowledge_chunks' || c.tool === 'list_kb_targets')
+    plannedCalls = plannedCalls.filter(
+      c => c.tool === 'search_knowledge_chunks' || c.tool === 'list_kb_targets' || c.tool === 'search_lab_retrospectives',
+    )
     if (plannedCalls.length === 0) {
-      plannedCalls = [{ tool: 'search_knowledge_chunks', args: { query: question, targetId, sourceTypes: INTERNAL_SOURCE_TYPES, limit: 10 } }]
+      plannedCalls = [
+        { tool: 'search_knowledge_chunks', args: { query: question, targetId, sourceTypes: INTERNAL_SOURCE_TYPES, limit: 10 } },
+        { tool: 'search_lab_retrospectives', args: { query: question, targetId } },
+      ]
     }
   } else if (sourceScope === 'all') {
     // 融合检索模式下，确保至少并轨检索一次内部 Genius 实测与项目复盘，便于与外部 PDB/文献对照
@@ -696,7 +905,7 @@ ${relevantMd}` : ''}`,
     }
   }
 
-  // Step 2：并行执行所有计划工具，汇总证据与引用
+  // Step 2：第 1 轮并行执行所有计划工具，汇总证据与引用
   params.onEvent?.({
     type: 'status',
     phase: 'retrieving',
@@ -704,13 +913,84 @@ ${relevantMd}` : ''}`,
   })
   const execResults = await Promise.all(
     plannedCalls.map(async c => {
-      const r = await executeToolCall(c, targetId, sourceScope, scopeConstraint, citationMap)
+      const r = await executeToolCall(c, targetId, sourceScope, scopeConstraint, citationMap, externalToolMap, params.signal)
       params.onEvent?.({ type: 'tool', trace: r.trace })
       return r
     }),
   )
   const toolTrace = execResults.map(r => r.trace)
-  const evidenceBundle = [...preloadedEvidence, ...execResults.map(r => r.text)].join('\n\n').slice(0, 26_000)
+  const allEvidenceParts = [...preloadedEvidence, ...execResults.map(r => r.text)]
+
+  // Step 2.5：多跳反思补检（当首轮命中偏少或需跨实体验证时，动态规划第 2 轮精准补查）
+  const totalRound1Hits = toolTrace.reduce((s, t) => s + t.hitCount, 0)
+  if (!params.signal?.aborted && (totalRound1Hits < 3 || citationMap.size < 3)) {
+    const FollowUpSchema = z.object({
+      sufficient: z.boolean(),
+      followUpCalls: z
+        .array(
+          z.object({
+            tool: z.enum([
+              'get_target_profile',
+              'query_structures',
+              'search_knowledge_chunks',
+              'get_ligand_structures',
+              'list_kb_targets',
+              'aggregate_kb_metrics',
+              'compare_targets',
+              'search_lab_retrospectives',
+              'fetch_pdb_experimental_meta',
+              'search_pmc_methods',
+            ]),
+            args: z.record(z.string(), z.unknown()).default({}),
+          }),
+        )
+        .max(2)
+        .default([]),
+    })
+
+    const executedSigs = new Set(plannedCalls.map(c => `${c.tool}:${JSON.stringify(c.args)}`))
+    const followUp = await generateStructured({
+      schema: FollowUpSchema,
+      system:
+        '你是知识库多跳检索规划器。判断首轮检索结果是否足以回答用户问题；若命中偏少，可补充 1-2 个不同关键词/工具调用（严禁重复首轮已执行的相同调用）。只输出 JSON：{"sufficient":true,"followUpCalls":[]}',
+      user: [
+        scopeHeaderForPlanner,
+        `用户问题：${question}`,
+        `首轮已执行工具与命中数：${toolTrace.map(t => `${t.tool}(${JSON.stringify(t.args)}) -> ${t.hitCount}条`).join('；')}`,
+        `首轮证据预览：\n${allEvidenceParts.join('\n').slice(0, 3500)}`,
+      ].join('\n\n'),
+      temperature: 0.1,
+      maxTokens: 500,
+      signal: params.signal,
+      maxRepairs: 0,
+    })
+
+    if (followUp.ok && followUp.data && !followUp.data.sufficient && followUp.data.followUpCalls.length > 0) {
+      const nextCalls = followUp.data.followUpCalls.filter(
+        c =>
+          !executedSigs.has(`${c.tool}:${JSON.stringify(c.args)}`) &&
+          (allowExternal || !EXTERNAL_COPILOT_TOOLS.has(c.tool)),
+      )
+      if (nextCalls.length > 0) {
+        params.onEvent?.({
+          type: 'status',
+          phase: 'retrieving',
+          message: `首轮证据较稀疏，正在执行第 2 轮补充检索（${nextCalls.map(c => c.tool).join(' · ')}）…`,
+        })
+        const round2Results = await Promise.all(
+          nextCalls.map(async c => {
+            const r = await executeToolCall(c, targetId, sourceScope, scopeConstraint, citationMap, externalToolMap, params.signal)
+            params.onEvent?.({ type: 'tool', trace: r.trace })
+            return r
+          }),
+        )
+        toolTrace.push(...round2Results.map(r => r.trace))
+        allEvidenceParts.push(...round2Results.map(r => r.text))
+      }
+    }
+  }
+
+  const evidenceBundle = allEvidenceParts.join('\n\n').slice(0, 28_000)
 
   // Step 3：基于检索证据生成带强制引用锚点的回答
   params.onEvent?.({ type: 'status', phase: 'synthesizing', message: `已召回 ${citationMap.size} 条证据，正在生成带引用的专业回答…` })
@@ -728,7 +1008,17 @@ ${relevantMd}` : ''}`,
     throw new Error(synthResp.error || 'LLM 问答生成失败')
   }
 
-  const answer = stripReasoning(synthResp.text)
+  let answer = stripReasoning(synthResp.text)
+  // 轻量引用防幻觉核验：检测回答中出现但不在本次检索 citationMap 中的外部 ID 锚点并移除孤立伪造标记
+  const knownAnchors = new Set(citationMap.keys())
+  const knownEntityIds = new Set([...citationMap.values()].map(c => c.entityId.toUpperCase()))
+  answer = answer.replace(/\[(PDB|PMID|PMC|UniProt):([^\]]+)\]/g, (full, _kind, rawId: string) => {
+    if (knownAnchors.has(full) || knownEntityIds.has(rawId.trim().toUpperCase())) {
+      return full
+    }
+    return `${rawId.trim()}（未在本次检索证据中核实）`
+  })
+
   // 优先返回正文实际引用到的 citations，若正文未显式命中则附带召回的 top 6 证据供溯源
   const allCitations = [...citationMap.values()]
   const cited = allCitations.filter(c => answer.includes(c.anchor) || answer.includes(c.entityId))

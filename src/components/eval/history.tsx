@@ -23,6 +23,7 @@ import { mergeBatchListWithCache, mergeJobListWithCache, removeCachedJob } from 
 import { removeSessionJob, sessionJobToListItem, getSessionJobs } from './session-history'
 import { StatusBadge } from './badges'
 import { formatDateTime, formatPercent } from './format'
+import { MultiTargetCompareDialog } from './multi-target-compare-panel'
 import type { BatchReportListItem, JobListItem } from './types'
 
 /* ---------------- 共享行组件 ---------------- */
@@ -34,6 +35,8 @@ function JobRow({
   onCreateProject,
   onDelete,
   deleting,
+  selected,
+  onToggleSelect,
   dense = false,
 }: {
   job: JobListItem
@@ -42,6 +45,8 @@ function JobRow({
   onCreateProject?: (job: JobListItem) => void
   onDelete?: (id: string) => void
   deleting?: boolean
+  selected?: boolean
+  onToggleSelect?: (id: string) => void
   /** 紧凑模式（侧栏列表：无卡片边框、更小字号） */
   dense?: boolean
 }) {
@@ -63,6 +68,16 @@ function JobRow({
           : 'flex min-h-14 rounded-lg border border-border bg-card px-4 py-3 studio-card studio-card-hover hover:bg-accent/50',
       )}
     >
+      {!dense && onToggleSelect && job.status === 'done' && (
+        <input
+          type="checkbox"
+          checked={Boolean(selected)}
+          aria-label={`选择 ${job.proteinName || job.title || job.uniprotId || job.id} 参与横向对比`}
+          onClick={(e) => e.stopPropagation()}
+          onChange={() => onToggleSelect(job.id)}
+          className="size-3.5 shrink-0 cursor-pointer accent-primary"
+        />
+      )}
       <div className="min-w-0 flex-1">
         <div className={cn(
           'truncate font-medium text-foreground',
@@ -295,6 +310,12 @@ export function HistoryDialog({
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<JobListItem | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [compareOpen, setCompareOpen] = useState(false)
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id].slice(0, 12)))
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -373,6 +394,36 @@ export function HistoryDialog({
           />
         </div>
 
+        {selectedIds.length > 0 && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/[0.05] px-3 py-1.5 text-xs">
+            <span className="text-foreground/90">
+              已勾选 <b className="font-mono text-primary">{selectedIds.length}</b> 个靶点
+              {selectedIds.length < 2 ? '（至少勾选 2 个即可横向对比）' : ''}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setSelectedIds([])}
+                className="h-7 px-2 text-[11px] text-muted-foreground"
+              >
+                清空
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={selectedIds.length < 2}
+                onClick={() => setCompareOpen(true)}
+                className="h-7 gap-1 px-2.5 text-[11px]"
+              >
+                <Layers className="size-3" />
+                横向对比
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="eval-scroll -mx-1 min-h-0 flex-1 overflow-y-auto px-1">
           {loading && jobs === null ? (
             <div className="flex flex-col gap-2">
@@ -450,6 +501,8 @@ export function HistoryDialog({
                               onCreateProject={onCreateProjectFromJob}
                               onDelete={(id) => setConfirmDelete((jobs ?? []).find((x) => x.id === id) ?? null)}
                               deleting={deletingId === j.id}
+                              selected={selectedIds.includes(j.id)}
+                              onToggleSelect={toggleSelect}
                             />
                           ))}
                         </div>
@@ -462,6 +515,16 @@ export function HistoryDialog({
           )}
         </div>
       </DialogContent>
+
+      {/* P4-1 多靶点横向对比弹窗 */}
+      <MultiTargetCompareDialog
+        open={compareOpen}
+        onOpenChange={setCompareOpen}
+        jobIds={selectedIds}
+        jobLabels={Object.fromEntries(
+          (jobs ?? []).map(j => [j.id, j.proteinName || j.title || j.uniprotId || j.id]),
+        )}
+      />
 
       {/* 删除确认 */}
       <AlertDialog open={confirmDelete != null} onOpenChange={(v) => !v && setConfirmDelete(null)}>

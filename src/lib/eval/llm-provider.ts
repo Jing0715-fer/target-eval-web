@@ -220,18 +220,32 @@ export async function unifiedLlmChat(
 
   let lastErr = ''
   let rateLimitIdx = 0
+  let currentMsgs = msgs
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     if (signal?.aborted) return { ok: false, text: '', error: 'aborted', durationMs: 0 }
     try {
-      const text = await callOnce(protocol, cfg, meta, msgs, signal)
+      const text = await callOnce(protocol, cfg, meta, currentMsgs, signal)
       if (!text.trim()) throw new Error('LLM 返回空内容')
       return { ok: true, text: text.trim(), durationMs: Date.now() - t0 }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
       lastErr = msg
       const isRateLimit = /\b429\b|too many requests|rate ?limit/i.test(msg)
-      const transient = isRateLimit || /\boverloaded|temporarily|status 5\d\d|timeout|超时|ECONNRESET|ETIMEDOUT|fetch failed|content[_\s-]?filter|content policy|safety|moderation/i.test(msg)
+      const isLengthEmpty = /finish_reason=length|思考过程耗尽 max_tokens/i.test(msg)
+      const transient =
+        isRateLimit ||
+        isLengthEmpty ||
+        /\boverloaded|temporarily|service[_\s-]?busy|(?:status|HTTP)\s*5\d\d|timeout|超时|ECONNRESET|ETIMEDOUT|fetch failed|content[_\s-]?filter|content policy|safety|moderation/i.test(msg)
       if (!transient || attempt === MAX_RETRIES - 1) break
+      // 若推理模型思考过程耗尽 max_tokens 导致空正文，下次重试自动将 maxTokens 翻倍（上限 8192）
+      if (isLengthEmpty) {
+        const prevCap = currentMsgs.maxTokens ?? 2048
+        const nextCap = Math.min(8192, Math.max(prevCap * 2, 2048))
+        if (nextCap <= prevCap) break
+        currentMsgs = { ...currentMsgs, maxTokens: nextCap }
+        console.log(`[llm] 第 ${attempt + 1} 次重试（推理截断空内容，maxTokens ${prevCap} → ${nextCap}）`)
+        continue
+      }
       // 429 限流用专用长退避（20s/40s/60s/90s/120s），其他瞬态用指数退避（4s/8s/16s...）
       // v2.18.1（代码审查 P2-3）：退避可中止 — caller signal 触发时提前结束 sleep，
       // 下轮循环开头的 aborted 检查立即返回；不再让取消/段超时等完长退避。
@@ -261,12 +275,12 @@ async function callOnce(
   const timer = setTimeout(() => timeoutCtrl.abort(), CALL_TIMEOUT_MS)
   const onCallerAbort = () => timeoutCtrl.abort()
   signal?.addEventListener('abort', onCallerAbort, { once: true })
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutCtrl.signal.addEventListener('abort', () => reject(new Error('LLM 调用超时')), { once: true })
-  })
   try {
     if (protocol === 'zai') {
-      // z-ai SDK 不支持 AbortSignal → 与超时 promise 竞态
+      // 仅 z-ai SDK 需要 timeoutPromise 竞态，避免其他协议在 abort/超时时产生未处理的 Promise rejection
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutCtrl.signal.addEventListener('abort', () => reject(new Error('LLM 调用超时')), { once: true })
+      })
       const text = await Promise.race([callZai(msgs), timeoutPromise])
       return text
     }
@@ -352,7 +366,7 @@ async function callOpenaiCompat(
     const res = await fetch(url, { method: 'POST', headers, body: mkBody(variant), signal: abortSignal })
     if (res.ok) {
       const data = (await res.json().catch(() => null)) as {
-        choices?: Array<{ message?: { content?: unknown } }>
+        choices?: Array<{ finish_reason?: string | null; message?: { content?: unknown } }>
         base_resp?: { status_code?: number; status_msg?: string }
       } | null
       // v2.19：MiniMax 约定 — 错误也走 HTTP 200，正文 base_resp 携带状态码/消息
@@ -360,8 +374,14 @@ async function callOpenaiCompat(
       if (data?.base_resp && (data.base_resp.status_code ?? 0) !== 0) {
         throw new Error(`供应商错误（code ${data.base_resp.status_code}）：${String(data.base_resp.status_msg ?? '').slice(0, 200)}`)
       }
-      const text = contentToString(data?.choices?.[0]?.message?.content)
-      if (!text) throw new Error('LLM 返回空内容')
+      const firstChoice = data?.choices?.[0]
+      const text = contentToString(firstChoice?.message?.content)
+      if (!text) {
+        if (firstChoice?.finish_reason === 'length') {
+          throw new Error('LLM 输出被截断为空（finish_reason=length，思考过程耗尽 max_tokens）')
+        }
+        throw new Error('LLM 返回空内容')
+      }
       return text
     }
     const errText = (await res.text().catch(() => '')).slice(0, 400)

@@ -43,8 +43,9 @@ import { AssetGallery } from './asset-gallery'
 import { Ligand2dFigure } from './ligand-2d'
 import { InteractionStructures } from './interaction-structures'
 import { ReportDownloadMenu } from './report-download-menu'
-import type { BlastStatusCode, JobDetail, LigandDetail, ScoreItem } from './types'
-import { regenerateJobReport } from './api'
+import { ConstructDesignPanel } from './construct-design-panel'
+import type { BlastStatusCode, JobDetail, LigandDetail, ScoreItem, Scores } from './types'
+import { getLlmEngineOverride, regenerateJobReport } from './api'
 
 /* ---------------- 通用小组件 ---------------- */
 
@@ -456,6 +457,65 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
     return () => clearTimeout(t)
   }, [previewOpen, previewLoaded])
 
+  /** P0：Agent 质检轨迹展开与科学家假设局部重评状态 */
+  const [liveScores, setLiveScores] = useState<Scores | undefined>(job.summary?.scores)
+  const [traceExpanded, setTraceExpanded] = useState(false)
+  const [reevalOpen, setReevalOpen] = useState(false)
+  const [hypothesis, setHypothesis] = useState('')
+  const [reevalLoading, setReevalLoading] = useState(false)
+
+  useEffect(() => {
+    setLiveScores(job.summary?.scores)
+    setTraceExpanded(false)
+    setReevalOpen(false)
+    setHypothesis(job.summary?.scores?.llmAdjust?.agentMeta?.userHypothesis ?? '')
+  }, [job.id, job.summary?.scores])
+
+  const handleRunHypothesisReeval = async () => {
+    const text = hypothesis.trim()
+    if (text.length < 2 || reevalLoading) return
+    setReevalLoading(true)
+    try {
+      const res = await fetch(`/api/jobs/${job.id}/reeval`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          hypothesis: text,
+          enableCritic: true,
+          llm: getLlmEngineOverride() ?? undefined,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok || !data.ok) {
+        toast({
+          title: '局部重评失败',
+          description: data?.error || '请稍后重试',
+          variant: 'destructive',
+        })
+        return
+      }
+      if (data.scores) {
+        setLiveScores(data.scores as Scores)
+        setTraceExpanded(true)
+        setReevalOpen(false)
+        toast({
+          title: '假设局部重评已完成',
+          description: data.llmAdjust?.agentMeta?.revised
+            ? '已完成多轮专家复核并通过 Critic 定向修订'
+            : '已完成多轮专家复核与 Critic 质检',
+        })
+      }
+    } catch (e) {
+      toast({
+        title: '局部重评异常',
+        description: e instanceof Error ? e.message : '网络请求失败',
+        variant: 'destructive',
+      })
+    } finally {
+      setReevalLoading(false)
+    }
+  }
+
   const summary = job.summary
   if (!summary?.uniprot) {
     return (
@@ -477,7 +537,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
   }
 
   const u = summary.uniprot
-  const scores = summary.scores
+  const scores = liveScores ?? summary.scores
   const pdbs = job.pdbs ?? []
   const blastHits = job.blastHits ?? []
   const literature = job.literature ?? []
@@ -625,8 +685,15 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
   const itxAdj = summary.scores?.interactionAdjust ?? null
   const itxBest = itx?.complexes[0]
 
-  /** v2.18：LLM 智能复核（规则分之上的 AI 专家修正层 — 紫色系视觉与规则维度区分） */
-  const llmA = summary.scores?.llmAdjust ?? null
+  /** v2.18 / P0：LLM 智能复核（规则分之上的 AI 专家修正层；优先使用局部重评后的实时 scores） */
+  const llmA = scores?.llmAdjust ?? null
+  const agentMeta = llmA?.agentMeta ?? null
+  const skillLabelMap: Record<string, string> = {
+    'membrane-protein': '膜蛋白技能',
+    'small-mw-cryoem': '小分子量 Cryo-EM 技能',
+    'complex-coexp': '复合物共表达技能',
+    'high-precedent-xray': '成熟 X-ray 先例技能',
+  }
 
   return (
     <div className="flex flex-col gap-8">
@@ -934,40 +1001,197 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
                 </>
               )}
             </div>
-            {llmA && (
+            {(llmA || !job.fromCache) && (
               <div className="flex flex-col gap-3 border-t border-dashed border-border pt-4">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-violet-500/40 bg-violet-500/[0.08] px-2.5 text-xs font-semibold text-violet-700 dark:text-violet-400">
-                    <Sparkles className="size-3.5 shrink-0" aria-hidden />
-                    AI 复核
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {llmA.applied ? '已微调系统评分' : '复核确认维持系统评分'}
-                    {llmA.applied && llmA.overall !== 0 ? `（总体 ${llmA.overall > 0 ? '+' : '−'}${Math.abs(llmA.overall)}）` : ''}
-                  </span>
-                  <span className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-[10px] tracking-wider text-muted-foreground/80">调整</span>
-                    <AdjChip label="X-ray" v={llmA.xray} />
-                    <AdjChip label="Cryo-EM" v={llmA.cryoem} />
-                    <AdjChip label="NMR" v={llmA.nmr} />
-                  </span>
-                  <span className="font-mono text-[11px] text-muted-foreground/85">
-                    置信度 {llmA.confidence === 'high' ? '高' : llmA.confidence === 'medium' ? '中' : '低'}
-                    {llmA.engine ? ` · ${llmA.engine}` : ''} · {(llmA.durationMs / 1000).toFixed(1)}s
-                  </span>
-                </div>
-                {(llmA.notes.xray || llmA.notes.cryoem || llmA.notes.nmr || llmA.notes.overall) && (
-                  <ul className="grid gap-1.5 text-xs leading-6 text-muted-foreground sm:grid-cols-1">
-                    {llmA.notes.xray && <li><b className="mr-1.5 font-semibold text-violet-700 dark:text-violet-400">X-ray</b>{llmA.notes.xray}</li>}
-                    {llmA.notes.cryoem && <li><b className="mr-1.5 font-semibold text-violet-700 dark:text-violet-400">Cryo-EM</b>{llmA.notes.cryoem}</li>}
-                    {llmA.notes.nmr && <li><b className="mr-1.5 font-semibold text-violet-700 dark:text-violet-400">NMR</b>{llmA.notes.nmr}</li>}
-                    {llmA.notes.overall && <li><b className="mr-1.5 font-semibold text-violet-700 dark:text-violet-400">总体</b>{llmA.notes.overall}</li>}
-                  </ul>
+                {llmA && (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-violet-500/40 bg-violet-500/[0.08] px-2.5 text-xs font-semibold text-violet-700 dark:text-violet-400">
+                        <Sparkles className="size-3.5 shrink-0" aria-hidden />
+                        {agentMeta ? 'Agent 多轮复核' : 'AI 复核'}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {llmA.applied ? '已微调系统评分' : '复核确认维持系统评分'}
+                        {llmA.applied && llmA.overall !== 0 ? `（总体 ${llmA.overall > 0 ? '+' : '−'}${Math.abs(llmA.overall)}）` : ''}
+                      </span>
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[10px] tracking-wider text-muted-foreground/80">调整</span>
+                        <AdjChip label="X-ray" v={llmA.xray} />
+                        <AdjChip label="Cryo-EM" v={llmA.cryoem} />
+                        <AdjChip label="NMR" v={llmA.nmr} />
+                      </span>
+                      <span className="font-mono text-[11px] text-muted-foreground/85">
+                        置信度 {llmA.confidence === 'high' ? '高' : llmA.confidence === 'medium' ? '中' : '低'}
+                        {llmA.engine ? ` · ${llmA.engine}` : ''} · {(llmA.durationMs / 1000).toFixed(1)}s
+                      </span>
+                    </div>
+
+                    {agentMeta && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium',
+                            agentMeta.revised
+                              ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                              : agentMeta.criticPassed
+                                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+                          )}
+                        >
+                          <ShieldCheck className="size-3" aria-hidden />
+                          {agentMeta.revised
+                            ? 'Critic 触发定向修订'
+                            : agentMeta.criticPassed
+                              ? 'Critic 质检通过'
+                              : 'Critic 提示风险'}
+                        </span>
+                        {agentMeta.internalHitCount > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-medium text-sky-700 dark:text-sky-300">
+                            <Database className="size-3" aria-hidden />
+                            内部 Genius / 复盘命中 {agentMeta.internalHitCount} 条
+                          </span>
+                        )}
+                        {agentMeta.skillsLoaded.map(sk => (
+                          <span
+                            key={sk}
+                            className="rounded-md border border-border bg-muted/60 px-2 py-0.5 text-muted-foreground"
+                          >
+                            {skillLabelMap[sk] ?? sk}
+                          </span>
+                        ))}
+                        {agentMeta.toolTrace.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setTraceExpanded(v => !v)}
+                            className="ml-auto inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                          >
+                            <ChevronDown className={cn('size-3 transition-transform', traceExpanded && 'rotate-180')} />
+                            {traceExpanded ? '收起推理轨迹' : `查看推理轨迹 (${agentMeta.toolTrace.length})`}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {agentMeta?.userHypothesis && (
+                      <div className="rounded-md border border-violet-500/30 bg-violet-500/[0.05] px-3 py-2 text-xs text-violet-800 dark:text-violet-300">
+                        <b className="mr-1.5 font-semibold">当前生效实验假设：</b>
+                        {agentMeta.userHypothesis}
+                      </div>
+                    )}
+
+                    {agentMeta && traceExpanded && (
+                      <div className="rounded-lg border border-border bg-muted/30 p-3 text-[11px] space-y-2">
+                        <div className="font-medium text-foreground">Agent 推理与质检轨迹</div>
+                        <ol className="space-y-1.5">
+                          {agentMeta.toolTrace.map((t, idx) => (
+                            <li key={`${t.step}-${t.name}-${idx}`} className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                              <span className="rounded bg-background px-1.5 py-0.5 font-mono text-[10px] border border-border">
+                                #{t.step} {t.kind}
+                              </span>
+                              <span className="font-medium text-foreground">{t.name}</span>
+                              <span>{t.summary}</span>
+                              {t.durationMs > 0 && (
+                                <span className="ml-auto font-mono text-[10px] opacity-75">{(t.durationMs / 1000).toFixed(1)}s</span>
+                              )}
+                            </li>
+                          ))}
+                        </ol>
+                        {agentMeta.criticIssues.length > 0 && (
+                          <div className="border-t border-border/60 pt-2 text-amber-700 dark:text-amber-300">
+                            <div className="font-medium mb-1">Critic 质检意见：</div>
+                            <ul className="list-disc pl-4 space-y-0.5">
+                              {agentMeta.criticIssues.map((iss, i) => (
+                                <li key={i}>{iss}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(llmA.notes.xray || llmA.notes.cryoem || llmA.notes.nmr || llmA.notes.overall) && (
+                      <ul className="grid gap-1.5 text-xs leading-6 text-muted-foreground sm:grid-cols-1">
+                        {llmA.notes.xray && <li><b className="mr-1.5 font-semibold text-violet-700 dark:text-violet-400">X-ray</b>{llmA.notes.xray}</li>}
+                        {llmA.notes.cryoem && <li><b className="mr-1.5 font-semibold text-violet-700 dark:text-violet-400">Cryo-EM</b>{llmA.notes.cryoem}</li>}
+                        {llmA.notes.nmr && <li><b className="mr-1.5 font-semibold text-violet-700 dark:text-violet-400">NMR</b>{llmA.notes.nmr}</li>}
+                        {llmA.notes.overall && <li><b className="mr-1.5 font-semibold text-violet-700 dark:text-violet-400">总体</b>{llmA.notes.overall}</li>}
+                      </ul>
+                    )}
+                  </>
                 )}
-                <p className="text-xs leading-6 text-muted-foreground">
-                  系统规则分先行计算，随后由 AI 专家基于同一证据链复核（调整幅度经服务端钳制 ±2 以内，已计入上述分值）；评分数值仅供参考，最终可行性需结合实验条件判断。
-                </p>
+
+                {!job.fromCache && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs leading-6 text-muted-foreground">
+                        系统规则分先行计算，随后由多阶段专家 Agent 结合内部经验复核（±2 钳制）并经 Critic 质检；可注入新实验假设做 15 秒局部重评。
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setReevalOpen(v => !v)}
+                        className="h-7 gap-1.5 rounded-md border-violet-500/35 bg-violet-500/[0.05] px-2.5 text-[11px] font-medium text-violet-700 hover:bg-violet-500/10 dark:text-violet-300"
+                      >
+                        <RefreshCw className="size-3" />
+                        {reevalOpen ? '收起假设重评' : '注入假设 · 局部重评'}
+                      </Button>
+                    </div>
+
+                    {reevalOpen && (
+                      <div className="rounded-lg border border-violet-500/30 bg-violet-500/[0.04] p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="text-muted-foreground">快捷假设：</span>
+                          {[
+                            '客户要求必须在 HEK293F 哺乳动物系统表达，不考虑大肠杆菌',
+                            '计划引入 Fab / Nanobody 增重支架推进单颗粒 Cryo-EM',
+                            '仅截短核心可溶结构域用于 X-ray 配体共晶筛选',
+                          ].map(preset => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setHypothesis(preset)}
+                              className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:border-violet-500/40 hover:text-foreground"
+                            >
+                              {preset.slice(0, 18)}…
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <input
+                            value={hypothesis}
+                            onChange={e => setHypothesis(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                void handleRunHypothesisReeval()
+                              }
+                            }}
+                            placeholder="输入实验假设或约束（如：改用 Sf9 共表达伴侣、去垢剂限定 GDN/Nanodisc…）"
+                            className="h-8 flex-1 rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:ring-2 focus:ring-violet-500/30"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={reevalLoading || hypothesis.trim().length < 2}
+                            onClick={() => void handleRunHypothesisReeval()}
+                            className="h-8 gap-1.5 bg-violet-600 px-3 text-xs text-white hover:bg-violet-700"
+                          >
+                            {reevalLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                            {reevalLoading ? 'Agent 重评中…' : '运行局部重评'}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
+            )}
+            {job.status === 'done' && (
+              <ConstructDesignPanel
+                jobId={job.id}
+                targetLabel={job.title ?? job.summary?.uniprot?.proteinName ?? job.uniprotId ?? undefined}
+              />
             )}
             {oligo && (
               <div className="flex flex-col gap-3 border-t border-dashed border-border pt-4">

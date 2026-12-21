@@ -27,6 +27,10 @@ export interface JobSnapshot {
   abort: AbortController
   createdAt: number
   startedAt?: number
+  /** P3-4：运行中实时干预队列（在 Specialist Agent 启动前暂存，启动后立即注入） */
+  steerQueue: string[]
+  /** P3-4：当前活跃 Specialist Agent 的实时 steer 回调 */
+  activeSteerHandler?: (instruction: string) => void
 }
 
 const MAX_MEMORY_JOBS = 20
@@ -62,6 +66,7 @@ export function createJobSnapshot(id: string): JobSnapshot {
     progress: buildProgress(null),
     abort: new AbortController(),
     createdAt: Date.now(),
+    steerQueue: [],
   }
   jobs.set(id, snap)
   evictStale()
@@ -89,10 +94,75 @@ export function markStatus(id: string, status: JobStatus): void {
   if (snap) snap.status = status
   // v2.40：终态时淘汰去重注册表中指向本作业的条目（可被同靶点重新提交）
   if (status === 'done' || status === 'error' || status === 'canceled') {
+    if (snap) {
+      snap.activeSteerHandler = undefined
+      snap.steerQueue.length = 0
+    }
     for (const [k, v] of dedup) {
       if (v === id) dedup.delete(k)
     }
   }
+}
+
+// ─── P3-4 运行中实时干预（Live Agent Steering）────────────────────────────────
+
+const MAX_STEER_QUEUE = 10
+
+export interface PushSteeringResult {
+  ok: boolean
+  queued: boolean
+  deliveredImmediately: boolean
+  reason?: string
+}
+
+/** 向排队/运行中的评估作业注入一条科学家实时干预指令 */
+export function pushJobSteering(id: string, instruction: string): PushSteeringResult {
+  const snap = jobs.get(id)
+  if (!snap) {
+    return { ok: false, queued: false, deliveredImmediately: false, reason: '未找到活跃作业快照' }
+  }
+  if (snap.status !== 'pending' && snap.status !== 'running') {
+    return { ok: false, queued: false, deliveredImmediately: false, reason: '作业已结束，无法实时干预' }
+  }
+  const clean = instruction.trim()
+  if (!clean) {
+    return { ok: false, queued: false, deliveredImmediately: false, reason: '干预指令为空' }
+  }
+
+  snap.logs.push(`${nowTime()} [Agent] 收到科学家实时干预：${clean.slice(0, 120)}`)
+  if (snap.logs.length > 60) snap.logs.splice(0, snap.logs.length - 60)
+
+  if (snap.activeSteerHandler) {
+    snap.activeSteerHandler(clean)
+    return { ok: true, queued: false, deliveredImmediately: true }
+  }
+  snap.steerQueue.push(clean)
+  if (snap.steerQueue.length > MAX_STEER_QUEUE) {
+    snap.steerQueue.splice(0, snap.steerQueue.length - MAX_STEER_QUEUE)
+  }
+  return { ok: true, queued: true, deliveredImmediately: false }
+}
+
+/** Specialist Agent 启动时挂载实时 steer 回调，并立即排空之前暂存的指令；返回卸载函数 */
+export function attachJobSteerHandler(id: string, handler: (instruction: string) => void): () => void {
+  const snap = jobs.get(id)
+  if (!snap) return () => {}
+  snap.activeSteerHandler = handler
+  while (snap.steerQueue.length > 0) {
+    const next = snap.steerQueue.shift()!
+    handler(next)
+  }
+  return () => {
+    if (snap.activeSteerHandler === handler) {
+      snap.activeSteerHandler = undefined
+    }
+  }
+}
+
+/** 读取作业当前待注入的干预队列副本（用于诊断与测试） */
+export function peekJobSteering(id: string): string[] {
+  const snap = jobs.get(id)
+  return snap ? [...snap.steerQueue] : []
 }
 
 export function setJobRunning(id: string): void {

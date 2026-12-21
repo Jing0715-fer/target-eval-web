@@ -3,6 +3,7 @@
 import { AlertTriangle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { STAGE_MAP } from '@/lib/projects/constants'
+import { formatProjectDisplayMeta } from '@/lib/projects/display'
 import { computeProjectRisks, type RiskInputProject } from '@/lib/projects/risk'
 
 export interface TableProjectItem extends RiskInputProject {
@@ -26,17 +27,37 @@ export function ProjectTableView({
   projects,
   staleDaysThreshold = 7,
   onSelect,
+  batchMode = false,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAll,
 }: {
   projects: TableProjectItem[]
   staleDaysThreshold?: number
   onSelect: (id: string) => void
+  batchMode?: boolean
+  selectedIds?: Set<string>
+  onToggleSelect?: (id: string) => void
+  onToggleSelectAll?: () => void
 }) {
+  const allSelected = batchMode && projects.length > 0 && projects.every(p => selectedIds?.has(p.id))
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card">
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
             <tr>
+              {batchMode && (
+                <th className="w-9 px-2.5 py-2.5 text-center">
+                  <input
+                    type="checkbox"
+                    aria-label="全选当前列表项目"
+                    checked={allSelected}
+                    onChange={() => onToggleSelectAll?.()}
+                    className="size-3.5 cursor-pointer rounded border-border accent-rose-600"
+                  />
+                </th>
+              )}
               <th className="px-3 py-2.5 font-medium">编号 / 项目名称</th>
               <th className="px-3 py-2.5 font-medium">客户单位 / 联系人</th>
               <th className="px-3 py-2.5 font-medium">样品 / 靶点</th>
@@ -51,21 +72,36 @@ export function ProjectTableView({
               const stageMeta = STAGE_MAP[p.stage]
               const pct = stageMeta?.progress ?? 0
               const risks = computeProjectRisks(p, staleDaysThreshold)
-              const pills = [
-                ...(p.sampleNames ?? []),
-                ...p.targetIds.filter(t => !(p.sampleNames ?? []).includes(t)),
-              ].slice(0, 3)
+              const meta = formatProjectDisplayMeta(p, 3)
 
+              const checked = Boolean(batchMode && selectedIds?.has(p.id))
               return (
                 <tr
                   key={p.id}
-                  onClick={() => onSelect(p.id)}
-                  className="cursor-pointer transition-colors hover:bg-accent/40"
+                  onClick={() => (batchMode ? onToggleSelect?.(p.id) : onSelect(p.id))}
+                  className={cn(
+                    'cursor-pointer transition-colors hover:bg-accent/40',
+                    checked && 'bg-rose-500/[0.06]',
+                  )}
                 >
+                  {batchMode && (
+                    <td
+                      className="w-9 px-2.5 py-2.5 text-center align-top"
+                      onClick={e => e.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`选择项目 ${meta.displayName}`}
+                        checked={checked}
+                        onChange={() => onToggleSelect?.(p.id)}
+                        className="mt-0.5 size-3.5 cursor-pointer rounded border-border accent-rose-600"
+                      />
+                    </td>
+                  )}
                   <td className="max-w-[240px] px-3 py-2.5 align-top">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-[10.5px] font-semibold text-primary">
-                        {p.geniusCode || p.code}
+                        {meta.displayCode}
                       </span>
                       {p.geniusServiceId && (
                         <span className="rounded bg-emerald-500/15 px-1 py-0.2 text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300">
@@ -78,22 +114,24 @@ export function ProjectTableView({
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 truncate font-medium text-foreground" title={p.name}>
-                      {p.name}
+                    <div className="mt-0.5 truncate font-medium text-foreground" title={meta.displayName}>
+                      {meta.displayName}
                     </div>
                   </td>
 
                   <td className="max-w-[180px] px-3 py-2.5 align-top text-[11px]">
-                    <div className="truncate font-medium">{p.clientOrg || '—'}</div>
-                    {p.clientContact && (
-                      <div className="truncate text-muted-foreground">{p.clientContact}</div>
+                    <div className={cn('truncate font-medium', !meta.hasOrg && 'font-normal text-muted-foreground/60')}>
+                      {meta.orgLabel}
+                    </div>
+                    {meta.contactLabel && (
+                      <div className="truncate text-muted-foreground">{meta.contactLabel}</div>
                     )}
                   </td>
 
                   <td className="max-w-[200px] px-3 py-2.5 align-top">
-                    {pills.length > 0 ? (
+                    {meta.pills.length > 0 ? (
                       <div className="flex flex-wrap gap-1">
-                        {pills.map(tag => (
+                        {meta.pills.map(tag => (
                           <span
                             key={tag}
                             className="rounded border border-primary/25 bg-primary/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary"
@@ -117,8 +155,8 @@ export function ProjectTableView({
                     </div>
                   </td>
 
-                  <td className="px-3 py-2.5 align-top text-[11px] text-muted-foreground">
-                    {p.owner || '—'}
+                  <td className={cn('whitespace-nowrap px-3 py-2.5 align-top text-[11px]', meta.hasOwner ? 'font-medium text-foreground/85' : 'text-muted-foreground/60')}>
+                    {meta.ownerLabel}
                   </td>
 
                   <td className="px-3 py-2.5 align-top">

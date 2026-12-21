@@ -1,23 +1,35 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
   Check,
+  CloudDownload,
   Copy,
   Download,
   FileSpreadsheet,
   FileText,
   LoaderCircle,
   Printer,
+  RefreshCw,
+  Search,
   Sparkles,
   Stethoscope,
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { getLlmEngineOverride } from '@/components/eval/api'
-import { PRIORITY_OPTIONS, PROJECT_STAGES } from '@/lib/projects/constants'
+import { LEAD_SOURCES, PRIORITY_OPTIONS, PROJECT_STAGES } from '@/lib/projects/constants'
+import type {
+  GeniusExperimentProjectSummary,
+  GeniusLeadSummary,
+} from '@/lib/genius/client'
+import {
+  mapGeniusExperimentToFormValues,
+  mapGeniusLeadToFormValues,
+  type GeniusPrefillFormValues,
+} from '@/lib/genius/lead-prefill'
 
 export interface ProjectFormValues {
   name: string
@@ -32,6 +44,12 @@ export interface ProjectFormValues {
   dueDate: string
   geniusCode: string
   summary: string
+  bdOwner?: string
+  leadSource?: string
+  estimatedBudget?: string
+  winProbability?: string
+  nextFollowUpAt?: string
+  leadNotes?: string
 }
 
 export function ProjectFormModal({
@@ -41,6 +59,7 @@ export function ProjectFormModal({
   submitting,
   onClose,
   onSubmit,
+  onOpenGeniusConfig,
 }: {
   open: boolean
   mode: 'create' | 'edit'
@@ -48,6 +67,7 @@ export function ProjectFormModal({
   submitting: boolean
   onClose: () => void
   onSubmit: (values: ProjectFormValues) => Promise<void>
+  onOpenGeniusConfig?: () => void
 }) {
   const [name, setName] = useState('')
   const [clientOrg, setClientOrg] = useState('')
@@ -61,6 +81,23 @@ export function ProjectFormModal({
   const [dueDate, setDueDate] = useState('')
   const [geniusCode, setGeniusCode] = useState('')
   const [summary, setSummary] = useState('')
+  const [bdOwner, setBdOwner] = useState('')
+  const [leadSource, setLeadSource] = useState('')
+  const [estimatedBudget, setEstimatedBudget] = useState('')
+  const [winProbability, setWinProbability] = useState('50')
+  const [nextFollowUpAt, setNextFollowUpAt] = useState('')
+  const [leadNotes, setLeadNotes] = useState('')
+
+  // Genius 在线检索与一键预填状态
+  const [geniusPickerOpen, setGeniusPickerOpen] = useState(false)
+  const [geniusSource, setGeniusSource] = useState<'leads' | 'experiment_projects'>('leads')
+  const [geniusQuery, setGeniusQuery] = useState('')
+  const [geniusLoading, setGeniusLoading] = useState(false)
+  const [geniusError, setGeniusError] = useState<string | null>(null)
+  const [geniusNeedConfig, setGeniusNeedConfig] = useState(false)
+  const [geniusLeads, setGeniusLeads] = useState<GeniusLeadSummary[]>([])
+  const [geniusProjects, setGeniusProjects] = useState<GeniusExperimentProjectSummary[]>([])
+  const [syncedFromLabel, setSyncedFromLabel] = useState<string | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -70,38 +107,368 @@ export function ProjectFormModal({
     setOwner(initial?.owner ?? '')
     setMethodGoal(initial?.methodGoal ?? 'Cryo-EM')
     setPriority(initial?.priority ?? 'normal')
-    setStage(initial?.stage ?? 'evaluating')
+    setStage(initial?.stage ?? 'lead')
     setTargetIds(initial?.targetIds ?? '')
     setStartDate(initial?.startDate ?? new Date().toISOString().slice(0, 10))
     setDueDate(initial?.dueDate ?? '')
     setGeniusCode(initial?.geniusCode ?? '')
     setSummary(initial?.summary ?? '')
+    setBdOwner(initial?.bdOwner ?? '')
+    setLeadSource(initial?.leadSource ?? '')
+    setEstimatedBudget(initial?.estimatedBudget ?? '')
+    setWinProbability(initial?.winProbability ?? '50')
+    setNextFollowUpAt(initial?.nextFollowUpAt ?? '')
+    setLeadNotes(initial?.leadNotes ?? '')
+    setGeniusPickerOpen(false)
+    setGeniusSource('leads')
+    setGeniusQuery('')
+    setGeniusError(null)
+    setGeniusNeedConfig(false)
+    setSyncedFromLabel(null)
   }, [open, initial])
+
+  const fetchGeniusRecords = useCallback(
+    async (source: 'leads' | 'experiment_projects', queryText: string) => {
+      setGeniusLoading(true)
+      setGeniusError(null)
+      setGeniusNeedConfig(false)
+      try {
+        const params = new URLSearchParams({
+          type: source,
+          page: '1',
+          size: '20',
+        })
+        if (queryText.trim()) params.set('q', queryText.trim())
+        const res = await fetch(`/api/genius/sync?${params.toString()}`)
+        const data = await res.json()
+        if (!res.ok || !data.ok) {
+          if (data?.needConfig) setGeniusNeedConfig(true)
+          setGeniusError(data?.error || '拉取 Genius 信息失败')
+          if (source === 'leads') setGeniusLeads([])
+          else setGeniusProjects([])
+          return
+        }
+        if (source === 'leads') {
+          setGeniusLeads(Array.isArray(data.items) ? data.items : [])
+        } else {
+          setGeniusProjects(Array.isArray(data.items) ? data.items : [])
+        }
+      } catch (e) {
+        setGeniusError(e instanceof Error ? e.message : '网络异常，无法连接 Genius 接口')
+      } finally {
+        setGeniusLoading(false)
+      }
+    },
+    [],
+  )
+
+  const applyPrefill = useCallback((mapped: GeniusPrefillFormValues, label: string) => {
+    setName(mapped.name)
+    setClientOrg(mapped.clientOrg)
+    setClientContact(mapped.clientContact)
+    if (mapped.owner) setOwner(mapped.owner)
+    if (mapped.methodGoal) setMethodGoal(mapped.methodGoal)
+    setPriority(mapped.priority)
+    setStage(mapped.stage)
+    setTargetIds(mapped.targetIds)
+    if (mapped.startDate) setStartDate(mapped.startDate)
+    if (mapped.dueDate) setDueDate(mapped.dueDate)
+    if (mapped.geniusCode) setGeniusCode(mapped.geniusCode)
+    setSummary(mapped.summary)
+    setBdOwner(mapped.bdOwner)
+    setLeadSource(mapped.leadSource)
+    if (mapped.estimatedBudget) setEstimatedBudget(mapped.estimatedBudget)
+    if (mapped.winProbability) setWinProbability(mapped.winProbability)
+    if (mapped.nextFollowUpAt) setNextFollowUpAt(mapped.nextFollowUpAt)
+    setLeadNotes(mapped.leadNotes)
+    setSyncedFromLabel(label)
+    setGeniusPickerOpen(false)
+  }, [])
+
+  const handleToggleGeniusPicker = () => {
+    const nextOpen = !geniusPickerOpen
+    setGeniusPickerOpen(nextOpen)
+    if (nextOpen) {
+      void fetchGeniusRecords(geniusSource, geniusQuery)
+    }
+  }
 
   if (!open) return null
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
-      <div className="w-full max-w-xl rounded-xl border border-border bg-background p-5 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
+      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl">
+        <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold">
-              {mode === 'edit' ? '编辑项目基础信息' : '新建结构解析项目'}
+              {mode === 'edit' ? '编辑项目 / 线索档案' : stage === 'lead' ? '新建意向线索' : '新建结构解析项目'}
             </h3>
             <p className="text-[11px] text-muted-foreground">
               {mode === 'edit'
                 ? '修改保存后将自动同步更新知识库项目档案'
-                : '从立项评估到实验执行与交付全生命周期追踪，并自动同步知识库'}
+                : '从意向线索、靶点评估到实验执行与交付全生命周期追踪，并自动同步知识库'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
-          >
-            <X className="size-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleToggleGeniusPicker}
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors',
+                geniusPickerOpen
+                  ? 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                  : 'border-border bg-background text-foreground hover:bg-accent',
+              )}
+            >
+              <CloudDownload className="size-3.5" />
+              从 Genius 同步信息
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
         </div>
+
+        {syncedFromLabel && (
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-[11px] text-emerald-700 dark:text-emerald-300">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Check className="size-3.5 shrink-0" />
+              <span className="truncate">已从 Genius 同步并预填：{syncedFromLabel}（可继续微调后保存）</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSyncedFromLabel(null)}
+              className="shrink-0 text-emerald-700/70 hover:text-emerald-700 dark:text-emerald-300/70"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        )}
+
+        {geniusPickerOpen && (
+          <div className="mb-4 rounded-lg border border-sky-500/30 bg-sky-500/[0.04] p-3 text-xs">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-md border border-border bg-background p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGeniusSource('leads')
+                    void fetchGeniusRecords('leads', geniusQuery)
+                  }}
+                  className={cn(
+                    'rounded px-2 py-1 font-medium transition-colors',
+                    geniusSource === 'leads'
+                      ? 'bg-sky-600 text-white'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  CRM 意向线索
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGeniusSource('experiment_projects')
+                    void fetchGeniusRecords('experiment_projects', geniusQuery)
+                  }}
+                  className={cn(
+                    'rounded px-2 py-1 font-medium transition-colors',
+                    geniusSource === 'experiment_projects'
+                      ? 'bg-sky-600 text-white'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Genius 研发项目
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={geniusLoading}
+                onClick={() => void fetchGeniusRecords(geniusSource, geniusQuery)}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] hover:bg-accent disabled:opacity-50"
+              >
+                <RefreshCw className={cn('size-3', geniusLoading && 'animate-spin')} />
+                刷新
+              </button>
+            </div>
+
+            <div className="mb-2.5 flex items-center gap-1.5">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  value={geniusQuery}
+                  onChange={e => setGeniusQuery(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      void fetchGeniusRecords(geniusSource, geniusQuery)
+                    }
+                  }}
+                  placeholder={
+                    geniusSource === 'leads'
+                      ? '搜索客户单位、联系人、UniProt 或服务类型…'
+                      : '搜索项目编号、项目名称、客户或科学家…'
+                  }
+                  className="h-7 w-full rounded-md border border-border bg-background pl-7 pr-2 text-[11px] outline-none focus:ring-2 focus:ring-sky-500/30"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={geniusLoading}
+                onClick={() => void fetchGeniusRecords(geniusSource, geniusQuery)}
+                className="h-7 rounded-md bg-sky-600 px-2.5 text-[11px] font-medium text-white hover:bg-sky-700 disabled:opacity-50"
+              >
+                搜索
+              </button>
+            </div>
+
+            {geniusError && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-rose-500/30 bg-rose-500/5 px-2.5 py-2 text-[11px] text-rose-700 dark:text-rose-300">
+                <span>{geniusError}</span>
+                {geniusNeedConfig && onOpenGeniusConfig && (
+                  <button
+                    type="button"
+                    onClick={onOpenGeniusConfig}
+                    className="shrink-0 rounded bg-rose-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-700"
+                  >
+                    前往配置 Genius
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+              {geniusLoading ? (
+                <div className="flex items-center justify-center gap-1.5 py-6 text-[11px] text-muted-foreground">
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                  正在从 Genius 拉取{geniusSource === 'leads' ? ' CRM 意向线索' : '研发项目'}…
+                </div>
+              ) : geniusSource === 'leads' ? (
+                geniusLeads.length === 0 ? (
+                  <div className="py-5 text-center text-[11px] text-muted-foreground">
+                    暂无匹配的 Genius CRM 意向线索
+                  </div>
+                ) : (
+                  geniusLeads.map(lead => (
+                    <div
+                      key={lead.leadId}
+                      className="flex items-start justify-between gap-2 rounded-md border border-border bg-background p-2 transition-colors hover:border-sky-500/40"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-foreground">
+                            {lead.organization || '未命名客户'}
+                          </span>
+                          {lead.contactName && (
+                            <span className="text-[11px] text-muted-foreground">
+                              · {lead.contactName}
+                            </span>
+                          )}
+                          {lead.statusName && (
+                            <span
+                              className={cn(
+                                'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                lead.isWon
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+                              )}
+                            >
+                              {lead.statusName}
+                            </span>
+                          )}
+                          {lead.hasEvalForm && (
+                            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                              含 .docx 评估表
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                          {lead.owners.length > 0 && <span>BD：{lead.owners.join('、')}</span>}
+                          {lead.services.length > 0 && (
+                            <span>· 服务：{lead.services.slice(0, 3).join(' / ')}</span>
+                          )}
+                          {lead.uniprots.length > 0 && (
+                            <span className="font-mono text-sky-700 dark:text-sky-300">
+                              · UniProt: {lead.uniprots.slice(0, 4).join(', ')}
+                            </span>
+                          )}
+                        </div>
+                        {(lead.feasibilityExcerpt || lead.remark) && (
+                          <p className="line-clamp-2 text-[10px] text-muted-foreground">
+                            {lead.feasibilityExcerpt || lead.remark}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyPrefill(
+                            mapGeniusLeadToFormValues(lead, stage),
+                            `${lead.organization || lead.leadId}${lead.uniprots[0] ? ` · ${lead.uniprots[0]}` : ''}`,
+                          )
+                        }
+                        className="shrink-0 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-700"
+                      >
+                        一键填入
+                      </button>
+                    </div>
+                  ))
+                )
+              ) : geniusProjects.length === 0 ? (
+                <div className="py-5 text-center text-[11px] text-muted-foreground">
+                  暂无匹配的 Genius 研发项目
+                </div>
+              ) : (
+                geniusProjects.map(proj => (
+                  <div
+                    key={proj.id}
+                    className="flex items-start justify-between gap-2 rounded-md border border-border bg-background p-2 transition-colors hover:border-sky-500/40"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[10px] text-sky-700 dark:text-sky-300">
+                          {proj.code}
+                        </span>
+                        <span className="font-medium text-foreground">{proj.name}</span>
+                        {proj.status && (
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            {proj.status}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                        {proj.customerOrg && <span>客户：{proj.customerOrg}</span>}
+                        {proj.scientistNames.length > 0 && (
+                          <span>· 科学家：{proj.scientistNames.slice(0, 2).join('、')}</span>
+                        )}
+                        {proj.primaryTarget?.uniprotId && (
+                          <span className="font-mono text-sky-700 dark:text-sky-300">
+                            · UniProt: {proj.primaryTarget.uniprotId}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyPrefill(
+                          mapGeniusExperimentToFormValues(proj, stage),
+                          `${proj.code} · ${proj.name}`,
+                        )
+                      }
+                      className="shrink-0 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-700"
+                    >
+                      一键填入
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
 
         <form
           onSubmit={e => {
@@ -120,6 +487,12 @@ export function ProjectFormModal({
               dueDate,
               geniusCode,
               summary,
+              bdOwner,
+              leadSource,
+              estimatedBudget,
+              winProbability,
+              nextFollowUpAt,
+              leadNotes,
             })
           }}
           className="space-y-3 text-xs"
@@ -241,6 +614,79 @@ export function ProjectFormModal({
               />
             </div>
           </div>
+
+          {/* 意向线索 / 商机跟进区块 */}
+          {(stage === 'lead' || stage === 'evaluating' || bdOwner || estimatedBudget || leadSource || nextFollowUpAt) && (
+            <div className="space-y-2.5 rounded-lg border border-amber-500/30 bg-amber-500/[0.04] p-3">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                <span>意向线索与商机跟进</span>
+                <span className="font-mono text-[10px] font-normal text-muted-foreground">可随时一键发起评估或转立项</span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium">BD / 跟进人</label>
+                  <input
+                    value={bdOwner}
+                    onChange={e => setBdOwner(e.target.value)}
+                    placeholder="如：林致远"
+                    className="h-8 w-full rounded-md border border-border bg-background px-2 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium">线索来源</label>
+                  <select
+                    value={leadSource}
+                    onChange={e => setLeadSource(e.target.value)}
+                    className="h-8 w-full rounded-md border border-border bg-background px-2 outline-none"
+                  >
+                    <option value="">请选择来源</option>
+                    {LEAD_SOURCES.map(src => (
+                      <option key={src} value={src}>{src}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium">预计预算 / 合同额</label>
+                  <input
+                    value={estimatedBudget}
+                    onChange={e => setEstimatedBudget(e.target.value)}
+                    placeholder="如：¥380,000"
+                    className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium">意向概率 ({winProbability || 0}%)</label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={Number(winProbability) || 0}
+                    onChange={e => setWinProbability(e.target.value)}
+                    className="mt-1.5 w-full accent-primary"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-[11px] font-medium">下次跟进日期</label>
+                  <input
+                    type="date"
+                    value={nextFollowUpAt}
+                    onChange={e => setNextFollowUpAt(e.target.value)}
+                    className="h-8 w-full rounded-md border border-border bg-background px-2 outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium">线索需求纪要</label>
+                <input
+                  value={leadNotes}
+                  onChange={e => setLeadNotes(e.target.value)}
+                  placeholder="客户关注点、样品准备进度、竞争/报价备注…"
+                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 outline-none"
+                />
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="mb-1 block font-medium">项目背景与交付目标</label>

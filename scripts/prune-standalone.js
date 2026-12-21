@@ -125,6 +125,16 @@ try {
   } else {
     console.log('prune-standalone: Next 内嵌 sharp @img 不存在，跳过嵌套 sharp 段')
   }
+
+  // ── 4. 运行期数据目录兜底清理（db/reports、db/cache、db/kb-uploads）──
+  // 生产环境通过 start-standalone.js 以项目根目录作为 cwd 运行，持久数据位于根 db/ 下；
+  // 即使未来某条路由触发 Next outputFileTracing 误拷贝，也在此处彻底剔除，防止产物膨胀近 1GB。
+  const standaloneDb = path.join(standaloneDir, 'db')
+  if (fs.existsSync(standaloneDb)) {
+    for (const sub of ['reports', 'cache', 'kb-uploads']) {
+      rm(path.join(standaloneDb, sub), `运行期持久化目录 db/${sub}`)
+    }
+  }
 } catch (err) {
   // 兜底：任何未预见异常都不允许弄挂构建
   console.warn(`prune-standalone: WARN 主流程异常（忽略，不影响构建）: ${err.message}`)

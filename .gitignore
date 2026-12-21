@@ -66,9 +66,16 @@ server.log
 /db/cache/alphafold/
 /db/cache/ligand2d/
 /db/cache/esmfold/
+/db/cache/genius-files/
+/db/cache/mrc-preview/
+/db/cache/pptx-pdf/
 /db/genius-credentials.json
 /db/genius-schedule.json
 /db/backups/
 /db/kb/
 /scripts/out/
 !/db/cache/3dmol.min.js
+
+# 本地数据库快照与工具工作目录（运行期产物，含大体积二进制，不入库）
+/db_backup_*/
+/.workbuddy/

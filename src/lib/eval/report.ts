@@ -16,6 +16,7 @@ import { describeEvidenceSource, describeOligoConfidence } from './oligomer'
 import { llmChat } from './llm'
 import { elideSequenceRuns } from './seq-elide'
 import { matchProcessingSegments } from './uniprot'
+import { verifyAndRepairReportParts } from '@/lib/agent/report-verifier'
 
 export interface ReportContext {
   uniprot: UniprotInfo | null
@@ -687,7 +688,13 @@ export async function generateReportSections(
     if (!budgetOk()) return assemble(parts, true)
     parts.push(await callPart(ch.key, ch.label, ch.instruction(ctx), digest, partSignal()))
   }
-  return assemble(parts, false)
+  // P2-B：全章就绪后执行 0ms 确定性事实核查；仅在检出幻觉 PDB/PMID/宿主且预算充裕时触发定向修订
+  const verified = await verifyAndRepairReportParts(parts, ctx, {
+    signal,
+    deadline: opts.deadline,
+    maxRepairs: 2,
+  })
+  return assemble(verified.parts, false)
 }
 
 function assemble(parts: ReportPart[], partial: boolean): GeneratedReport {

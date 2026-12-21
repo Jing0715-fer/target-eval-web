@@ -28,6 +28,7 @@ import {
   setLlmEngineOverride,
   testLlmConnection,
 } from './api'
+import { EvalOpsPanel } from './evalops-panel'
 import type { LlmProviderLite } from './types'
 
 export interface LlmConfigPanelProps {
@@ -564,6 +565,8 @@ export function LlmConfigPanel({ open, onOpenChange, onEngineChange }: LlmConfig
                 <ChevronDown className="size-3 shrink-0 rotate-[-90deg]" aria-hidden />
                 切换引擎后，后续评估作业的 LLM 分析与评估表智能解析将使用新引擎；已生成的报告保持不变。
               </p>
+
+              <EvalOpsPanel />
             </>
           )}
         </div>

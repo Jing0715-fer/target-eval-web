@@ -1,12 +1,16 @@
 'use client'
 
+import Link from 'next/link'
 import {
+  CalendarClock,
+  CheckCircle2,
   ClipboardList,
   CloudDownload,
   Dna,
   FileCheck2,
   FileText,
   FlaskConical,
+  Microscope,
   Pencil,
   Share2,
   Sparkles,
@@ -14,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { PROJECT_STAGES, STAGE_MAP, computeDueAlert } from '@/lib/projects/constants'
+import { formatProjectDisplayMeta } from '@/lib/projects/display'
 import { canDeleteProject, type ProjectRole } from '@/lib/projects/role'
 import { cn } from '@/lib/utils'
 import { GeniusBindingBar } from './genius-binding-bar'
@@ -56,6 +61,7 @@ export function ProjectDetailHeader({
   onProjectUpdated: (proj: ProjectDetail, msg: string) => void
 }) {
   const due = computeDueAlert(detail.dueDate, detail.stage, { allDelivered: isProjectAllDelivered(detail) })
+  const meta = formatProjectDisplayMeta(detail, 6)
 
   return (
     <>
@@ -66,6 +72,11 @@ export function ProjectDetailHeader({
             <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary">
               {detail.code}
             </span>
+            {detail.geniusCode && detail.geniusCode !== detail.code && (
+              <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                {detail.geniusCode}
+              </span>
+            )}
             <span className={cn('rounded border px-1.5 py-0.5 text-[10.5px] font-medium', STAGE_BADGE[detail.stage] ?? 'border-border')}>
               {STAGE_MAP[detail.stage]?.label ?? detail.stage}
             </span>
@@ -92,18 +103,39 @@ export function ProjectDetailHeader({
               </span>
             )}
           </div>
-          <h2 className="mt-1.5 text-base font-semibold">{detail.name}</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {[
-              detail.clientOrg ? `客户: ${detail.clientOrg}${detail.clientContact ? ` (${detail.clientContact})` : ''}` : '',
-              detail.owner ? `负责人: ${detail.owner}` : '',
-              detail.startDate ? `立项: ${detail.startDate}` : '',
-              detail.dueDate ? `目标交付: ${detail.dueDate}` : '',
-              detail.targetIds.length ? `靶点: ${detail.targetIds.join(', ')}` : '',
-            ].filter(Boolean).join(' · ') || '点击右侧「编辑」补充客户、负责人与交付周期'}
-          </p>
+          <h2 className="mt-1.5 text-base font-semibold">{meta.displayName}</h2>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+            <span>
+              单位：<span className={meta.hasOrg ? 'font-medium text-foreground/90' : 'text-muted-foreground/60'}>{meta.orgLabel}{meta.contactLabel ? ` (${meta.contactLabel})` : ''}</span>
+            </span>
+            <span>
+              负责人：<span className={meta.hasOwner ? 'font-medium text-foreground/90' : 'text-muted-foreground/60'}>{meta.ownerLabel}</span>
+            </span>
+            {detail.startDate && <span>立项：{detail.startDate}</span>}
+            {detail.dueDate && <span>目标交付：{detail.dueDate}</span>}
+            {detail.targetIds.length > 0 && <span>靶点：{detail.targetIds.join(', ')}</span>}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {(detail.stage === 'lead' || detail.stage === 'evaluating') && (
+            <Link
+              href={`/eval?projectId=${encodeURIComponent(detail.id)}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90"
+            >
+              <Microscope className="size-3.5" />
+              一键发起评估
+            </Link>
+          )}
+          {(detail.stage === 'lead' || detail.stage === 'evaluating') && (
+            <button
+              type="button"
+              onClick={() => onStageChange(detail.id, 'contracted')}
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0d9488] px-2.5 text-xs font-medium text-white shadow-xs hover:opacity-90"
+            >
+              <CheckCircle2 className="size-3.5" />
+              转正式立项
+            </button>
+          )}
           <button
             type="button"
             onClick={onEdit}
@@ -170,6 +202,46 @@ export function ProjectDetailHeader({
           </button>
         </div>
       </div>
+
+      {/* 意向线索商机信息卡（当处于线索阶段或存在线索跟进字段时展示） */}
+      {(detail.stage === 'lead' || detail.leadMeta) && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.04] px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-semibold text-amber-800 dark:text-amber-300">意向线索 · 商机档案</span>
+              {detail.leadMeta?.bdOwner && (
+                <span className="text-muted-foreground">BD 跟进：<strong className="text-foreground">{detail.leadMeta.bdOwner}</strong></span>
+              )}
+              {detail.leadMeta?.leadSource && (
+                <span className="text-muted-foreground">来源：<strong className="text-foreground">{detail.leadMeta.leadSource}</strong></span>
+              )}
+              {detail.leadMeta?.estimatedBudget && (
+                <span className="text-muted-foreground">预算：<strong className="font-mono text-foreground">{detail.leadMeta.estimatedBudget}</strong></span>
+              )}
+              {typeof detail.leadMeta?.winProbability === 'number' && (
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  意向概率
+                  <span className="inline-block h-1.5 w-16 overflow-hidden rounded-full bg-amber-500/20">
+                    <span className="block h-full rounded-full bg-amber-500" style={{ width: `${detail.leadMeta.winProbability}%` }} />
+                  </span>
+                  <strong className="font-mono text-amber-700 dark:text-amber-300">{detail.leadMeta.winProbability}%</strong>
+                </span>
+              )}
+              {detail.leadMeta?.nextFollowUpAt && (
+                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-amber-800 dark:text-amber-300">
+                  <CalendarClock className="size-3" />
+                  下次跟进 {detail.leadMeta.nextFollowUpAt}
+                </span>
+              )}
+            </div>
+          </div>
+          {detail.leadMeta?.leadNotes && (
+            <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted-foreground">
+              跟进纪要：{detail.leadMeta.leadNotes}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Genius LIMS 单行绑定与一键增量刷新 */}
       <GeniusBindingBar

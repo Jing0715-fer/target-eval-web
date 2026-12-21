@@ -12,6 +12,19 @@ const nextConfig: NextConfig = {
     "**.aliyuncs.com",
   ],
   serverExternalPackages: ["mammoth", "z-ai-web-dev-sdk", "@prisma/client", "sharp"],
+  // 排除运行期持久化数据目录（报告/缓存/SQLite 库），避免 standalone 产物被打包进 ~1GB 本地数据
+  outputFileTracingExcludes: {
+    "*": [
+      "./db/reports/**",
+      "./db/cache/**",
+      "./db/custom.db*",
+      "./db/kb-uploads/**",
+      "db/reports/**",
+      "db/cache/**",
+      "db/custom.db*",
+      "db/kb-uploads/**",
+    ],
+  },
   // v2.91：请求体上限 10MiB → 200MiB。Next 16 dev 代理默认 proxyClientMaxBodySize
   // = 10,485,760 字节，超出后请求体在框架层被静默截断 → route 内 req.json() 抛错
   // →「请求体不是合法 JSON」（用户实测：v2.87 导入报告原文随汇总报告生成请求

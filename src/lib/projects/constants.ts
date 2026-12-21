@@ -3,8 +3,9 @@
  */
 
 export const PROJECT_STAGES = [
-  { key: 'evaluating', label: '评估中', short: '评估', group: '评估立项', progress: 10 },
-  { key: 'contracted', label: '已立项', short: '立项', group: '评估立项', progress: 20 },
+  { key: 'lead', label: '意向线索', short: '线索', group: '商机评估', progress: 5 },
+  { key: 'evaluating', label: '评估中', short: '评估', group: '商机评估', progress: 14 },
+  { key: 'contracted', label: '已立项', short: '立项', group: '评估立项', progress: 22 },
   { key: 'construct_design', label: '构建设计', short: '构建', group: '实验执行', progress: 32 },
   { key: 'expression', label: '蛋白表达', short: '表达', group: '实验执行', progress: 46 },
   { key: 'purification', label: '纯化优化', short: '纯化', group: '实验执行', progress: 60 },
@@ -64,6 +65,25 @@ export const PRIORITY_OPTIONS = [
   { key: 'high', label: '高优先' },
   { key: 'normal', label: '常规' },
   { key: 'low', label: '低优先' },
+] as const
+
+export interface ProjectLeadMeta {
+  bdOwner?: string | null
+  leadSource?: string | null
+  estimatedBudget?: string | null
+  winProbability?: number | null
+  nextFollowUpAt?: string | null
+  leadNotes?: string | null
+}
+
+export const LEAD_SOURCES = [
+  '客户主动咨询',
+  '老客户复购',
+  'BD 商务拓展',
+  '学术会议 / 论坛',
+  '合作伙伴推荐',
+  'Genius 商机同步',
+  '其他',
 ] as const
 
 export interface MilestoneParams {

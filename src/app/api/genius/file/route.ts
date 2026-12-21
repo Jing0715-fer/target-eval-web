@@ -343,11 +343,13 @@ export async function GET(req: Request) {
       if (ct.includes('svg')) {
         headers['Content-Security-Policy'] = "default-src 'none'; sandbox"
       }
-      const webStream = Readable.toWeb(createReadStream(cachedFile.filePath)) as unknown as ReadableStream
+      const webStream = Readable.toWeb(
+        createReadStream(/* turbopackIgnore: true */ cachedFile.filePath),
+      ) as unknown as ReadableStream
       return new Response(webStream, { headers })
     }
 
-    const buf = await fs.readFile(cachedFile.filePath)
+    const buf = await fs.readFile(/* turbopackIgnore: true */ cachedFile.filePath)
     return handleRenderedBuffer(buf, fileName, ext, mode, cachedFile.contentType, fullMrc)
   } catch (e) {
     return NextResponse.json(
