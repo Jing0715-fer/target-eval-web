@@ -4,6 +4,7 @@
  * DELETE /api/kb/notes?id=...       — 删除指定内部记录及其检索切块
  */
 import { NextResponse } from 'next/server'
+import { getOwner } from '@/lib/eval/request-guard'
 import {
   createInternalNote,
   deleteInternalNote,
@@ -42,6 +43,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const owner = getOwner(req)
     const ct = req.headers.get('content-type') || ''
     if (ct.includes('multipart/form-data')) {
       const form = await req.formData()
@@ -72,6 +74,7 @@ export async function POST(req: Request) {
         category: VALID_CATEGORIES.has(catRaw) ? catRaw : 'general',
         outcome: VALID_OUTCOMES.has(outRaw) ? outRaw : 'info',
         fileName,
+        ownerKey: owner.key,
       })
       return NextResponse.json({ ok: true, ...created })
     }
@@ -89,6 +92,7 @@ export async function POST(req: Request) {
       content: String(body.content || ''),
       category: body.category && VALID_CATEGORIES.has(body.category) ? body.category : 'general',
       outcome: body.outcome && VALID_OUTCOMES.has(body.outcome) ? body.outcome : 'info',
+      ownerKey: owner.key,
     })
     return NextResponse.json({ ok: true, ...created })
   } catch (e) {

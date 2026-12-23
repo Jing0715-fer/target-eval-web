@@ -23,6 +23,7 @@ import { getEngineSummary, runWithLlmOverride, sanitizeLlmOverride } from '@/lib
 import { fetchUniprotInfo } from '@/lib/eval/uniprot'
 import { attributeSequences } from '@/lib/eval/homology'
 import { computeSharedStructures } from '@/lib/eval/shared-structures'
+import { buildLinkedProjectsByBatchId, type LinkedProjectBadge } from '@/lib/projects/linked-badges'
 import type { FormInsights, ParsedImage, ParsedSequence, RelationJudgment, SequenceAttribution, SharedStructure } from '@/lib/eval/types'
 import type { BatchReport } from '@prisma/client'
 
@@ -465,6 +466,16 @@ export async function GET(req: Request) {
         title: true, markdown: true, createdAt: true, updatedAt: true,
       },
     })
+    // P6-3：反查已关联这些合并报告的项目（双向联动徽标）
+    let linkedByBatchId = new Map<string, LinkedProjectBadge[]>()
+    if (rows.length > 0) {
+      const reportIds = rows.map(r => r.id)
+      const projects = await db.project.findMany({
+        where: { batchReportId: { in: reportIds } },
+        select: { id: true, code: true, name: true, stage: true, batchReportId: true },
+      })
+      linkedByBatchId = buildLinkedProjectsByBatchId(projects, reportIds)
+    }
     const items = rows.map(r => {
       let jobIds: string[] = []
       try { jobIds = JSON.parse(r.jobIds) } catch { /* ignore */ }
@@ -479,6 +490,7 @@ export async function GET(req: Request) {
         status: r.status === 'done' || r.status === 'error' ? r.status : (r.markdown ? 'done' : 'running'),
         hasContent: md.length > 0,
         createdAt: r.createdAt.toISOString(),
+        linkedProjects: linkedByBatchId.get(r.id) ?? [],
       }
     })
     return NextResponse.json({ ok: true, items })

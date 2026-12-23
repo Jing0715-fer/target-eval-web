@@ -128,9 +128,9 @@ export function DocxUploadPanel(props: DocxUploadPanelProps) {
               : '拖拽 Word 评估表到此处，或点击选择文件'}
           </div>
           {uploading && uploadProgress?.phase === 'uploading' && (
-            <div className="h-1.5 w-full max-w-72 overflow-hidden rounded-full bg-border" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}>
+            <div className="h-1.5 w-full max-w-72 overflow-hidden rounded-full bg-[#e6e8ec] dark:bg-white/[0.08]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}>
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#5e6ad2] to-[#8b5cf6] transition-all"
+                className="h-full rounded-full bg-gradient-to-r from-[#3b5bdb] to-[#4c6ef5] transition-all dark:from-[#5c7cfa] dark:to-[#748ffc]"
                 style={{ width: `${Math.min(100, (uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%` }}
               />
             </div>

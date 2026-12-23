@@ -63,9 +63,9 @@ function LigandPropsRow({ d }: { d?: LigandDetail }) {
   if (d.charge != null && d.charge !== 0) items.push(['形式电荷', `${d.charge > 0 ? '+' : ''}${d.charge}`])
   if (!items.length) return null
   return (
-    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 border-t border-dashed border-border pt-2 text-[11px] text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 border-t border-black/[0.06] pt-2 text-[11px] text-muted-foreground dark:border-white/[0.06]">
       {items.map(([k, v]) => (
-        <span key={k}>{k} <b className="font-mono text-foreground/75">{v}</b></span>
+        <span key={k}>{k} <b className="font-mono tabular-nums text-foreground/80">{v}</b></span>
       ))}
     </div>
   )
@@ -86,7 +86,7 @@ function SpecCell({
   className?: string
 }) {
   return (
-    <div className={cn('flex flex-col gap-1 bg-card px-4 py-3.5', className)}>
+    <div className={cn('flex flex-col gap-1 bg-white px-4 py-3.5 dark:bg-[#151821]', className)}>
       <span className="lin-eyebrow text-muted-foreground/85">{label}</span>
       <span className="flex flex-wrap items-baseline gap-2">
         <span className="num-glow text-xl font-semibold tabular-nums tracking-[-0.02em] text-foreground">
@@ -123,9 +123,9 @@ function ScoreBar({ label, item, delay = 0, delta = 0 }: { label: string; item: 
             <span
               title={`AI 复核${delta > 0 ? '上调' : '下调'} ${Math.abs(delta)} 分`}
               className={cn(
-                'inline-flex items-center rounded-full border px-1.5 py-0 font-mono text-[10px] font-bold',
+                'inline-flex items-center rounded-full border px-1.5 py-0 font-mono text-[10px] font-bold tabular-nums',
                 delta > 0
-                  ? 'border-violet-500/40 bg-violet-500/[0.08] text-violet-700 dark:text-violet-400'
+                  ? 'border-[#3b5bdb]/25 bg-[#3b5bdb]/[0.07] text-[#3b5bdb] dark:border-[#748ffc]/30 dark:bg-[#4c6ef5]/[0.14] dark:text-[#91a7ff]'
                   : 'border-red-500/30 bg-red-500/[0.08] text-red-700 dark:text-red-400',
               )}
             >
@@ -135,7 +135,7 @@ function ScoreBar({ label, item, delay = 0, delta = 0 }: { label: string; item: 
           <RatingBadge score={item.score} rating={item.rating} />
         </span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+      <div className="h-1.5 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.07]">
         <motion.div
           initial={{ width: 0 }}
           animate={{ width: `${pct}%` }}
@@ -331,10 +331,10 @@ function ReportFrame({
   }, [loaded, syncHeight])
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-border bg-card studio-card">
+    <div className="te-card relative overflow-hidden">
       {!loaded && (
-        <div className="absolute inset-0 z-10 flex min-h-72 flex-col items-center justify-center gap-3 bg-card">
-          <Loader2 className="size-6 animate-spin text-primary" aria-hidden />
+        <div className="absolute inset-0 z-10 flex min-h-72 flex-col items-center justify-center gap-3 bg-white dark:bg-[#151821]">
+          <Loader2 className="size-6 animate-spin text-[#3b5bdb] dark:text-[#748ffc]" aria-hidden />
           <p className="font-mono text-xs text-muted-foreground">正在加载完整 HTML 报告（与下载文件同一份）…</p>
         </div>
       )}
@@ -520,7 +520,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
   if (!summary?.uniprot) {
     return (
       <div className="flex flex-col gap-6">
-        <Card className="rounded-xl border-border bg-card studio-card">
+        <Card>
           <CardContent className="flex flex-col items-center gap-3 px-6 py-10 text-center">
             <p className="text-sm text-muted-foreground">
               该作业已完成，但暂无摘要数据（可能由后端数据不完整导致）。
@@ -696,7 +696,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
   }
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className={cn('flex flex-col', embedReport ? 'gap-4' : 'gap-8')}>
       {/* v2.36：缓存副本模式横幅（服务端实例已回收，本地副本回看） */}
       {job.fromCache && (
         <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/[0.07] px-3.5 py-2.5 text-[12.5px] text-amber-700 dark:text-amber-400">
@@ -708,7 +708,187 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
         </div>
       )}
 
-      {/* 0. 返回导航条 */}
+      {embedReport ? (
+        /* P1 紧凑单栏报告顶条：内嵌 HTML 报告本身已含完整刊头、AlphaFold 结构与指标，顶部收拢为紧凑摘要+工具栏，首屏直达报告 */
+        <motion.section
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25, ease: 'easeOut' }}
+          className="flex flex-col gap-3"
+        >
+          <div className="te-card px-4 py-3 print:hidden">
+            {/* 第一行：靶点身份 + 核心指标 + 业务主操作 */}
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                <h1 className="truncate text-base font-semibold tracking-[-0.015em] text-foreground sm:text-[17px]">
+                  {u.proteinName || u.entryName || u.uniprotId}
+                  {u.nspLabel && <span className="ml-1 font-mono text-xs font-semibold text-[#3b5bdb] dark:text-[#748ffc]">{u.nspLabel}</span>}
+                </h1>
+
+                {u.uniprotId ? (
+                  <a
+                    href={`https://www.uniprot.org/uniprotkb/${u.uniprotId}/entry`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md border border-[#3b5bdb]/20 bg-[#3b5bdb]/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#3b5bdb] transition-colors hover:bg-[#3b5bdb]/[0.12] dark:border-[#748ffc]/25 dark:bg-[#4c6ef5]/[0.12] dark:text-[#91a7ff] dark:hover:bg-[#4c6ef5]/[0.22]"
+                  >
+                    {u.uniprotId}
+                    <Database className="size-2.5" />
+                  </a>
+                ) : summary.targetIdentity ? (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-700 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
+                    title={summary.targetIdentity.note ?? summary.targetIdentity.sourceLabel}
+                  >
+                    {summary.targetIdentity.sourceLabel}
+                    {summary.targetIdentity.identity != null ? ` ${Math.round(summary.targetIdentity.identity)}%` : ''}
+                  </span>
+                ) : null}
+
+                {u.uniprotId && summary.targetIdentity?.bestEffort && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-amber-700 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
+                    title={summary.targetIdentity.note ?? '最高同源回填 — 远缘参考归属，需人工复核'}
+                  >
+                    最高同源{summary.targetIdentity.identity != null ? ` ${Math.round(summary.targetIdentity.identity)}%` : ''} · 需复核
+                  </span>
+                )}
+
+                {scores?.overall && (
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px]">
+                    <span className="font-semibold text-foreground">{Number(scores.overall.score.toFixed(1))}</span>
+                    <RatingBadge score={scores.overall.score} rating={scores.overall.rating} />
+                  </span>
+                )}
+
+                <span className="hidden items-center gap-2 font-mono text-[11px] tabular-nums text-muted-foreground @[960px]:inline-flex">
+                  <span>PDB {summary.directPdbCount ?? pdbs.length}</span>
+                  <span>·</span>
+                  <span>覆盖 {formatPercent(summary.coverage)}</span>
+                  <span>·</span>
+                  <span>BLAST {summary.blastHitCount ?? blastHits.length}</span>
+                  <span>·</span>
+                  <span>文献 {summary.literatureCount ?? literature.length}</span>
+                  {ms?.bestResolution != null && (
+                    <>
+                      <span>·</span>
+                      <span>{formatResolution(ms.bestResolution)}</span>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
+                {onCreateProject && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onCreateProject}
+                    className="h-8 gap-1.5 rounded-lg border-emerald-500/35 bg-emerald-500/[0.05] px-2.5 text-xs font-medium text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
+                  >
+                    <FolderPlus className="size-3.5" />
+                    转为项目
+                  </Button>
+                )}
+                {onAskKb && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onAskKb}
+                    className="h-8 gap-1.5 rounded-lg border-[#3b5bdb]/30 bg-[#3b5bdb]/[0.06] px-2.5 text-xs font-medium text-[#3b5bdb] hover:bg-[#3b5bdb]/12 dark:border-[#748ffc]/30 dark:bg-[#4c6ef5]/[0.12] dark:text-[#91a7ff] dark:hover:bg-[#4c6ef5]/20"
+                  >
+                    <Database className="size-3.5" />
+                    向知识库提问本任务
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* 第二行：作业/客户目标摘要 + 报告预览/打印/下载/重跑工具条 */}
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border/60 pt-2.5">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-muted-foreground">
+                <span className="font-mono text-[11px] text-muted-foreground/85">
+                  作业 {job.id.slice(0, 8)} · {formatDuration(Math.round((summary.durationMs ?? 0) / 1000))}
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums @[960px]:hidden">
+                  <span>PDB {summary.directPdbCount ?? pdbs.length}</span>
+                  <span>·</span>
+                  <span>覆盖 {formatPercent(summary.coverage)}</span>
+                  <span>·</span>
+                  <span>BLAST {summary.blastHitCount ?? blastHits.length}</span>
+                  <span>·</span>
+                  <span>文献 {summary.literatureCount ?? literature.length}</span>
+                </span>
+                {summary.construct && (
+                  <span className="inline-flex items-center gap-1 rounded border border-primary/25 bg-primary/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-primary">
+                    构建 {summary.construct.providedLength} aa
+                    {summary.construct.start != null && summary.construct.end != null ? ` (${summary.construct.start}–${summary.construct.end})` : ''}
+                  </span>
+                )}
+                {job.goal && (
+                  <span className="max-w-md truncate text-foreground/80" title={job.goal}>
+                    <span className="mr-1 font-medium text-amber-600 dark:text-amber-400">目标:</span>
+                    {job.goal}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={openPreview}
+                  className="h-7.5 gap-1 rounded-lg bg-card px-2.5 font-mono text-[11px] transition-all hover:border-primary/40 active:scale-[0.98]"
+                >
+                  <Eye className="size-3.5" />
+                  全屏预览
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => reportFrameRef.current?.contentWindow?.print()}
+                  className="h-7.5 gap-1 rounded-lg bg-card px-2.5 font-mono text-[11px] transition-all hover:border-primary/40 active:scale-[0.98]"
+                >
+                  <Printer className="size-3.5" />
+                  打印
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => window.open(`/api/jobs/${job.id}/report`, '_blank')}
+                  className="h-7.5 gap-1 rounded-lg bg-card px-2.5 font-mono text-[11px] transition-all hover:border-primary/40 active:scale-[0.98]"
+                >
+                  <ExternalLink className="size-3.5" />
+                  新窗口
+                </Button>
+                <ReportDownloadMenu
+                  size="sm"
+                  onDownloadHtml={downloadReport}
+                  pdfUrl={reportPdfUrl}
+                  pdfFallbackName={`TargetEval_${(job.uniprotId || job.id).replace(/[^\w-]/g, '_')}_${new Date().toISOString().slice(0, 10)}`}
+                />
+                {canRegen && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setRegenOpen(true)}
+                    disabled={regenerating}
+                    title="沿用本作业既有数据（结构/同源/文献/评分不重收集），仅 LLM 分析章节重新生成（通常 1-3 分钟）"
+                    className="h-7.5 gap-1 rounded-lg bg-card px-2.5 font-mono text-[11px] transition-all hover:border-primary/40 active:scale-[0.98]"
+                  >
+                    <RefreshCw className={cn('size-3.5', regenerating && 'animate-spin')} aria-hidden />
+                    {regenerating ? '重新生成中…' : '重新生成报告'}
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <ReportFrame jobId={job.id} iframeRef={reportFrameRef} onFail={() => setEmbedFailed(true)} reportHtml={inlineReportHtml} reloadNonce={reloadNonce} />
+        </motion.section>
+      ) : (
+        <>
+      {/* 0. 返回导航条（降级/缓存视图） */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Button
           variant="outline"
@@ -718,8 +898,6 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
           <ArrowLeft className="size-3.5" />
           新建评估
         </Button>
-        {/* 当前靶点徽标：批量切换/同蛋白家族场景下让「正在看哪个靶点」一目了然；
-            v2.16：序列靶点（无 UniProt）显示身份识别来源 */}
         <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/[0.06] px-2.5 font-mono text-[11px] font-semibold text-primary">
           <Crosshair className="size-3 shrink-0" aria-hidden />
           {u.uniprotId ? `当前靶点 ${u.uniprotId}` : `序列靶点${summary.targetIdentity ? ` · ${summary.targetIdentity.sourceLabel}` : ''}`}
@@ -763,7 +941,6 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
         </p>
         <h1 className="text-2xl leading-snug font-semibold tracking-[-0.02em] text-foreground sm:text-[28px]">
           {u.proteinName || u.entryName || u.uniprotId}
-          {/* v2.31：聚合蛋白截短的 nsp 标注（如 P0DTD1 不同 nsp 构建 — 同名靶点可区分） */}
           {u.nspLabel && <span className="ml-1.5 font-mono text-[0.72em] font-semibold text-primary">{u.nspLabel}</span>}
         </h1>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-xs text-muted-foreground">
@@ -779,7 +956,6 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
               <Database className="size-3" />
             </a>
           ) : null}
-          {/* v2.96：最高同源回填徽标（bestEffort — 远缘参考归属需人工复核；下载的 HTML 报告含「序列比对」面板） */}
           {u.uniprotId && summary.targetIdentity?.bestEffort && (
             <span
               className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
@@ -790,7 +966,6 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
             </span>
           )}
           {!u.uniprotId && summary.targetIdentity ? (
-            /* v2.16：序列靶点身份徽标（评估表/nr 识别/同源推断 — 含近似 UniProt 条目时外链） */
             <span
               className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
               title={summary.targetIdentity.note ?? summary.targetIdentity.sourceLabel}
@@ -847,7 +1022,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.35, delay: 0.06, ease: 'easeOut' }}
-        className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border studio-card sm:grid-cols-3 lg:grid-cols-6"
+        className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border-0 bg-black/[0.06] shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-white/[0.06] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)] sm:grid-cols-3 lg:grid-cols-6"
       >
         <SpecCell
           label="PDB 结构"
@@ -881,81 +1056,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
           sub={ms?.bestResolution != null ? 'Å' : '暂无结构'}
         />
       </motion.div>
-
-      {/* 3. 评估报告（v1.31：web 端内嵌与下载完全一致的 HTML — 单一数据源，杜绝样式分叉） */}
-      {embedReport && (
-        <motion.section
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.12, ease: 'easeOut' }}
-          className="flex flex-col gap-3"
-        >
-          <SectionHeader
-            no={scoreNo}
-            title="评估报告（完整版）"
-            en="Full Report"
-            count="与下载 HTML 同一文件 · 样式一致"
-          />
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/25 bg-primary/[0.05] px-4 py-3">
-            <FileCheck2 className="size-4 shrink-0 text-primary" aria-hidden />
-            <p className="min-w-0 flex-1 text-xs leading-relaxed text-foreground/80">
-              下方内嵌<b className="mx-1 text-primary">与「下载 HTML」完全相同</b>的报告文件
-              （评分 / 评估分析 / PDB 与互作复合物结构清单 / BLAST / 文献 / 实验数据全在其中），
-              点击结构 ID、PMID 可直跳 RCSB / PubMed；折叠区可展开查看全量结构列表。
-            </p>
-            <div className="flex shrink-0 flex-wrap gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={openPreview}
-                className="h-8 gap-1.5 rounded-lg bg-card px-2.5 font-mono text-[11px] transition-all hover:border-primary/40 active:scale-[0.98]"
-              >
-                <Eye className="size-3.5" />
-                全屏预览
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => reportFrameRef.current?.contentWindow?.print()}
-                className="h-8 gap-1.5 rounded-lg bg-card px-2.5 font-mono text-[11px] transition-all hover:border-primary/40 active:scale-[0.98]"
-              >
-                <Printer className="size-3.5" />
-                打印
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => window.open(`/api/jobs/${job.id}/report`, '_blank')}
-                className="h-8 gap-1.5 rounded-lg bg-card px-2.5 font-mono text-[11px] transition-all hover:border-primary/40 active:scale-[0.98]"
-              >
-                <ExternalLink className="size-3.5" />
-                新窗口
-              </Button>
-              {/* v2.87/v2.88：下载报告菜单（HTML / PDF 双格式 — 服务端报告提供 PDF · 连续长页不分页） */}
-              <ReportDownloadMenu
-                size="sm"
-                onDownloadHtml={downloadReport}
-                pdfUrl={reportPdfUrl}
-                pdfFallbackName={`TargetEval_${(job.uniprotId || job.id).replace(/[^\w-]/g, '_')}_${new Date().toISOString().slice(0, 10)}`}
-              />
-              {/* v2.51：报告 LLM 原地重跑（内嵌报告工具条主入口 — 正常路径恒可见） */}
-              {canRegen && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setRegenOpen(true)}
-                  disabled={regenerating}
-                  title="沿用本作业既有数据（结构/同源/文献/评分不重收集），仅 LLM 分析章节重新生成（通常 1-3 分钟）"
-                  className="h-8 gap-1.5 rounded-lg bg-card px-2.5 font-mono text-[11px] transition-all hover:border-primary/40 active:scale-[0.98]"
-                >
-                  <RefreshCw className={cn('size-3.5', regenerating && 'animate-spin')} aria-hidden />
-                  {regenerating ? '重新生成中…' : '重新生成报告'}
-                </Button>
-              )}
-            </div>
-          </div>
-          <ReportFrame jobId={job.id} iframeRef={reportFrameRef} onFail={() => setEmbedFailed(true)} reportHtml={inlineReportHtml} reloadNonce={reloadNonce} />
-        </motion.section>
+        </>
       )}
 
       {/* v2.51：重跑进行中横幅（分钟级 — 已等待时长 + 期间可继续查看当前版本；
@@ -989,7 +1090,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
             count={scores ? `${Number(scores.overall.score.toFixed(1))}/10 综合${oligo ? ' · 含聚集形式调整' : ''}${llmA ? (llmA.applied ? ' · AI 复核微调' : ' · AI 复核确认') : ''}` : undefined}
           />
         </div>
-        <Card className="gap-0 rounded-xl border-border bg-card studio-card">
+        <Card className="gap-0">
           <CardContent className="flex flex-col gap-5 px-5 py-5">
             <div className="grid gap-5 sm:grid-cols-2">
               {scores && (
@@ -1002,11 +1103,11 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
               )}
             </div>
             {(llmA || !job.fromCache) && (
-              <div className="flex flex-col gap-3 border-t border-dashed border-border pt-4">
+              <div className="flex flex-col gap-3 border-t border-black/[0.06] pt-4 dark:border-white/[0.06]">
                 {llmA && (
                   <>
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-violet-500/40 bg-violet-500/[0.08] px-2.5 text-xs font-semibold text-violet-700 dark:text-violet-400">
+                      <span className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-[#3b5bdb]/25 bg-[#3b5bdb]/[0.07] px-2.5 text-xs font-semibold text-[#3b5bdb] dark:border-[#748ffc]/30 dark:bg-[#4c6ef5]/[0.14] dark:text-[#91a7ff]">
                         <Sparkles className="size-3.5 shrink-0" aria-hidden />
                         {agentMeta ? 'Agent 多轮复核' : 'AI 复核'}
                       </span>
@@ -1486,18 +1587,22 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.35, delay: 0.18, ease: 'easeOut' }}
         className={cn(
-          'flex flex-col gap-4 rounded-xl border px-5 py-4 sm:flex-row sm:items-center',
+          'flex flex-col gap-4 rounded-xl border-0 px-5 py-4 sm:flex-row sm:items-center',
           reportDeferred
-            ? 'border-violet-500/30 bg-violet-500/[0.06]'
+            ? 'bg-violet-500/[0.06] ring-1 ring-violet-500/25'
             : reportLlmFailed
-              ? 'border-amber-500/30 bg-amber-500/[0.06]'
-              : 'border-primary/25 bg-primary/[0.05]'
+              ? 'bg-amber-500/[0.06] ring-1 ring-amber-500/25'
+              : 'bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(59,91,219,0.2)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(92,124,250,0.28)]'
         )}
       >
         <div className="flex items-center gap-3">
           <div className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-lg text-primary-foreground shadow-[0_2px_8px_-2px_rgb(22_23_29/0.18)]',
-            reportDeferred ? 'bg-violet-600 dark:bg-violet-700' : reportLlmFailed ? 'bg-amber-600 dark:bg-amber-700' : 'bg-gradient-to-br from-[#5e6ad2] to-[#7a5ce4]'
+            'flex size-9 shrink-0 items-center justify-center rounded-lg text-white',
+            reportDeferred
+              ? 'bg-violet-600 dark:bg-violet-700'
+              : reportLlmFailed
+                ? 'bg-amber-600 dark:bg-amber-700'
+                : 'bg-[#3b5bdb] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_1px_2px_rgba(59,91,219,0.28)] dark:bg-[#4c6ef5]'
           )}>
             {reportDeferred ? <Layers className="size-4.5" /> : reportLlmFailed ? <AlertTriangle className="size-4.5" /> : <FileCheck2 className="size-4.5" />}
           </div>
@@ -1516,7 +1621,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
           <div className="flex flex-wrap gap-2 sm:ml-auto">
             <Button
               onClick={openPreview}
-              className="btn-brand h-10 gap-2 rounded-lg px-4 font-medium text-primary-foreground"
+              className="h-9 gap-2 rounded-lg bg-[#18181b] px-4 font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa] dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]"
             >
               <Eye className="size-4" />
               在线预览报告
@@ -1567,11 +1672,11 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
           </div>
         )}
         {reportDeferred ? (
-          <Card className="rounded-xl border-violet-500/30 bg-card studio-card">
+          <Card className="rounded-xl border border-[#3b5bdb]/25 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03)] dark:border-[#748ffc]/25 dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55)]">
             <CardContent className="flex flex-col items-center gap-2.5 px-6 py-8 text-center">
-              <Layers className="size-5 text-violet-500 dark:text-violet-400" aria-hidden />
+              <Layers className="size-5 text-[#3b5bdb] dark:text-[#748ffc]" aria-hidden />
               <p className="text-sm text-foreground/80">
-                本靶点与批次内其他靶点经分析判定为<span className="font-semibold text-violet-600 dark:text-violet-400">关联靶点</span>，
+                本靶点与批次内其他靶点经分析判定为<span className="font-semibold text-[#3b5bdb] dark:text-[#748ffc]">关联靶点</span>，
                 已按单靶点流程生成完整独立评估报告，展示于合并报告的该靶点单独评估页（与单独评估同格式：评估分析 / 可行性评分 / PDB 结构与文献全量展开 / 同源 / 客户实验数据）
               </p>
               <p className="text-xs text-muted-foreground/85">
@@ -1580,7 +1685,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
             </CardContent>
           </Card>
         ) : reportMd ? (
-          <Card className="rounded-xl border-border bg-card studio-card">
+          <Card>
             <CardContent className="px-5 py-5 sm:px-7 sm:py-6">
               <div className="mb-4 flex items-center gap-2 text-muted-foreground/85">
                 <BookOpenText className="size-3.5" aria-hidden />
@@ -1592,7 +1697,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
             </CardContent>
           </Card>
         ) : (
-          <Card className="rounded-xl border-border bg-card studio-card">
+          <Card>
             <CardContent className="flex flex-col items-center gap-2.5 px-6 py-8 text-center">
               <BookOpenText className="size-5 text-muted-foreground/40" aria-hidden />
               <p className="text-sm text-muted-foreground">
@@ -1688,7 +1793,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
           </div>
           <div className="grid gap-3.5 md:grid-cols-2">
             {ligands.map(l => !l.ok ? (
-              <Card key={`${l.raw}-fail`} className="gap-0 rounded-xl border-dashed border-amber-500/40 bg-amber-500/[0.04] studio-card">
+              <Card key={`${l.raw}-fail`} className="gap-0 rounded-xl border border-dashed border-amber-500/40 bg-amber-500/[0.04]">
                 <CardContent className="flex flex-col gap-1.5 px-4.5 py-4">
                   <div className="text-sm font-semibold text-foreground">{l.raw.length > 44 ? l.raw.slice(0, 43) + '…' : l.raw}</div>
                   <p className="text-xs text-amber-600 dark:text-amber-400">未能归一 — {l.error ?? '未知原因'}</p>
@@ -1696,7 +1801,7 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
               </Card>
             ) : !l.compId ? (
               /* v2.2：PubChem 已识别但 PDB 无对应组分（如 Resmetirom）→ CID 详情卡（v2.7 + 结构式/性质） */
-              <Card key={`${l.raw}-pc`} className="gap-0 overflow-hidden rounded-xl border-border bg-card studio-card">
+              <Card key={`${l.raw}-pc`} className="gap-0 overflow-hidden">
                 <CardContent className="flex gap-3.5 px-4.5 py-4">
                   {l.detail?.structure2d && (
                     /* v2.7.5：缩略图点击放大（Dialog 预览 + 原始分辨率） */
@@ -1710,18 +1815,18 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
                         target="_blank"
                         rel="noopener"
                         title="在 PubChem 查看化合物详情"
-                        className="inline-flex min-h-7 items-center rounded-md border border-violet-500/30 bg-violet-500/[0.08] px-2.5 font-mono text-sm font-bold tracking-wide text-violet-600 transition-colors hover:bg-violet-500/[0.16] dark:text-violet-400"
+                        className="inline-flex min-h-7 items-center rounded-md border border-[#3b5bdb]/25 bg-[#3b5bdb]/[0.07] px-2.5 font-mono text-sm font-bold tracking-wide text-[#3b5bdb] transition-colors hover:bg-[#3b5bdb]/[0.14] dark:border-[#748ffc]/30 dark:bg-[#4c6ef5]/[0.14] dark:text-[#91a7ff] dark:hover:bg-[#4c6ef5]/[0.24]"
                       >
                         CID {l.pubchem.cid}
                       </a>
                     ) : (
-                      <span className="inline-flex min-h-7 items-center rounded-md border border-violet-500/30 bg-violet-500/[0.08] px-2.5 font-mono text-sm font-bold tracking-wide text-violet-600 dark:text-violet-400">已识别</span>
+                      <span className="inline-flex min-h-7 items-center rounded-md border border-[#3b5bdb]/25 bg-[#3b5bdb]/[0.07] px-2.5 font-mono text-sm font-bold tracking-wide text-[#3b5bdb] dark:border-[#748ffc]/30 dark:bg-[#4c6ef5]/[0.14] dark:text-[#91a7ff]">已识别</span>
                     )}
                     <span className="min-w-0 flex-1 text-sm font-semibold text-foreground">{l.name || l.raw}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                     <span>分子式 <b className="font-mono text-foreground/80">{l.formula || '—'}</b></span>
-                    {l.weight != null && <span>MW <b className="font-mono text-foreground/80">{l.weight.toFixed(1)}</b></span>}
+                    {l.weight != null && <span>MW <b className="font-mono tabular-nums text-foreground/80">{l.weight.toFixed(1)}</b></span>}
                   </div>
                   <LigandPropsRow d={l.detail} />
                   {(l.detail?.iupacName ?? l.pubchem?.iupacName) && (
@@ -1732,14 +1837,14 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
                   <p className="text-xs text-muted-foreground/85">
                     PDB 化学组分库无对应条目 — 已通过 PubChem 识别{ l.pubchem && <>，点击 <span className="font-mono">CID {l.pubchem.cid}</span> 查看化合物详情</> }
                   </p>
-                  <p className="border-t border-dashed border-border pt-2.5 font-mono text-[10px] tracking-wide text-muted-foreground/80">
+                  <p className="border-t border-black/[0.06] pt-2.5 font-mono text-[10px] tracking-wide text-muted-foreground/80 dark:border-white/[0.06]">
                     输入「{l.raw.length > 30 ? l.raw.slice(0, 29) + '…' : l.raw}」· 归一 {l.strategy || '—'}{l.source === 'eval-table' ? ' · 评估表识别' : l.source === 'file' ? ` · 文件 ${l.fileName ?? ''}` : ''}
                   </p>
                   </div>
                 </CardContent>
               </Card>
             ) : (
-              <Card key={`${l.raw}-ok`} className="gap-0 overflow-hidden rounded-xl border-border bg-card studio-card">
+              <Card key={`${l.raw}-ok`} className="gap-0 overflow-hidden">
                 <CardContent className="flex gap-3.5 px-4.5 py-4">
                   {l.detail?.structure2d && (
                     /* v2.7.5：缩略图点击放大（Dialog 预览 + 原始分辨率） */
@@ -1747,13 +1852,13 @@ export function ResultView({ job, onNewEvaluation, onAskKb, onCreateProject }: R
                   )}
                   <div className="flex min-w-0 flex-1 flex-col gap-3">
                   <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                    <span className="inline-flex min-h-7 items-center rounded-md border border-primary/30 bg-primary/[0.06] px-2.5 font-mono text-sm font-bold tracking-wide text-primary">{l.compId}</span>
+                    <span className="inline-flex min-h-7 items-center rounded-md border border-[#3b5bdb]/25 bg-[#3b5bdb]/[0.07] px-2.5 font-mono text-sm font-bold tracking-wide text-[#3b5bdb] dark:border-[#748ffc]/30 dark:bg-[#4c6ef5]/[0.14] dark:text-[#91a7ff]">{l.compId}</span>
                     <span className="min-w-0 flex-1 text-sm font-semibold text-foreground">{l.name || l.raw}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                     <span>分子式 <b className="font-mono text-foreground/80">{l.formula || '—'}</b></span>
-                    {l.weight != null && <span>MW <b className="font-mono text-foreground/80">{l.weight.toFixed(1)}</b></span>}
-                    <span>含该配体结构 <b className="font-mono text-foreground/80">{l.totalStructures}</b> 个</span>
+                    {l.weight != null && <span>MW <b className="font-mono tabular-nums text-foreground/80">{l.weight.toFixed(1)}</b></span>}
+                    <span>含该配体结构 <b className="font-mono tabular-nums text-foreground/80">{l.totalStructures}</b> 个</span>
                   </div>
                   <LigandPropsRow d={l.detail} />
                   {l.structures.length > 0 ? (

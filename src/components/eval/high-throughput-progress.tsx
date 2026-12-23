@@ -439,24 +439,23 @@ export function HighThroughputView({ flow, onOpenJob, onOpenBatchReport, onNewEv
       </header>
 
       {/* ── 总进度（组 × 靶点双轨） ── */}
-      <div className="studio-card relative flex flex-col gap-2 overflow-hidden rounded-xl border border-border bg-card px-4 py-3.5">
-        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
+      <div className="relative flex flex-col gap-2 overflow-hidden rounded-xl border-0 bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[12.5px] font-medium text-foreground">总体进度</span>
           <span className="font-mono text-[11px] text-muted-foreground">
-            已用时 {formatDuration(flow.elapsedSec)} · <span className="num-glow">{doneGroups}/{run.groups.length}</span> 组完成 · <span className="num-glow">{settledTargets}/{run.totalTargetCount}</span> 靶点完成{importedTargets > 0 ? `（${doneTargets} 评估 + ${importedTargets} 载入）` : ''}
+            已用时 {formatDuration(flow.elapsedSec)} · <span className="font-medium text-foreground/85">{doneGroups}/{run.groups.length}</span> 组完成 · <span className="font-medium text-foreground/85">{settledTargets}/{run.totalTargetCount}</span> 靶点完成{importedTargets > 0 ? `（${doneTargets} 评估 + ${importedTargets} 载入）` : ''}
           </span>
         </div>
         <div className="flex items-center gap-2">
           <span className="w-8 shrink-0 font-mono text-[10px] text-muted-foreground/85">组</span>
-          <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-gradient-to-r from-[#5e6ad2] to-[#8b5cf6] transition-[width] duration-500" style={{ width: `${(doneGroups / Math.max(1, run.groups.length)) * 100}%` }} />
+          <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[#e6e8ec] dark:bg-white/[0.08]">
+            <div className="h-full rounded-full bg-gradient-to-r from-[#3b5bdb] to-[#4c6ef5] transition-[width] duration-500 dark:from-[#5c7cfa] dark:to-[#748ffc]" style={{ width: `${(doneGroups / Math.max(1, run.groups.length)) * 100}%` }} />
           </div>
         </div>
         <div className="flex items-center gap-2">
           <span className="w-8 shrink-0 font-mono text-[10px] text-muted-foreground/85">靶点</span>
-          <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-gradient-to-r from-[#5e6ad2]/75 to-[#8b5cf6]/75 transition-[width] duration-500" style={{ width: `${(settledTargets / Math.max(1, run.totalTargetCount)) * 100}%` }} />
+          <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[#e6e8ec] dark:bg-white/[0.08]">
+            <div className="h-full rounded-full bg-gradient-to-r from-[#3b5bdb]/75 to-[#4c6ef5]/75 transition-[width] duration-500 dark:from-[#5c7cfa]/80 dark:to-[#748ffc]/80" style={{ width: `${(settledTargets / Math.max(1, run.totalTargetCount)) * 100}%` }} />
           </div>
         </div>
       </div>
@@ -963,10 +962,10 @@ export function HighThroughputView({ flow, onOpenJob, onOpenBatchReport, onNewEv
                   端纯文本进度 / 首条进度落库前）→ 不确定态滑动动画，不再黑盒等待 */}
               <div className="mt-2" aria-hidden>
                 {run.dashboardProgressPct != null ? (
-                  <Progress value={run.dashboardProgressPct} className="h-1.5 [&>[data-slot=progress-indicator]]:rounded-full [&>[data-slot=progress-indicator]]:bg-gradient-to-r [&>[data-slot=progress-indicator]]:from-[#5e6ad2] [&>[data-slot=progress-indicator]]:to-[#8b5cf6]" />
+                  <Progress value={run.dashboardProgressPct} className="h-1.5 bg-[#e6e8ec] dark:bg-white/[0.08] [&>[data-slot=progress-indicator]]:rounded-full [&>[data-slot=progress-indicator]]:bg-gradient-to-r [&>[data-slot=progress-indicator]]:from-[#3b5bdb] [&>[data-slot=progress-indicator]]:to-[#4c6ef5] dark:[&>[data-slot=progress-indicator]]:from-[#5c7cfa] dark:[&>[data-slot=progress-indicator]]:to-[#748ffc]" />
                 ) : (
-                  <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-primary/15">
-                    <div className="ht-progress-indeterminate absolute inset-y-0 left-0 w-2/5 rounded-full bg-gradient-to-r from-[#5e6ad2] to-[#8b5cf6]" />
+                  <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#e6e8ec] dark:bg-white/[0.08]">
+                    <div className="ht-progress-indeterminate absolute inset-y-0 left-0 w-2/5 rounded-full bg-gradient-to-r from-[#3b5bdb] to-[#4c6ef5] dark:from-[#5c7cfa] dark:to-[#748ffc]" />
                   </div>
                 )}
               </div>

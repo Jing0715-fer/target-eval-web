@@ -20,6 +20,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       )
     }
 
+    const actor = parseActorHeader(req, '项目经理')
     await ensureKbSchema()
     const { id } = await ctx.params
     const existing = await db.project.findUnique({ where: { id }, select: { id: true, shareToken: true, sharePasscode: true } })
@@ -61,7 +62,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         projectId: id,
         action: 'share_enabled',
         detail: `已开启客户只读分享页${passcode ? '（带访问码）' : ''}${expiresAt ? `，有效期至 ${expiresAt.toISOString().slice(0, 10)}` : ''}`,
-        actor: parseActorHeader(req, '项目经理'),
+        actor,
       },
     })
 
@@ -90,6 +91,7 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
       )
     }
 
+    const actor = parseActorHeader(req, '项目经理')
     await ensureKbSchema()
     const { id } = await ctx.params
     await db.project.update({
@@ -101,7 +103,7 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
         projectId: id,
         action: 'share_revoked',
         detail: '已撤销客户只读分享链接',
-        actor: parseActorHeader(req, '项目经理'),
+        actor,
       },
     })
     return NextResponse.json({ ok: true })

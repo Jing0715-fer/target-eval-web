@@ -3,6 +3,7 @@
  * POST /api/projects（支持手动新建，或传 fromJobId / fromBatchReportId 一键由评估转立项）
  */
 import { NextResponse } from 'next/server'
+import { getOwner } from '@/lib/eval/request-guard'
 import { createProject, listProjects, type CreateProjectInput } from '@/lib/projects/service'
 
 export const dynamic = 'force-dynamic'
@@ -27,7 +28,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = await req.json() as CreateProjectInput
-    const project = await createProject(body)
+    const project = await createProject(body, getOwner(req))
     return NextResponse.json({ ok: true, project })
   } catch (e) {
     return NextResponse.json(

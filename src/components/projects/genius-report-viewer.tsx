@@ -51,26 +51,26 @@ export function GeniusReportViewer({ reportId }: { reportId: string }) {
   }
 
   return (
-    <div className="mt-2.5 space-y-3 border-t border-border pt-3 text-xs">
+    <div className="mt-2.5 space-y-3 border-t border-black/[0.06] pt-3 text-xs dark:border-white/[0.06]">
       {/* 报告元信息 */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
         <span className="inline-flex items-center gap-1 font-medium text-foreground">
-          <FileText className="size-3.5 text-primary" />
+          <FileText className="size-3.5 text-[#3b5bdb] dark:text-[#748ffc]" />
           {report.title} ({report.version})
         </span>
         {report.author && <span>作者：{report.author}</span>}
         {report.reportType && <span>类型：{report.reportType}</span>}
         <span>状态：{report.status}</span>
-        {report.updatedAt && <span>更新：{report.updatedAt}</span>}
+        {report.updatedAt && <span className="font-mono tabular-nums">更新：{report.updatedAt}</span>}
       </div>
 
       {/* 1. 样品信息表 */}
       {report.samples.length > 0 && (
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <div className="text-[11px] font-semibold">样品信息表（{report.samples.length}）</div>
-          <div className="overflow-x-auto rounded-lg border border-border">
+          <div className="te-card overflow-x-auto rounded-lg">
             <table className="w-full text-left text-[11px]">
-              <thead className="bg-muted/40 text-muted-foreground">
+              <thead className="te-tray border-b text-muted-foreground">
                 <tr>
                   <th className="px-2.5 py-1.5 font-medium">样品名</th>
                   <th className="px-2.5 py-1.5 font-medium">类型</th>
@@ -80,13 +80,13 @@ export function GeniusReportViewer({ reportId }: { reportId: string }) {
                   <th className="px-2.5 py-1.5 font-medium">保存条件</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.05]">
                 {report.samples.map((s, i) => (
-                  <tr key={i}>
-                    <td className="px-2.5 py-1.5 font-medium text-primary">{s.name}</td>
+                  <tr key={i} className="transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+                    <td className="px-2.5 py-1.5 font-medium text-[#3b5bdb] dark:text-[#748ffc]">{s.name}</td>
                     <td className="px-2.5 py-1.5">{s.type || '—'}</td>
-                    <td className="px-2.5 py-1.5">{s.concentration || '—'}</td>
-                    <td className="px-2.5 py-1.5">{s.volume || '—'}</td>
+                    <td className="px-2.5 py-1.5 font-mono tabular-nums">{s.concentration || '—'}</td>
+                    <td className="px-2.5 py-1.5 font-mono tabular-nums">{s.volume || '—'}</td>
                     <td className="px-2.5 py-1.5">{s.buffer || '—'}</td>
                     <td className="px-2.5 py-1.5">{s.storageCondition || s.shippingCondition || '—'}</td>
                   </tr>
@@ -99,19 +99,19 @@ export function GeniusReportViewer({ reportId }: { reportId: string }) {
 
       {/* 2. 冷冻制样参数表 */}
       {report.cryoPrep && (
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-[11px] font-semibold">
             <span>冷冻制样条件</span>
             {report.cryoPrep.gridType && (
-              <span className="rounded bg-primary/10 px-1.5 py-0.5 font-normal text-primary">
+              <span className="te-badge-cobalt rounded-md px-1.5 py-0.5 font-normal">
                 载网：{report.cryoPrep.gridType}
               </span>
             )}
           </div>
           {report.cryoPrep.samples.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border border-border">
+            <div className="te-card overflow-x-auto rounded-lg">
               <table className="w-full text-left text-[11px]">
-                <thead className="bg-muted/40 text-muted-foreground">
+                <thead className="te-tray border-b text-muted-foreground">
                   <tr>
                     <th className="px-2.5 py-1.5 font-medium">制样名</th>
                     <th className="px-2.5 py-1.5 font-medium">载网类型</th>
@@ -122,16 +122,16 @@ export function GeniusReportViewer({ reportId }: { reportId: string }) {
                     <th className="px-2.5 py-1.5 font-medium">Wait(s)</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
+                <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.05]">
                   {report.cryoPrep.samples.map((s, i) => (
-                    <tr key={i}>
+                    <tr key={i} className="transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
                       <td className="px-2.5 py-1.5 font-medium">{s.name || '—'}</td>
                       <td className="px-2.5 py-1.5">{s.type || '—'}</td>
-                      <td className="px-2.5 py-1.5">{s.concentration || '—'}</td>
-                      <td className="px-2.5 py-1.5 font-mono">{s.singleSampleVolume || '—'}</td>
-                      <td className="px-2.5 py-1.5 font-mono">{s.blotTime || '—'}</td>
-                      <td className="px-2.5 py-1.5 font-mono">{s.blotForce || '—'}</td>
-                      <td className="px-2.5 py-1.5 font-mono">{s.waitTime || '—'}</td>
+                      <td className="px-2.5 py-1.5 font-mono tabular-nums">{s.concentration || '—'}</td>
+                      <td className="px-2.5 py-1.5 font-mono tabular-nums">{s.singleSampleVolume || '—'}</td>
+                      <td className="px-2.5 py-1.5 font-mono tabular-nums">{s.blotTime || '—'}</td>
+                      <td className="px-2.5 py-1.5 font-mono tabular-nums">{s.blotForce || '—'}</td>
+                      <td className="px-2.5 py-1.5 font-mono tabular-nums">{s.waitTime || '—'}</td>
                     </tr>
                   ))}
                 </tbody>

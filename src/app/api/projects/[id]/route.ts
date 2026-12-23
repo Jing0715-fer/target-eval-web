@@ -5,15 +5,16 @@
  */
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { getOwner } from '@/lib/eval/request-guard'
 import { deleteProject, getProjectDetail, updateProject, type CreateProjectInput } from '@/lib/projects/service'
 import { canDeleteProject, parseRoleHeader } from '@/lib/projects/role'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params
-    const project = await getProjectDetail(id)
+    const project = await getProjectDetail(id, getOwner(req))
     if (!project) {
       return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
     }
@@ -34,7 +35,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   try {
     const { id } = await ctx.params
     const body = await req.json() as Partial<CreateProjectInput> & { deliveredAt?: string | null }
-    const project = await updateProject(id, body)
+    const project = await updateProject(id, body, getOwner(req))
     if (!project) {
       return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
     }

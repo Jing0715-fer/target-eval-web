@@ -255,12 +255,12 @@ export function LlmConfigPanel({ open, onOpenChange, onEngineChange }: LlmConfig
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="eval-scroll max-h-[88vh] max-w-2xl overflow-y-auto rounded-xl border-border p-0 sm:max-w-2xl">
+      <DialogContent className="eval-scroll te-card max-h-[88vh] max-w-2xl overflow-y-auto p-0 sm:max-w-2xl dark:bg-[#141720]">
         {/* 刊头（右侧留出关闭按钮空间，避免与「当前引擎」徽标重叠） */}
-        <DialogHeader className="border-b border-border px-6 pt-6 pb-4">
+        <DialogHeader className="te-tray border-b px-6 pt-6 pb-4">
           <div className="flex items-start justify-between gap-4 pr-10 sm:pr-12">
             <div>
-              <p className="lin-eyebrow text-primary">LLM Engine · 分析引擎</p>
+              <p className="lin-eyebrow text-[#3b5bdb] dark:text-[#748ffc]">LLM Engine · 分析引擎</p>
               <DialogTitle className="mt-1.5 text-xl font-semibold tracking-[-0.02em] text-foreground">
                 LLM 分析引擎配置
               </DialogTitle>
@@ -268,7 +268,7 @@ export function LlmConfigPanel({ open, onOpenChange, onEngineChange }: LlmConfig
                 评估分析与评估表智能解析由该引擎驱动；配置（含 API Key）保存在浏览器本地、仅你本人可用，不存服务端。内置引擎开箱即用，也可切换至任意主流供应商或自定义 OpenAI 兼容端点。
               </DialogDescription>
             </div>
-            <div className="hidden shrink-0 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/[0.06] px-2.5 py-1.5 font-mono text-[11px] text-primary sm:flex">
+            <div className="te-badge-cobalt hidden shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 font-mono text-[11px] sm:flex">
               <BadgeCheck className="size-3.5" />
               当前：{activeSummary}
             </div>
@@ -307,15 +307,15 @@ export function LlmConfigPanel({ open, onOpenChange, onEngineChange }: LlmConfig
                         onClick={() => selectProvider(p)}
                         aria-pressed={selected}
                         className={cn(
-                          'flex min-h-[60px] flex-col items-start gap-0.5 rounded-lg border p-2.5 text-left outline-none transition-all duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/30',
+                          'flex min-h-[60px] flex-col items-start gap-0.5 rounded-lg border p-2.5 text-left outline-none transition-all duration-150 focus-visible:ring-2 focus-visible:ring-[#3b5bdb]/30',
                           selected
-                            ? 'border-primary/40 bg-primary/[0.06] ring-1 ring-primary/30'
-                            : 'border-border bg-card hover:-translate-y-px hover:border-primary/30 hover:bg-accent/50',
+                            ? 'border-[#3b5bdb]/40 bg-[#3b5bdb]/[0.07] ring-1 ring-[#3b5bdb]/25 dark:border-[#748ffc]/45 dark:bg-[#4c6ef5]/[0.14] dark:ring-[#748ffc]/25'
+                            : 'border-black/[0.08] bg-white hover:border-[#3b5bdb]/30 hover:bg-[#f8f9fb] dark:border-white/[0.08] dark:bg-[#151821] dark:hover:border-[#748ffc]/30 dark:hover:bg-[#1a1e2a]',
                         )}
                       >
                         <span className={cn(
                           'flex w-full items-start gap-1.5 text-[13px] leading-tight font-semibold',
-                          selected ? 'text-primary' : 'text-foreground',
+                          selected ? 'text-[#3b5bdb] dark:text-[#91a7ff]' : 'text-foreground',
                         )}>
                           {selected && <Check className="mt-0.5 size-3.5 shrink-0" />}
                           <span className="min-w-0 break-words">{p.label}</span>
@@ -324,7 +324,7 @@ export function LlmConfigPanel({ open, onOpenChange, onEngineChange }: LlmConfig
                           {p.hint}
                         </span>
                         {activeTag && !selected && (
-                          <span className="mt-0.5 inline-flex items-center rounded-sm bg-primary/10 px-1 font-mono text-[9px] font-semibold text-primary">
+                          <span className="te-badge-cobalt mt-0.5 inline-flex items-center rounded px-1 font-mono text-[9px] font-semibold">
                             使用中
                           </span>
                         )}
@@ -335,8 +335,8 @@ export function LlmConfigPanel({ open, onOpenChange, onEngineChange }: LlmConfig
               </section>
 
               {isBuiltin ? (
-                <div className="rounded-lg border border-primary/25 bg-primary/[0.05] px-4 py-3.5 text-sm leading-relaxed text-foreground/90">
-                  <span className="font-semibold">内置引擎无需配置</span>
+                <div className="te-badge-cobalt rounded-lg px-4 py-3.5 text-sm leading-relaxed text-foreground/90">
+                  <span className="font-semibold text-foreground">内置引擎无需配置</span>
                   <span className="text-muted-foreground"> — 由 Z.ai GLM-4.6 驱动，开箱即用。点击「保存并启用」即可（重新）启用内置引擎。</span>
                 </div>
               ) : (

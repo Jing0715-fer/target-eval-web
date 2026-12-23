@@ -15,6 +15,12 @@ import * as path from 'node:path'
 import { db } from '@/lib/db'
 import { ensureKbSchema } from './schema-init'
 import { rawSnapshotPath } from './raw-lake'
+import {
+  buildPdbConditionChunkInput,
+  fetchPdbRichMetadataBatch,
+  upsertRichPdbStructure,
+  type RichPdbMetadata,
+} from './pdb-enrich'
 import type {
   AlphafoldSummaryInfo,
   BlastHit,
@@ -545,24 +551,91 @@ export async function ingestEvaluationToKb(input: KbIngestInput): Promise<KbInge
     }
   }
 
-  // BLAST 同源命中也以 isDirect=false 写入关联表
-  for (const h of input.blastHits.slice(0, 50)) {
-    const pdbId = (h.pdbId || '').toUpperCase()
-    if (!/^[0-9A-Z]{4}$/.test(pdbId) || allPdbsMap.has(pdbId)) continue
-    await db.kbStructure.upsert({
-      where: { pdbId },
-      create: {
-        pdbId,
-        method: h.method || null,
-        resolution: h.resolution,
-        title: h.description || null,
-        pubmedId: h.pubmedId || null,
-      },
-      update: {
-        method: h.method || undefined,
-        resolution: h.resolution ?? undefined,
-      },
+  // BLAST 同源命中（最多 120 条）：批量拉取完整 RCSB 元数据与配体写入 KbStructure / KbLigand，并生成检索分块
+  const homologHits = input.blastHits
+    .slice(0, 120)
+    .map(h => ({ ...h, pdbId: (h.pdbId || '').toUpperCase() }))
+    .filter(h => /^[0-9A-Z]{4}$/.test(h.pdbId) && !allPdbsMap.has(h.pdbId))
+  const uniqueHomologPdbIds = [...new Set(homologHits.map(h => h.pdbId))]
+
+  // 已在库中具备完整元数据的结构直接复用，仅对缺失条目批量请求 RCSB GraphQL
+  const cachedRichMap = new Map<string, RichPdbMetadata>()
+  if (uniqueHomologPdbIds.length > 0) {
+    const existingRich = await db.kbStructure.findMany({
+      where: { pdbId: { in: uniqueHomologPdbIds }, hostOrganismsJson: { not: null } },
+      include: { ligands: { include: { ligand: true } } },
     })
+    for (const s of existingRich) {
+      const safeParseArr = <T>(raw: string | null): T[] => {
+        if (!raw) return []
+        try { return JSON.parse(raw) as T[] } catch { return [] }
+      }
+      const safeParseObj = <T>(raw: string | null): T | null => {
+        if (!raw) return null
+        try { return JSON.parse(raw) as T } catch { return null }
+      }
+      cachedRichMap.set(s.pdbId, {
+        pdbId: s.pdbId,
+        method: s.method,
+        resolution: s.resolution,
+        title: s.title,
+        releaseDate: s.releaseDate,
+        journal: s.journal,
+        doi: s.doi,
+        pubmedId: s.pubmedId,
+        rWork: s.rWork,
+        rFree: s.rFree,
+        sourceOrganisms: safeParseArr<string>(s.sourceOrganismsJson),
+        hostOrganisms: safeParseArr<string>(s.hostOrganismsJson),
+        mutations: safeParseArr<string>(s.mutationsJson),
+        crystallization: safeParseObj<RichPdbMetadata['crystallization']>(s.crystallizationJson),
+        emInfo: safeParseObj<RichPdbMetadata['emInfo']>(s.emInfoJson),
+        ligands: s.ligands.map(sl => ({
+          compId: sl.ligand.compId,
+          name: sl.ligand.name,
+          formula: sl.ligand.formula,
+          molecularWeight: sl.ligand.molecularWeight,
+          smiles: sl.ligand.smiles,
+          inchiKey: sl.ligand.inchiKey,
+          chains: safeParseArr<string>(sl.chainsJson),
+        })),
+      })
+    }
+  }
+
+  const missingHomologIds = uniqueHomologPdbIds.filter(id => !cachedRichMap.has(id))
+  const fetchedHomologMap = missingHomologIds.length > 0 && process.env.KB_ENRICH_BLAST_PDBS !== 'false'
+    ? await fetchPdbRichMetadataBatch(missingHomologIds).catch(() => new Map<string, RichPdbMetadata>())
+    : new Map<string, RichPdbMetadata>()
+
+  const homologChunks: ChunkDraft[] = []
+  const targetDisplayName = u?.proteinName || input.proteinNameFallback || targetId
+  const processedHomologIds = new Set<string>()
+  for (const h of homologHits) {
+    const pdbId = h.pdbId
+    if (processedHomologIds.has(pdbId)) continue
+    processedHomologIds.add(pdbId)
+    const rich = fetchedHomologMap.get(pdbId) ?? cachedRichMap.get(pdbId) ?? null
+    if (rich && fetchedHomologMap.has(pdbId)) {
+      await upsertRichPdbStructure(rich)
+      for (const lig of rich.ligands) ligandSeen.add(lig.compId.toUpperCase())
+      structuresUpserted++
+    } else if (!rich) {
+      await db.kbStructure.upsert({
+        where: { pdbId },
+        create: {
+          pdbId,
+          method: h.method || null,
+          resolution: h.resolution,
+          title: h.description || null,
+          pubmedId: h.pubmedId || null,
+        },
+        update: {
+          method: h.method || undefined,
+          resolution: h.resolution ?? undefined,
+        },
+      })
+    }
     await db.kbTargetStructure.upsert({
       where: { targetId_pdbId: { targetId, pdbId } },
       create: {
@@ -583,6 +656,32 @@ export async function ingestEvaluationToKb(input: KbIngestInput): Promise<KbInge
         queryTo: h.queryTo ?? undefined,
       },
     })
+    if (rich) {
+      const c = buildPdbConditionChunkInput({
+        targetId,
+        targetName: targetDisplayName,
+        meta: rich,
+        link: {
+          isDirect: false,
+          identity: h.identity,
+          queryCoverage: h.queryCoverage,
+          queryFrom: h.queryFrom,
+          queryTo: h.queryTo,
+        },
+      })
+      homologChunks.push({
+        id: c.id,
+        targetId,
+        entityType: 'structure',
+        entityId: pdbId,
+        sourceType: 'pdb_conditions',
+        section: c.section || 'homolog_structure',
+        citationAnchor: c.citationAnchor,
+        title: c.title,
+        content: c.content,
+        metadata: c.metadata ?? {},
+      })
+    }
   }
 
   // 用户配体归一结果写入 KbLigand
@@ -702,8 +801,8 @@ export async function ingestEvaluationToKb(input: KbIngestInput): Promise<KbInge
     },
   })
 
-  // 5) 生成并写入 KbChunk + FTS5 + 可选 Embedding
-  const drafts = buildTargetChunks(targetId, input, allPdbs)
+  // 5) 生成并写入 KbChunk + FTS5 + 可选 Embedding（合并直接结构与已补全的 BLAST 同源结构分块）
+  const drafts = [...buildTargetChunks(targetId, input, allPdbs), ...homologChunks]
   const shas = drafts.map(d => sha32(`${d.title}\n${d.content}`))
   const existing = await db.kbChunk.findMany({
     where: { id: { in: drafts.map(d => d.id) } },

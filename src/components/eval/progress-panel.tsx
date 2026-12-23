@@ -206,24 +206,24 @@ export function ProgressPanel({ job, elapsedSec, networkIssue, canceling, onCanc
       )}
 
       {/* ── 主进度卡：消息 + 进度条 + 元数据条 ── */}
-      <Card className="gap-0 rounded-xl border-border bg-card studio-card">
+      <Card className="gap-0 rounded-xl border-0 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
         <CardContent className="flex flex-col gap-3.5 px-5 py-4">
           <div className="flex items-center gap-3">
             {isQueued ? (
               <Hourglass className="size-4.5 shrink-0 animate-pulse text-amber-600 dark:text-amber-400" />
             ) : (
-              <LoaderCircle className="size-4.5 shrink-0 animate-spin text-primary" />
+              <LoaderCircle className="size-4.5 shrink-0 animate-spin text-[#3b5bdb] dark:text-[#748ffc]" />
             )}
-            <span className="min-w-0 flex-1 truncate text-sm text-foreground/80">{message}</span>
+            <span className="min-w-0 flex-1 truncate text-sm text-foreground/85">{message}</span>
             {!isQueued && (
-              <span className="num-glow shrink-0 font-mono text-lg font-semibold tabular-nums text-primary">
+              <span className="shrink-0 font-mono text-lg font-semibold tabular-nums text-[#3b5bdb] dark:text-[#748ffc]">
                 {percent}%
               </span>
             )}
           </div>
           <Progress
             value={isQueued ? 0 : percent}
-            className="h-1 bg-muted [&_[data-slot=progress-indicator]]:rounded-full [&_[data-slot=progress-indicator]]:bg-gradient-to-r [&_[data-slot=progress-indicator]]:from-[#5e6ad2] [&_[data-slot=progress-indicator]]:to-[#8b5cf6]"
+            className="h-1.5 bg-[#e6e8ec] dark:bg-white/[0.08] [&_[data-slot=progress-indicator]]:rounded-full [&_[data-slot=progress-indicator]]:bg-gradient-to-r [&_[data-slot=progress-indicator]]:from-[#3b5bdb] [&_[data-slot=progress-indicator]]:to-[#4c6ef5] dark:[&_[data-slot=progress-indicator]]:from-[#5c7cfa] dark:[&_[data-slot=progress-indicator]]:to-[#748ffc]"
           />
 
           {/* 元数据条（旧版计时/百分比重复两处，收敛到此一行） */}
@@ -378,7 +378,7 @@ export function ProgressPanel({ job, elapsedSec, networkIssue, canceling, onCanc
 
       {/* ── 双栏：阶段时间线 + 日志控制台 ── */}
       <div className="grid gap-5 lg:grid-cols-[1fr_1.25fr]">
-        <Card className="gap-3 rounded-xl border-border bg-card studio-card">
+        <Card className="gap-3 rounded-xl border-0 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
           <CardContent className="flex flex-col gap-3 px-5 py-4">
             <div className="flex items-center justify-between">
               <h3 className="lin-eyebrow text-muted-foreground">评估阶段 · Stages</h3>
@@ -394,18 +394,18 @@ export function ProgressPanel({ job, elapsedSec, networkIssue, canceling, onCanc
                     <span
                       className={cn(
                         'font-mono text-[9px] leading-none tabular-nums',
-                        s.state === 'active' ? 'text-primary' : 'text-muted-foreground/40',
+                        s.state === 'active' ? 'text-[#3b5bdb] dark:text-[#748ffc]' : 'text-muted-foreground/40',
                       )}
                     >
                       {String(i + 1).padStart(2, '0')}
                     </span>
                     {s.state === 'done' ? (
-                      <span className="mt-1 flex size-4 items-center justify-center rounded-full bg-gradient-to-br from-[#6d74e0] to-[#7a5ce4] shadow-[0_1px_3px_rgb(94_106_210/0.4)]">
+                      <span className="mt-1 flex size-4 items-center justify-center rounded-full bg-[#3b5bdb] shadow-[0_1px_2px_rgba(59,91,219,0.3)] dark:bg-[#5c7cfa] dark:shadow-[0_1px_3px_rgba(92,124,250,0.35)]">
                         <Check className="size-2.5 text-white" strokeWidth={3} />
                       </span>
                     ) : s.state === 'active' ? (
                       <span className="pulse-ring mt-1 flex size-4 items-center justify-center rounded-full">
-                        <LoaderCircle className="size-4 animate-spin text-primary" />
+                        <LoaderCircle className="size-4 animate-spin text-[#3b5bdb] dark:text-[#748ffc]" />
                       </span>
                     ) : (
                       <CircleDashed className="mt-1 size-4 text-muted-foreground/40" />

@@ -9,15 +9,22 @@ import { db } from '@/lib/db'
 import { reapOrphanJobs } from '@/lib/eval/job-manager'
 import { getOwner, ownerListFilter } from '@/lib/eval/request-guard'
 import { ensurePinnedColumns } from '@/lib/eval/gatekeeper'
+import { buildLinkedProjectsByJobId, type LinkedProjectBadge } from '@/lib/projects/linked-badges'
 import type { JobSummary, JobStatus } from '@/lib/eval/types'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+let lastOrphanReapAt = 0
+
 export async function GET(req: Request) {
   const owner = getOwner(req)
   await ensurePinnedColumns().catch(() => undefined)
-  await reapOrphanJobs()
+  const now = Date.now()
+  if (now - lastOrphanReapAt > 60_000) {
+    lastOrphanReapAt = now
+    await reapOrphanJobs().catch(() => undefined)
+  }
 
   // v1.14：查出当前用户所有合并报告包含的 jobIds，这些子作业不单独展示
   const batchReports = await db.batchReport.findMany({
@@ -38,11 +45,23 @@ export async function GET(req: Request) {
     take: 20,
     select: { id: true, status: true, title: true, uniprotId: true, summary: true, pinned: true, createdAt: true },
   })
+
+  // P6-3：反查已关联这些评估任务的项目（双向联动徽标）
+  let linkedByJobId = new Map<string, LinkedProjectBadge[]>()
+  if (rows.length > 0) {
+    const projects = await db.project.findMany({
+      where: { jobIdsJson: { not: null } },
+      select: { id: true, code: true, name: true, stage: true, jobIdsJson: true },
+    })
+    linkedByJobId = buildLinkedProjectsByJobId(projects, rows.map(r => r.id))
+  }
+
   const list = rows.map(r => {
     let summary: JobSummary | null = null
     try { summary = r.summary ? (JSON.parse(r.summary) as JobSummary) : null } catch { /* ignore */ }
     // v2.31：聚合蛋白截短追加 nsp 标注（同名截短靶点列表可区分）
     const nspSuffix = summary?.uniprot?.nspLabel ? ` ${summary.uniprot.nspLabel}` : ''
+    const linkedProjects = linkedByJobId.get(r.id) ?? []
     return {
       id: r.id,
       status: r.status as JobStatus,
@@ -54,6 +73,7 @@ export async function GET(req: Request) {
       pdbCount: summary?.directPdbCount ?? null,
       overallScore: summary?.scores?.overall?.score ?? null,
       pinned: Boolean(r.pinned),
+      linkedProjects,
     }
   })
   return NextResponse.json(list)

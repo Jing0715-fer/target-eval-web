@@ -26,7 +26,6 @@ export function Stepper({ step, className }: { step: number; className?: string 
             key={s.label}
             className={cn(
               'flex min-w-0 items-center gap-1 sm:gap-1.5',
-              // v2.55：末步不占 flex-1 — 此前 4 段等分导致「报告」节点后拖出约 1/4 宽的悬空连线空白
               i < STEPS.length - 1 ? 'flex-1' : 'shrink-0',
             )}
           >
@@ -35,23 +34,23 @@ export function Stepper({ step, className }: { step: number; className?: string 
                 className={cn(
                   'relative flex size-5 shrink-0 items-center justify-center rounded-full border transition-all duration-300',
                   done
-                    ? 'border-transparent bg-gradient-to-br from-[#6d74e0] to-[#7a5ce4] text-white shadow-[0_2px_8px_-2px_rgb(94_106_210/0.5)]'
+                    ? 'border-transparent bg-[#3b5bdb] text-white dark:bg-[#5c7cfa]'
                     : active
-                      ? 'border-primary text-primary pulse-ring'
-                      : 'border-border text-transparent',
+                      ? 'border-[#3b5bdb] bg-[#3b5bdb]/[0.08] text-[#3b5bdb] dark:border-[#748ffc] dark:bg-[#5c7cfa]/15 dark:text-[#748ffc]'
+                      : 'border-black/[0.12] text-transparent dark:border-white/[0.14]',
                 )}
                 aria-hidden
               >
                 {done ? (
                   <Check className="size-3" strokeWidth={3} />
                 ) : active ? (
-                  <span className="size-1.5 rounded-full bg-primary" />
+                  <span className="size-1.5 rounded-full bg-[#3b5bdb] dark:bg-[#748ffc]" />
                 ) : null}
               </span>
               <span
                 className={cn(
                   'text-[11.5px] font-medium whitespace-nowrap transition-colors duration-300',
-                  done || active ? 'text-foreground' : 'text-muted-foreground/80',
+                  done || active ? 'text-[#111318] dark:text-[#f3f4f6]' : 'text-[#8b92a2] dark:text-[#6f7785]',
                 )}
               >
                 {s.label}
@@ -62,17 +61,9 @@ export function Stepper({ step, className }: { step: number; className?: string 
                 aria-hidden
                 className={cn(
                   'h-px min-w-1 flex-1 overflow-hidden rounded-full transition-colors duration-500',
-                  done ? 'bg-primary/60' : 'bg-border',
+                  done ? 'bg-[#3b5bdb]/50 dark:bg-[#5c7cfa]/55' : 'bg-black/[0.08] dark:bg-white/[0.09]',
                 )}
-              >
-                {/* v2.86：完成段上的流动微光 — 缓慢从左到右扫过 */}
-                {done && (
-                  <span
-                    className="block h-full w-1/3 bg-gradient-to-r from-transparent via-white/70 to-transparent"
-                    style={{ animation: 'step-flow 2.4s ease-in-out infinite' }}
-                  />
-                )}
-              </span>
+              />
             )}
           </li>
         )

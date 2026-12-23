@@ -1,11 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   ArrowLeft,
   BarChart3,
   BookOpen,
+  ChevronDown,
   Database,
   Download,
   ExternalLink,
@@ -18,15 +19,17 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Square,
   Trash2,
   Upload,
+  Wrench,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { KbChatDrawer } from '@/components/eval/kb-chat-drawer'
-import { WorkspaceHero } from '@/components/eval/app-shell'
 import { StudioShell } from '@/components/layout/studio-shell'
 import { AppFooter } from '@/components/eval/app-footer'
 import { GeniusCompareTab } from '@/components/kb/genius-compare-tab'
+import { useBgSync } from '@/components/providers/bg-sync-provider'
 
 interface KbStatsResp {
   ok: boolean
@@ -158,11 +161,39 @@ export default function KnowledgeBasePage() {
   const [tab, setTab] = useState<TabKey>('targets')
   const [chatOpen, setChatOpen] = useState(false)
   const [chatTarget, setChatTarget] = useState<string | null>(null)
+  const [maintMenuOpen, setMaintMenuOpen] = useState(false)
+  const maintMenuRef = useRef<HTMLDivElement>(null)
+  const targetSearchRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!maintMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (maintMenuRef.current && !maintMenuRef.current.contains(e.target as Node)) {
+        setMaintMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [maintMenuOpen])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (tab !== 'targets' || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable) return
+      e.preventDefault()
+      targetSearchRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [tab])
 
   const [stats, setStats] = useState<KbStatsResp | null>(null)
   const [targets, setTargets] = useState<KbTargetRow[]>([])
+  const [targetsLoading, setTargetsLoading] = useState(true)
   const [completeness, setCompleteness] = useState<CompletenessResp | null>(null)
   const [targetQuery, setTargetQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
 
   const [agg, setAgg] = useState<AggregateData | null>(null)
   const [structures, setStructures] = useState<KbStructureRow[]>([])
@@ -182,19 +213,52 @@ export default function KnowledgeBasePage() {
   const [submittingNote, setSubmittingNote] = useState(false)
 
   const [backups, setBackups] = useState<BackupRow[]>([])
-  const [opsBusy, setOpsBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [selectedTargetIds, setSelectedTargetIds] = useState<Set<string>>(new Set())
+  const {
+    kbRevision,
+    isTaskRunning,
+    getTask,
+    startSingleOp,
+    startKbBatchEnrich,
+    stopTask,
+  } = useBgSync()
+  const batchTask = getTask('kb_batch_enrich')
+  const batchRunning = batchTask?.status === 'running'
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(targetQuery.trim()), 200)
+    return () => clearTimeout(t)
+  }, [targetQuery])
+
+  const loadTargets = useCallback(async (q: string, signal?: AbortSignal) => {
+    setTargetsLoading(true)
+    try {
+      const tRes = await fetch(`/api/kb/targets?limit=120${q ? `&q=${encodeURIComponent(q)}` : ''}`, { signal })
+        .then(r => r.json())
+        .catch(() => null)
+      if (signal?.aborted) return
+      if (tRes?.ok) setTargets(tRes.items ?? [])
+    } finally {
+      if (!signal?.aborted) setTargetsLoading(false)
+    }
+  }, [])
+
+  const loadStats = useCallback(async () => {
+    const sRes = await fetch('/api/kb/stats').then(r => r.json()).catch(() => null)
+    if (sRes?.ok) setStats(sRes)
+  }, [])
+
+  const loadCompleteness = useCallback(async () => {
+    const cRes = await fetch('/api/kb/completeness?limit=120').then(r => r.json()).catch(() => null)
+    if (cRes?.ok) setCompleteness(cRes)
+  }, [])
 
   const loadCore = useCallback(async () => {
-    const [sRes, tRes, cRes] = await Promise.all([
-      fetch('/api/kb/stats').then(r => r.json()).catch(() => null),
-      fetch(`/api/kb/targets?limit=120${targetQuery ? `&q=${encodeURIComponent(targetQuery)}` : ''}`).then(r => r.json()).catch(() => null),
-      fetch('/api/kb/completeness?limit=120').then(r => r.json()).catch(() => null),
-    ])
-    if (sRes?.ok) setStats(sRes)
-    if (tRes?.ok) setTargets(tRes.items ?? [])
-    if (cRes?.ok) setCompleteness(cRes)
-  }, [targetQuery])
+    void loadTargets(debouncedQuery)
+    void loadStats()
+    void loadCompleteness()
+  }, [debouncedQuery, loadTargets, loadStats, loadCompleteness])
 
   const loadStructures = useCallback(async () => {
     setStructuresLoading(true)
@@ -225,35 +289,68 @@ export default function KnowledgeBasePage() {
     if (res?.ok) setBackups(res.items ?? [])
   }, [])
 
-  useEffect(() => { void loadCore() }, [loadCore])
+  useEffect(() => {
+    void loadStats()
+    void loadCompleteness()
+  }, [loadStats, loadCompleteness])
+  useEffect(() => {
+    const ac = new AbortController()
+    void loadTargets(debouncedQuery, ac.signal)
+    return () => ac.abort()
+  }, [debouncedQuery, loadTargets])
   useEffect(() => { if (tab === 'structures') void loadStructures() }, [tab, loadStructures])
   useEffect(() => { if (tab === 'notes') void loadNotes() }, [tab, loadNotes])
   useEffect(() => { if (tab === 'backups') void loadBackups() }, [tab, loadBackups])
+  useEffect(() => {
+    if (kbRevision === 0) return
+    void loadCore()
+    if (tab === 'backups') void loadBackups()
+    if (tab === 'structures') void loadStructures()
+  }, [kbRevision, tab, loadCore, loadBackups, loadStructures])
 
-  async function runOp(key: string, endpoint: string, body: Record<string, unknown>, onOk: (d: Record<string, unknown>) => string) {
-    if (opsBusy) return
-    setOpsBusy(key)
-    setNotice(null)
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const data = await res.json()
-      if (data?.ok) {
-        setNotice(onOk(data))
-        await loadCore()
-        if (tab === 'backups') await loadBackups()
-        if (tab === 'structures') await loadStructures()
-      } else {
-        setNotice(data?.error || '操作失败')
-      }
-    } catch {
-      setNotice('请求异常，请检查服务日志')
-    } finally {
-      setOpsBusy(null)
+  function runOp(
+    key: string,
+    label: string,
+    endpoint: string,
+    body: Record<string, unknown>,
+    onOk: (d: Record<string, unknown>) => string,
+  ) {
+    void startSingleOp({
+      id: `kb_${key}`,
+      label,
+      domain: 'kb',
+      endpoint,
+      body,
+      formatSummary: onOk,
+    })
+  }
+
+  function toggleSelectTarget(id: string) {
+    setSelectedTargetIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function toggleSelectAllVisible() {
+    const visibleIds = targets.map(t => t.id)
+    const allSelected = visibleIds.length > 0 && visibleIds.every(id => selectedTargetIds.has(id))
+    if (allSelected) {
+      setSelectedTargetIds(new Set())
+    } else {
+      setSelectedTargetIds(new Set(visibleIds))
     }
+  }
+
+  function runBatchEnrich(targetList: KbTargetRow[], mode: 'all' | 'homolog_pdb') {
+    if (targetList.length === 0) return
+    setSelectedTargetIds(new Set())
+    void startKbBatchEnrich({
+      targets: targetList.map(t => ({ id: t.id, uniprotId: t.uniprotId, proteinName: t.proteinName })),
+      mode,
+    })
   }
 
   async function handleCreateNote(e: React.FormEvent) {
@@ -316,36 +413,93 @@ export default function KnowledgeBasePage() {
       pageTitle="结构生物学靶点知识库"
       pageMeta={
         stats ? (
-          <span className="rounded-full border border-border bg-muted/60 px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <span className="font-mono text-[11px] tabular-nums text-muted-foreground/85">
             {stats.counts.targets} 靶点 · {stats.counts.structures} PDB · {stats.counts.chunks} 切块
           </span>
         ) : undefined
       }
+      forceCompact={chatOpen}
       onOpenKbAssistant={() => { setChatTarget(null); setChatOpen(true) }}
       headerActions={
         <>
+          <div ref={maintMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMaintMenuOpen(v => !v)}
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition',
+                maintMenuOpen
+                  ? 'bg-[#3b5bdb]/10 text-[#3b5bdb] dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff]'
+                  : 'text-muted-foreground hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.06]',
+              )}
+            >
+              {isTaskRunning('kb_backfill') || isTaskRunning('kb_pmc') || isTaskRunning('kb_reindex') || isTaskRunning('kb_backup') ? (
+                <LoaderCircle className="size-3.5 animate-spin text-[#3b5bdb] dark:text-[#748ffc]" />
+              ) : (
+                <Wrench className="size-3.5" />
+              )}
+              <span className="hidden sm:inline">数据维护</span>
+              <ChevronDown className={cn('size-3 opacity-70 transition-transform', maintMenuOpen && 'rotate-180')} />
+            </button>
+            {maintMenuOpen && (
+              <div className="absolute top-full right-0 z-40 mt-1.5 w-52 rounded-xl border-0 bg-white p-1.5 shadow-[0_8px_24px_-4px_rgba(16,24,40,0.12),0_0_0_1px_rgba(16,24,40,0.08)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_12px_32px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.09)]">
+                <button
+                  type="button"
+                  disabled={isTaskRunning('kb_backfill')}
+                  onClick={() => {
+                    setMaintMenuOpen(false)
+                    runOp('backfill', '同步历史评估作业', '/api/kb/backfill', { limit: 100 }, d => `已同步 ${d.processed} 个历史评估作业到知识库`)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground transition hover:bg-accent disabled:opacity-50"
+                >
+                  <RefreshCw className={cn('size-3.5 text-muted-foreground', isTaskRunning('kb_backfill') && 'animate-spin text-primary')} />
+                  <span>{isTaskRunning('kb_backfill') ? '同步历史中…' : '同步历史评估'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isTaskRunning('kb_pmc')}
+                  onClick={() => {
+                    setMaintMenuOpen(false)
+                    runOp('pmc', '抓取 PMC Methods', '/api/kb/pmc', { limit: 15 }, d => `PMC Methods 抓取完成：新增 ${d.enriched} 篇（+${d.chunksUpserted} 检索块）`)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground transition hover:bg-accent disabled:opacity-50"
+                >
+                  <BookOpen className={cn('size-3.5 text-muted-foreground', isTaskRunning('kb_pmc') && 'animate-pulse text-primary')} />
+                  <span>{isTaskRunning('kb_pmc') ? '抓取 PMC 中…' : '抓 PMC Methods'}</span>
+                </button>
+                <div className="my-1 border-t border-border/70" />
+                <button
+                  type="button"
+                  disabled={isTaskRunning('kb_reindex')}
+                  onClick={() => {
+                    setMaintMenuOpen(false)
+                    runOp('reindex', '离线重解析与 FTS5 重建', '/api/kb/reindex', { rebuildFts: true }, d => `离线重解析完成：FTS5 重建 ${d.ftsRebuilt} 检索块`)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground transition hover:bg-accent disabled:opacity-50"
+                >
+                  <RotateCcw className={cn('size-3.5 text-muted-foreground', isTaskRunning('kb_reindex') && 'animate-spin text-primary')} />
+                  <span>{isTaskRunning('kb_reindex') ? '重解析中…' : '离线重解析 & FTS5'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isTaskRunning('kb_backup')}
+                  onClick={() => {
+                    setMaintMenuOpen(false)
+                    runOp('backup', '创建 SQLite 热备份', '/api/kb/backup', { includeRawLake: true }, d => `热备份已生成：${(d.backup as BackupRow)?.name}`)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground transition hover:bg-accent disabled:opacity-50"
+                >
+                  <Download className="size-3.5 text-muted-foreground" />
+                  <span>{isTaskRunning('kb_backup') ? '热备份中…' : '创建 SQLite 热备份'}</span>
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
-            disabled={Boolean(opsBusy)}
-            onClick={() => void runOp('backfill', '/api/kb/backfill', { limit: 100 }, d => `已同步 ${d.processed} 个历史评估作业到知识库`)}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 md:inline-flex"
-          >
-            <RefreshCw className={cn('size-3.5', opsBusy === 'backfill' && 'animate-spin')} />
-            同步历史
-          </button>
-          <button
-            type="button"
-            disabled={Boolean(opsBusy)}
-            onClick={() => void runOp('pmc', '/api/kb/pmc', { limit: 15 }, d => `PMC Methods 抓取完成：新增 ${d.enriched} 篇（+${d.chunksUpserted} 检索块）`)}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 md:inline-flex"
-          >
-            <BookOpen className="size-3.5" />
-            抓 PMC Methods
-          </button>
-          <button
-            type="button"
-            disabled={Boolean(opsBusy)}
-            onClick={() => void runOp('enrich', '/api/kb/enrich', { mode: 'all', limit: 8 }, d => {
+            disabled={isTaskRunning('kb_enrich')}
+            onClick={() => runOp('enrich', '知识库全源补全', '/api/kb/enrich', { mode: 'all', limit: 8 }, d => {
+              const hp = d.homologPdb as { enriched?: number; ligandsLinked?: number } | null
               const ch = d.chembl as { enriched?: number } | null
               const af = d.alphafold as { enriched?: number } | null
               const em = d.emdb as { enriched?: number } | null
@@ -353,60 +507,39 @@ export default function KnowledgeBasePage() {
               const sp = d.stringPpi as { enriched?: number } | null
               const ep = d.europePmc as { recoveredMethods?: number; preprintsAdded?: number } | null
               const ot = d.openTargets as { enriched?: number } | null
-              return `7 源扩展补全完成：EMDB +${em?.enriched ?? 0} · PDBe-KB +${pk?.enriched ?? 0} · STRING +${sp?.enriched ?? 0} · EuropePMC +${(ep?.recoveredMethods ?? 0) + (ep?.preprintsAdded ?? 0)} · OpenTargets +${ot?.enriched ?? 0} · ChEMBL +${ch?.enriched ?? 0} · AF域 +${af?.enriched ?? 0}`
+              return `同源PDB +${hp?.enriched ?? 0}（配体 +${hp?.ligandsLinked ?? 0}） · EMDB +${em?.enriched ?? 0} · PDBe-KB +${pk?.enriched ?? 0} · STRING +${sp?.enriched ?? 0} · EuropePMC +${(ep?.recoveredMethods ?? 0) + (ep?.preprintsAdded ?? 0)} · OpenTargets +${ot?.enriched ?? 0} · ChEMBL +${ch?.enriched ?? 0} · AF域 +${af?.enriched ?? 0}`
             })}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-[#0d9488]/35 bg-[#0d9488]/5 px-2.5 text-xs font-medium text-[#0d9488] hover:bg-[#0d9488]/15 disabled:opacity-50 lg:inline-flex"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#3b5bdb] transition hover:bg-[#3b5bdb]/[0.07] dark:text-[#748ffc] dark:hover:bg-[#5c7cfa]/12 disabled:opacity-50"
           >
-            <BarChart3 className={cn('size-3.5', opsBusy === 'enrich' && 'animate-pulse')} />
-            {opsBusy === 'enrich' ? '补全中…' : '7 源补全'}
+            <BarChart3 className={cn('size-3.5', isTaskRunning('kb_enrich') && 'animate-pulse')} />
+            <span className="hidden sm:inline">{isTaskRunning('kb_enrich') ? '补全中…' : '全源补全'}</span>
           </button>
           <button
             type="button"
-            disabled={Boolean(opsBusy)}
-            onClick={() => void runOp('reindex', '/api/kb/reindex', { rebuildFts: true }, d => `离线重解析完成：FTS5 重建 ${d.ftsRebuilt} 检索块`)}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 xl:inline-flex"
-          >
-            <RotateCcw className={cn('size-3.5', opsBusy === 'reindex' && 'animate-spin')} />
-            重解析
-          </button>
-          <button
-            type="button"
-            disabled={Boolean(opsBusy)}
-            onClick={() => void runOp('backup', '/api/kb/backup', { includeRawLake: true }, d => `热备份已生成：${(d.backup as BackupRow)?.name}`)}
-            className="hidden h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 xl:inline-flex"
-          >
-            <Download className="size-3.5" />
-            热备份
-          </button>
-          <button
-            type="button"
-            onClick={() => { setChatTarget(null); setChatOpen(true) }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90"
+            onClick={() => setChatOpen(v => !v)}
+            className={cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition',
+              chatOpen
+                ? 'bg-[#3b5bdb]/10 text-[#3b5bdb] ring-1 ring-[#3b5bdb]/25 hover:bg-[#3b5bdb]/15 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:ring-[#5c7cfa]/30'
+                : 'bg-[#18181b] text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa] dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]',
+            )}
           >
             <MessageSquare className="size-3.5" />
-            知识库问答
+            {chatOpen ? '收起问答' : '分屏问答'}
           </button>
         </>
       }
     >
-
-      <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 pt-5 pb-8 sm:px-6">
-        <WorkspaceHero
-          eyebrow="Knowledge Studio"
-          eyebrowRight="靶点与实验知识沉淀"
-          titlePrefix="结构生物学"
-          titleAccent="靶点知识库"
-          description={
-            <>
-              沉淀全量历史评估、PDB/EMDB 结构与宿主参数、PMC Methods 原文及内部避坑实验记录，支持{' '}
-              <span className="whitespace-nowrap font-medium text-foreground/80">FTS5 + 向量混合检索</span>{' '}
-              与跨项目引用溯源问答。
-            </>
-          }
-          chips={['7 源扩展补全', 'FTS5 + 向量混合检索', 'PMC Methods', '内部实验沉淀', 'Raw Lake 热备份']}
-        />
+      <div className="flex min-w-0 flex-1 items-start print:block">
+        <div className="flex min-h-[calc(100dvh-3rem)] min-w-0 flex-1 flex-col @container print:block print:min-h-0">
+          <main
+            className={cn(
+              'mx-auto w-full flex-1 space-y-4 px-4 py-4 sm:px-5 print:max-w-none print:p-0',
+              chatOpen ? 'max-w-none lg:px-4 xl:px-5' : 'max-w-[1720px] lg:px-6 xl:px-7',
+            )}
+          >
         {notice && (
-          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-700 dark:text-emerald-300">
             {notice}
           </div>
         )}
@@ -421,15 +554,20 @@ export default function KnowledgeBasePage() {
             { label: '内部实验记录', val: stats?.counts.notes ?? '—' },
             { label: '检索切块 / Raw Lake', val: stats ? `${stats.counts.chunks} / ${fmtBytes(stats.rawLake?.totalBytes ?? 0)}` : '—' },
           ].map(card => (
-            <div key={card.label} className="rounded-xl border border-border bg-card px-3.5 py-3">
-              <div className="text-[11px] text-muted-foreground">{card.label}</div>
-              <div className="mt-1 font-mono text-base font-semibold">{card.val}</div>
+            <div
+              key={card.label}
+              className="rounded-xl border-0 bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] transition-shadow duration-150 hover:shadow-[0_2px_8px_rgba(16,24,40,0.07),0_0_0_1px_rgba(59,91,219,0.22)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)] dark:hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.6),0_0_0_1px_rgba(92,124,250,0.3)]"
+            >
+              <div className="text-[11px] font-medium text-muted-foreground">{card.label}</div>
+              <div className="mt-1.5 font-mono text-lg font-semibold leading-none tracking-tight tabular-nums text-foreground">
+                {card.val}
+              </div>
             </div>
           ))}
         </section>
 
         {/* 标签导航 */}
-        <div className="flex flex-wrap gap-1.5 border-b border-border pb-2">
+        <div className="inline-flex flex-wrap gap-1 rounded-lg bg-[#f2f3f6] p-1 ring-1 ring-black/[0.05] dark:bg-[#0d0f15] dark:ring-white/[0.06]">
           {([
             ['targets', '靶点档案', Database],
             ['genius_reports', 'Genius 制样对比与检索', FlaskConical],
@@ -442,37 +580,156 @@ export default function KnowledgeBasePage() {
               type="button"
               onClick={() => setTab(key)}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
+                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all',
                 tab === key
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                  ? 'bg-white font-semibold text-foreground shadow-[0_1px_2px_rgba(16,24,40,0.08),0_0_0_1px_rgba(16,24,40,0.06)] dark:bg-[#1a1e29] dark:text-[#f4f5f7] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.4)]'
+                  : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              <Icon className="size-3.5" />
+              <Icon className={cn('size-3.5', tab === key && 'text-[#3b5bdb] dark:text-[#748ffc]')} />
               {label}
             </button>
           ))}
         </div>
 
         {/* Tab 1: 靶点档案 */}
-        {tab === 'targets' && (
+        {tab === 'targets' && (() => {
+          const selectedTargets = targets.filter(t => selectedTargetIds.has(t.id))
+          const incompleteTargets = targets.filter(t => {
+            const comp = completeness?.items.find(c => c.targetId === t.id)
+            return !comp || comp.completenessPct < 100
+          })
+          const allVisibleSelected = targets.length > 0 && targets.every(t => selectedTargetIds.has(t.id))
+          return (
           <section className="space-y-3">
-            <div className="flex items-center gap-2">
-              <div className="relative max-w-sm flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <input
-                  value={targetQuery}
-                  onChange={e => setTargetQuery(e.target.value)}
-                  placeholder="按 UniProt ID / 基因名 / 蛋白名筛选…"
-                  className="h-8 w-full rounded-lg border border-border bg-background pr-3 pl-8 text-xs outline-none focus:ring-2 focus:ring-ring/30"
-                />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <div className="relative max-w-sm flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    ref={targetSearchRef}
+                    value={targetQuery}
+                    onChange={e => setTargetQuery(e.target.value)}
+                    placeholder="按 UniProt ID / 基因名 / 蛋白名筛选…"
+                    className="h-8 w-full rounded-lg border border-border bg-background pr-8 pl-8 text-xs outline-none focus:ring-2 focus:ring-ring/30"
+                  />
+                  {!targetQuery && (
+                    <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-border/80 bg-muted/60 px-1 font-mono text-[10px] text-muted-foreground/75">/</kbd>
+                  )}
+                </div>
+                <span className="shrink-0 text-xs text-muted-foreground">共 {targets.length} 个靶点</span>
               </div>
-              <span className="text-xs text-muted-foreground">共 {targets.length} 个靶点</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectedTargets.length > 0 ? (
+                  <>
+                    <span className="rounded-md bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary">
+                      已选 {selectedTargets.length} 项
+                    </span>
+                    <button
+                      type="button"
+                      disabled={batchRunning}
+                      onClick={() => runBatchEnrich(selectedTargets, 'all')}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0d9488] px-2.5 text-xs font-medium text-white hover:bg-[#0d9488]/90 disabled:opacity-50"
+                    >
+                      <RefreshCw className={cn('size-3.5', batchRunning && 'animate-spin')} />
+                      批量全源补全 ({selectedTargets.length})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchRunning}
+                      onClick={() => runBatchEnrich(selectedTargets, 'homolog_pdb')}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#0d9488]/40 bg-[#0d9488]/10 px-2.5 text-xs font-medium text-[#0d9488] hover:bg-[#0d9488]/15 disabled:opacity-50"
+                    >
+                      <Database className="size-3.5" />
+                      仅补全同源 PDB ({selectedTargets.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTargetIds(new Set())}
+                      className="inline-flex h-8 items-center rounded-lg border border-border bg-card px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      清空
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={batchRunning || incompleteTargets.length === 0}
+                      onClick={() => runBatchEnrich(incompleteTargets, 'all')}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#0d9488]/40 bg-[#0d9488]/10 px-2.5 text-xs font-medium text-[#0d9488] hover:bg-[#0d9488]/15 disabled:opacity-50"
+                      title="后台逐个补全列表中完整度未达 100% 的全部靶点（切换页面或继续操作均不中断）"
+                    >
+                      <RefreshCw className={cn('size-3.5', batchRunning && 'animate-spin')} />
+                      批量补全未完整 ({incompleteTargets.length})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchRunning || targets.length === 0}
+                      onClick={() => runBatchEnrich(targets, 'homolog_pdb')}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+                      title="后台为当前列表所有靶点快速回填缺失的 BLAST 同源 PDB 元数据与配体（切换页面不中断）"
+                    >
+                      <Database className="size-3.5" />
+                      全部回填同源 PDB ({targets.length})
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-            <div className="overflow-x-auto rounded-xl border border-border bg-card">
-              <table className="w-full min-w-[960px] text-left text-xs">
-                <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
+
+            {batchTask?.status === 'running' && batchTask.progress && (
+              <div className="rounded-xl border border-[#0d9488]/30 bg-[#0d9488]/5 px-3.5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+                    <LoaderCircle className="size-3.5 animate-spin text-[#0d9488]" />
+                    <span>
+                      后台{batchTask.label}：
+                      <span className="font-mono"> {batchTask.progress.done}/{batchTask.progress.total}</span>
+                    </span>
+                    {batchTask.progress.currentLabel && (
+                      <span className="text-muted-foreground">· 当前：{batchTask.progress.currentLabel}</span>
+                    )}
+                    <span className="text-muted-foreground">
+                      · 同源 PDB +{batchTask.progress.homologEnriched ?? 0}（配体 +{batchTask.progress.ligandsLinked ?? 0}）
+                    </span>
+                    {batchTask.progress.failed > 0 && (
+                      <span className="text-amber-600 dark:text-amber-400">· 失败 {batchTask.progress.failed}</span>
+                    )}
+                    <span className="text-[11px] text-muted-foreground/80">· 可自由切换页面或提问，同步不会中断</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => stopTask('kb_batch_enrich')}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 text-[11px] font-medium text-rose-600 hover:bg-rose-500/15 dark:text-rose-400"
+                  >
+                    <Square className="size-3 fill-current" />
+                    停止
+                  </button>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-[#0d9488] transition-all duration-300"
+                    style={{ width: `${Math.round((batchTask.progress.done / Math.max(1, batchTask.progress.total)) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto rounded-xl border-0 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
+              <table className="w-full min-w-[990px] text-left text-xs">
+                <thead className="border-b border-border/70 bg-[#f8f9fb] text-[11px] text-muted-foreground dark:bg-[#0d0f15]">
                   <tr>
+                    <th className="w-9 px-3 py-2">
+                      <input
+                        type="checkbox"
+                        aria-label="全选当前列表靶点"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAllVisible}
+                        disabled={targets.length === 0}
+                        className="size-3.5 rounded border-border accent-[#0d9488]"
+                      />
+                    </th>
                     <th className="whitespace-nowrap px-3 py-2">靶点 ID</th>
                     <th className="whitespace-nowrap px-3 py-2">蛋白名称 / 基因</th>
                     <th className="whitespace-nowrap px-3 py-2">种属</th>
@@ -485,7 +742,16 @@ export default function KnowledgeBasePage() {
                 </thead>
                 <tbody className="divide-y divide-border/60">
                   {targets.map(t => (
-                    <tr key={t.id} className="hover:bg-muted/20">
+                    <tr key={t.id} className={cn('hover:bg-muted/20', selectedTargetIds.has(t.id) && 'bg-[#0d9488]/5')}>
+                      <td className="w-9 px-3 py-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`选择 ${t.uniprotId || t.id}`}
+                          checked={selectedTargetIds.has(t.id)}
+                          onChange={() => toggleSelectTarget(t.id)}
+                          className="size-3.5 rounded border-border accent-[#0d9488]"
+                        />
+                      </td>
                       <td className="whitespace-nowrap px-3 py-2 font-mono font-medium">
                         {t.uniprotId ? (
                           <a
@@ -556,13 +822,17 @@ export default function KnowledgeBasePage() {
                         <div className="inline-flex shrink-0 items-center gap-1">
                           <button
                             type="button"
-                            disabled={Boolean(opsBusy)}
-                            onClick={() => void runOp(`enrich_${t.id}`, '/api/kb/enrich', { mode: 'all', targetId: t.id, limit: 1 }, () => `已完成 ${t.uniprotId || t.id} 的 7 源扩展数据补全`)}
+                            disabled={isTaskRunning(`kb_enrich_${t.id}`)}
+                            onClick={() => runOp(`enrich_${t.id}`, `补全 ${t.uniprotId || t.id}`, '/api/kb/enrich', { mode: 'all', targetId: t.id, limit: 1 }, d => {
+                              const hp = d.homologPdb as { enriched?: number; ligandsLinked?: number } | null
+                              const suffix = hp && (hp.enriched ?? 0) > 0 ? `（回填同源 PDB ${hp.enriched} 条，关联配体 ${hp.ligandsLinked ?? 0} 条）` : ''
+                              return `已完成 ${t.uniprotId || t.id} 的全源扩展与同源 PDB 补全${suffix}`
+                            })}
                             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-                            title="为该靶点一键补全 EMDB / PDBe-KB / STRING / Europe PMC / Open Targets / ChEMBL / AlphaFold 域"
+                            title="后台为该靶点一键补全同源 PDB 元数据与配体 + 7 源扩展数据（不阻塞其他操作）"
                           >
-                            <RefreshCw className={cn('size-3 shrink-0', opsBusy === `enrich_${t.id}` && 'animate-spin')} />
-                            补全
+                            <RefreshCw className={cn('size-3 shrink-0', isTaskRunning(`kb_enrich_${t.id}`) && 'animate-spin')} />
+                            {isTaskRunning(`kb_enrich_${t.id}`) ? '补全中' : '补全'}
                           </button>
                           <button
                             type="button"
@@ -578,8 +848,15 @@ export default function KnowledgeBasePage() {
                   ))}
                   {targets.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">
-                        知识库暂无靶点记录，请完成靶点评估或点击右上角「同步历史」。
+                      <td colSpan={9} className="px-4 py-8 text-center text-muted-foreground">
+                        {targetsLoading ? (
+                          <span className="inline-flex items-center gap-2">
+                            <LoaderCircle className="size-4 animate-spin text-primary" />
+                            正在加载靶点档案…
+                          </span>
+                        ) : (
+                          '知识库暂无靶点记录，请完成靶点评估或点击右上角「数据维护 → 同步历史评估」。'
+                        )}
                       </td>
                     </tr>
                   )}
@@ -587,7 +864,8 @@ export default function KnowledgeBasePage() {
               </table>
             </div>
           </section>
-        )}
+          )
+        })()}
 
         {/* Tab 1.5: Genius 跨项目制样条件对比与专属检索 */}
         {tab === 'genius_reports' && (
@@ -604,7 +882,7 @@ export default function KnowledgeBasePage() {
           <section className="space-y-4">
             {agg && (
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                <div className="rounded-xl border border-border bg-card p-4">
+                <div className="te-card p-4">
                   <h3 className="mb-2.5 text-xs font-semibold">标准表达宿主分布（去重 PDB 共 {agg.totalStructures} 个）</h3>
                   <div className="space-y-2">
                     {agg.byHost.map(h => {
@@ -617,19 +895,19 @@ export default function KnowledgeBasePage() {
                               {h.count} ({pct}%) · 最优 {h.minResolution ?? '—'}Å
                             </span>
                           </div>
-                          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                            <div className="h-full rounded-full bg-primary/75" style={{ width: `${Math.max(4, pct)}%` }} />
+                          <div className="h-1.5 overflow-hidden rounded-full bg-[#e6e8ec] dark:bg-white/[0.08]">
+                            <div className="h-full rounded-full bg-gradient-to-r from-[#3b5bdb] to-[#4c6ef5] dark:from-[#5c7cfa] dark:to-[#748ffc]" style={{ width: `${Math.max(4, pct)}%` }} />
                           </div>
                         </div>
                       )
                     })}
                   </div>
                 </div>
-                <div className="rounded-xl border border-border bg-card p-4">
+                <div className="te-card p-4">
                   <h3 className="mb-2.5 text-xs font-semibold">实验方法与分辨率中位数</h3>
                   <div className="space-y-2 text-xs">
                     {agg.byMethod.map(m => (
-                      <div key={m.method} className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+                      <div key={m.method} className="flex items-center justify-between rounded-lg bg-[#f8f9fb] px-3 py-2 ring-1 ring-black/[0.045] dark:bg-[#0d0f15] dark:ring-white/[0.06]">
                         <span className="font-medium">{m.method}</span>
                         <span className="font-mono text-muted-foreground">
                           {m.count} 个 · 最优 {m.minResolution ?? '—'}Å · 中位 {m.medianResolution ?? '—'}Å · 含配体 {m.withLigandCount}
@@ -652,14 +930,14 @@ export default function KnowledgeBasePage() {
               <input value={structHost} onChange={e => setStructHost(e.target.value)} placeholder="表达宿主（如 E. coli / Insect / HEK）" className="h-8 w-52 rounded-lg border border-border bg-background px-2.5 text-xs" />
               <input value={structMaxRes} onChange={e => setStructMaxRes(e.target.value)} placeholder="分辨率上限 (Å)" className="h-8 w-32 rounded-lg border border-border bg-background px-2.5 text-xs" />
               <input value={structLigand} onChange={e => setStructLigand(e.target.value)} placeholder="配体 CCD/名称" className="h-8 w-36 rounded-lg border border-border bg-background px-2.5 text-xs" />
-              <button type="button" onClick={() => void loadStructures()} className="h-8 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground">
+              <button type="button" onClick={() => void loadStructures()} className="te-btn-primary h-8 rounded-lg px-3 text-xs font-medium">
                 筛选
               </button>
             </div>
 
-            <div className="overflow-x-auto rounded-xl border border-border bg-card">
+            <div className="te-card overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
+                <thead className="te-tray border-b text-[11px] text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2">PDB</th>
                     <th className="px-3 py-2">靶点</th>
@@ -704,9 +982,9 @@ export default function KnowledgeBasePage() {
         {/* Tab 3: 内部实验记录与文档导入 */}
         {tab === 'notes' && (
           <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <form onSubmit={handleCreateNote} className="space-y-3 rounded-xl border border-border bg-card p-4 lg:col-span-5">
+            <form onSubmit={handleCreateNote} className="te-card space-y-3 p-4 lg:col-span-5">
               <div className="flex items-center gap-1.5 text-xs font-semibold">
-                <Plus className="size-3.5 text-primary" />
+                <Plus className="size-3.5 text-[#3b5bdb] dark:text-[#748ffc]" />
                 录入内部实验记录 / 导入文档
               </div>
               <input
@@ -739,7 +1017,7 @@ export default function KnowledgeBasePage() {
                 placeholder="填写表达载体、缓冲液、纯化收率、结晶条件或失败原因（也可在下方直接上传文档自动提取文本）…"
                 className="w-full rounded-lg border border-border bg-background p-2.5 text-xs outline-none focus:ring-2 focus:ring-ring/30"
               />
-              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-dashed border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground hover:border-primary/40">
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-dashed border-border bg-[#f8f9fb] px-3 py-2 text-xs text-muted-foreground transition hover:border-[#3b5bdb]/45 dark:bg-[#0d0f15] dark:hover:border-[#5c7cfa]/45">
                 <span className="inline-flex items-center gap-1.5 truncate">
                   <Upload className="size-3.5 shrink-0" />
                   {noteFile ? noteFile.name : '可选上传文档（.docx / .xlsx / .csv / .md / .txt / .pdf）'}
@@ -754,7 +1032,7 @@ export default function KnowledgeBasePage() {
               <button
                 type="submit"
                 disabled={submittingNote}
-                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-primary text-xs font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+                className="te-btn-primary inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-medium disabled:opacity-50"
               >
                 {submittingNote && <LoaderCircle className="size-3.5 animate-spin" />}
                 保存到知识库并建立检索索引
@@ -765,7 +1043,7 @@ export default function KnowledgeBasePage() {
               {notes.map(n => {
                 const badge = OUTCOME_BADGE[n.outcome] ?? OUTCOME_BADGE.info
                 return (
-                  <div key={n.id} className="rounded-xl border border-border bg-card p-3.5 text-xs">
+                  <div key={n.id} className="te-card p-3.5 text-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="font-medium text-foreground">{n.title}</div>
@@ -804,22 +1082,22 @@ export default function KnowledgeBasePage() {
         {/* Tab 4: Raw Data Lake 与热备份 */}
         {tab === 'backups' && (
           <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="rounded-xl border border-border bg-card p-4">
+            <div className="te-card p-4">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-xs font-semibold">Raw Data Lake 磁盘归档（.json.gz）</h3>
                 <button
                   type="button"
-                  disabled={Boolean(opsBusy)}
-                  onClick={() => void runOp('reindex', '/api/kb/reindex', { rebuildFts: true }, d => `离线重解析完成：FTS5 重建 ${d.ftsRebuilt} 块`)}
-                  className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[11px] hover:bg-accent"
+                  disabled={isTaskRunning('kb_reindex')}
+                  onClick={() => runOp('reindex', '离线重解析与 FTS5 重建', '/api/kb/reindex', { rebuildFts: true }, d => `离线重解析完成：FTS5 重建 ${d.ftsRebuilt} 块`)}
+                  className="te-btn-secondary inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] disabled:opacity-50"
                 >
-                  <RotateCcw className="size-3" />
+                  <RotateCcw className={cn('size-3', isTaskRunning('kb_reindex') && 'animate-spin')} />
                   离线重解析
                 </button>
               </div>
               <div className="space-y-2 text-xs">
                 {Object.entries(stats?.rawLake?.bySource ?? {}).map(([src, info]) => (
-                  <div key={src} className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+                  <div key={src} className="flex items-center justify-between rounded-lg bg-[#f8f9fb] px-3 py-2 ring-1 ring-black/[0.045] dark:bg-[#0d0f15] dark:ring-white/[0.06]">
                     <span className="font-mono">{src}</span>
                     <span className="font-mono text-muted-foreground">{info.files} 份 · {fmtBytes(info.bytes)}</span>
                   </div>
@@ -830,14 +1108,14 @@ export default function KnowledgeBasePage() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-border bg-card p-4">
+            <div className="te-card p-4">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-xs font-semibold">SQLite WAL 热备份快照（VACUUM INTO）</h3>
                 <button
                   type="button"
-                  disabled={Boolean(opsBusy)}
-                  onClick={() => void runOp('backup', '/api/kb/backup', { includeRawLake: true }, d => `热备份已生成：${(d.backup as BackupRow)?.name}`)}
-                  className="inline-flex h-7 items-center gap-1 rounded bg-primary px-2.5 text-[11px] font-medium text-primary-foreground"
+                  disabled={isTaskRunning('kb_backup')}
+                  onClick={() => runOp('backup', '创建 SQLite 热备份', '/api/kb/backup', { includeRawLake: true }, d => `热备份已生成：${(d.backup as BackupRow)?.name}`)}
+                  className="te-btn-primary inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-medium disabled:opacity-50"
                 >
                   <Download className="size-3" />
                   立即创建热备份
@@ -845,7 +1123,7 @@ export default function KnowledgeBasePage() {
               </div>
               <div className="space-y-2 text-xs">
                 {backups.map(b => (
-                  <div key={b.name} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+                  <div key={b.name} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#f8f9fb] px-3 py-2 ring-1 ring-black/[0.045] dark:bg-[#0d0f15] dark:ring-white/[0.06]">
                     <div>
                       <div className="font-mono font-medium">{b.name}</div>
                       <div className="text-[10.5px] text-muted-foreground">
@@ -871,10 +1149,20 @@ export default function KnowledgeBasePage() {
             </div>
           </section>
         )}
-      </main>
+          </main>
 
-      <AppFooter />
-      <KbChatDrawer open={chatOpen} onOpenChange={setChatOpen} activeTargetId={chatTarget} />
+          <div className="mt-auto">
+            <AppFooter />
+          </div>
+        </div>
+
+        <KbChatDrawer
+          open={chatOpen}
+          onOpenChange={setChatOpen}
+          layout="docked"
+          activeTargetId={chatTarget}
+        />
+      </div>
     </StudioShell>
   )
 }

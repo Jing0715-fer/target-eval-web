@@ -263,6 +263,259 @@ export async function unifiedLlmChat(
   return { ok: false, text: '', error: lastErr || 'LLM 调用失败', durationMs: Date.now() - t0 }
 }
 
+/**
+ * 统一流式对话补全（P6-2）：
+ * - OpenAI 兼容 / Anthropic / Google Gemini 原生走 SSE 真流式推送 delta；
+ * - 内置 z-ai 或流式首帧前失败时自动无缝降级到 unifiedLlmChat（含重试退避），保证零回归。
+ */
+export async function unifiedLlmChatStream(
+  msgs: ChatMessages,
+  onDelta: (chunk: string) => void,
+  signal?: AbortSignal,
+  override?: { providerKey: string; baseUrl: string; apiKey: string; model: string },
+): Promise<UnifiedLlmResult> {
+  const t0 = Date.now()
+  if (signal?.aborted) return { ok: false, text: '', error: 'aborted', durationMs: 0 }
+
+  const cfg = (override ?? (await getActiveLlmConfig())) as (LlmEndpoint & { providerKey?: string }) | null
+  const meta = getProviderMeta(cfg?.providerKey ?? 'builtin')
+  const protocol: ProviderProtocol = cfg ? (meta?.protocol ?? 'openai') : 'zai'
+
+  // z-ai SDK 走非流式兜底
+  if (protocol === 'zai' || !cfg) {
+    const res = await unifiedLlmChat(msgs, signal, override)
+    if (res.ok && res.text) onDelta(res.text)
+    return res
+  }
+
+  let emittedAny = false
+  let fullText = ''
+  const emit = (chunk: string) => {
+    if (!chunk) return
+    emittedAny = true
+    fullText += chunk
+    onDelta(chunk)
+  }
+
+  const timeoutCtrl = new AbortController()
+  const timer = setTimeout(() => timeoutCtrl.abort(), CALL_TIMEOUT_MS)
+  const onCallerAbort = () => timeoutCtrl.abort()
+  signal?.addEventListener('abort', onCallerAbort, { once: true })
+
+  try {
+    if (protocol === 'anthropic') {
+      await streamAnthropic(cfg, msgs, emit, timeoutCtrl.signal)
+    } else if (protocol === 'google') {
+      await streamGoogle(cfg, meta, msgs, emit, timeoutCtrl.signal)
+    } else {
+      await streamOpenaiCompat(cfg, meta, msgs, emit, timeoutCtrl.signal)
+    }
+    if (!fullText.trim()) throw new Error('LLM 流式返回空内容')
+    return { ok: true, text: fullText.trim(), durationMs: Date.now() - t0 }
+  } catch (err: unknown) {
+    if (signal?.aborted) {
+      return { ok: false, text: fullText.trim(), error: 'aborted', durationMs: Date.now() - t0 }
+    }
+    // 若尚未吐出任何 token，无缝降级到带重试退避的非流式调用
+    if (!emittedAny) {
+      const fallback = await unifiedLlmChat(msgs, signal, override)
+      if (fallback.ok && fallback.text) onDelta(fallback.text)
+      return fallback
+    }
+    return {
+      ok: false,
+      text: fullText.trim(),
+      error: err instanceof Error ? err.message : String(err),
+      durationMs: Date.now() - t0,
+    }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onCallerAbort)
+  }
+}
+
+async function consumeSseLines(
+  body: ReadableStream<Uint8Array>,
+  onData: (raw: string) => void,
+): Promise<void> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    const lines = buf.split(/\r?\n/)
+    buf = lines.pop() ?? ''
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue
+      const raw = line.slice(5).trim()
+      if (!raw || raw === '[DONE]') continue
+      onData(raw)
+    }
+  }
+  if (buf.startsWith('data:')) {
+    const raw = buf.slice(5).trim()
+    if (raw && raw !== '[DONE]') onData(raw)
+  }
+}
+
+async function streamOpenaiCompat(
+  cfg: LlmEndpoint,
+  meta: ProviderMeta | null,
+  msgs: ChatMessages,
+  onDelta: (chunk: string) => void,
+  abortSignal: AbortSignal,
+): Promise<void> {
+  const url = joinUrl(cfg.baseUrl, meta?.chatPath || '/chat/completions')
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`
+  const isMiniMaxM31 = /minimax-m3\.1/i.test(cfg.model)
+  const cap = isMiniMaxM31 ? Math.max(msgs.maxTokens ?? 4096, 16384) : (msgs.maxTokens ?? 4096)
+
+  const body: Record<string, unknown> = {
+    model: cfg.model,
+    stream: true,
+    messages: [
+      { role: 'system', content: msgs.system },
+      { role: 'user', content: msgs.user },
+    ],
+    max_tokens: cap,
+  }
+  if (isMiniMaxM31) body.reasoning_effort = 'medium'
+  else body.temperature = msgs.temperature ?? 0.2
+
+  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: abortSignal })
+  if (!res.ok || !res.body) {
+    const errText = (await res.text().catch(() => '')).slice(0, 300)
+    throw new Error(`HTTP ${res.status} ${errText || res.statusText}`)
+  }
+
+  let inThink = false
+  let pendingTag = ''
+  const emitFiltered = (piece: string) => {
+    let text = pendingTag + piece
+    pendingTag = ''
+    while (text.length > 0) {
+      if (inThink) {
+        const endIdx = text.indexOf('</think>')
+        if (endIdx < 0) {
+          pendingTag = text.length > 8 ? text.slice(-8) : text
+          return
+        }
+        inThink = false
+        text = text.slice(endIdx + 8)
+      } else {
+        const startIdx = text.indexOf('<think>')
+        if (startIdx >= 0) {
+          if (startIdx > 0) onDelta(text.slice(0, startIdx))
+          inThink = true
+          text = text.slice(startIdx + 7)
+        } else {
+          const ltIdx = text.lastIndexOf('<')
+          if (ltIdx >= 0 && text.length - ltIdx < 7 && '<think>'.startsWith(text.slice(ltIdx))) {
+            if (ltIdx > 0) onDelta(text.slice(0, ltIdx))
+            pendingTag = text.slice(ltIdx)
+            return
+          }
+          onDelta(text)
+          return
+        }
+      }
+    }
+  }
+
+  await consumeSseLines(res.body, raw => {
+    try {
+      const ev = JSON.parse(raw) as {
+        choices?: Array<{ delta?: { content?: unknown } }>
+      }
+      const chunk = contentToString(ev.choices?.[0]?.delta?.content)
+      if (chunk) emitFiltered(chunk)
+    } catch { /* ignore malformed SSE chunk */ }
+  })
+  if (!inThink && pendingTag) onDelta(pendingTag)
+}
+
+async function streamAnthropic(
+  cfg: LlmEndpoint,
+  msgs: ChatMessages,
+  onDelta: (chunk: string) => void,
+  abortSignal: AbortSignal,
+): Promise<void> {
+  const url = joinUrl(cfg.baseUrl, '/v1/messages')
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': cfg.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: cfg.model,
+      stream: true,
+      max_tokens: msgs.maxTokens ?? 4096,
+      temperature: msgs.temperature ?? 0.2,
+      system: msgs.system,
+      messages: [{ role: 'user', content: msgs.user }],
+    }),
+    signal: abortSignal,
+  })
+  if (!res.ok || !res.body) {
+    const errText = (await res.text().catch(() => '')).slice(0, 300)
+    throw new Error(`HTTP ${res.status} ${errText || res.statusText}`)
+  }
+  await consumeSseLines(res.body, raw => {
+    try {
+      const ev = JSON.parse(raw) as { type?: string; delta?: { type?: string; text?: string } }
+      if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) {
+        onDelta(ev.delta.text)
+      }
+    } catch { /* ignore */ }
+  })
+}
+
+async function streamGoogle(
+  cfg: LlmEndpoint,
+  meta: ProviderMeta | null,
+  msgs: ChatMessages,
+  onDelta: (chunk: string) => void,
+  abortSignal: AbortSignal,
+): Promise<void> {
+  const model = cfg.model.startsWith('models/') ? cfg.model.slice(7) : cfg.model
+  const base = cfg.baseUrl || meta?.baseUrl || 'https://generativelanguage.googleapis.com'
+  const url = `${base.replace(/\/$/, '')}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': cfg.apiKey,
+    },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: msgs.system }] },
+      contents: [{ role: 'user', parts: [{ text: msgs.user }] }],
+      generationConfig: {
+        maxOutputTokens: msgs.maxTokens ?? 4096,
+        temperature: msgs.temperature ?? 0.2,
+      },
+    }),
+    signal: abortSignal,
+  })
+  if (!res.ok || !res.body) {
+    const errText = (await res.text().catch(() => '')).slice(0, 300)
+    throw new Error(`HTTP ${res.status} ${errText || res.statusText}`)
+  }
+  await consumeSseLines(res.body, raw => {
+    try {
+      const ev = JSON.parse(raw) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+      }
+      const chunk = (ev.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('')
+      if (chunk) onDelta(chunk)
+    } catch { /* ignore */ }
+  })
+}
+
 /** 单次调用（无重试）。抛错带信息。 */
 async function callOnce(
   protocol: ProviderProtocol,

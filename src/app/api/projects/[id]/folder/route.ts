@@ -1,17 +1,24 @@
 /**
- * POST /api/projects/[id]/folder（校验要绑定的本地文件夹是否存在且可读）
+ * POST /api/projects/[id]/folder（校验要绑定的本地文件夹是否存在、可读且在服务端白名单根内）
  * GET  /api/projects/[id]/folder?path=...&sub=...（浏览已绑定本地文件夹的文件树）
  * GET  /api/projects/[id]/folder?path=...&file=...&download=1|0（安全预览或下载目录内的文件）
  *
  * 安全约束：
- * - 仅允许访问绝对路径或相对工作目录的真实存在文件夹；
- * - 任何 sub / file 子路径必须经 path.resolve 校验严格落于 rootDir 内部，杜绝 ../ 路径穿越；
- * - 单层目录最多返回 200 条目，防止超大 Cryo-EM 原始电影目录卡死前端。
+ * - 服务端必须配置 ALLOWED_LOCAL_ROOTS 白名单根目录（未配置时默认拒绝）；
+ * - GET 必须同时满足：路径落在服务端 ALLOWED_LOCAL_ROOTS 内 AND 落在当前项目已绑定 local-dir:// 交付物内；
+ * - 所有 rootDir / sub / file 均经 fs.realpath 校验，杜绝 ../ 与 symlink/junction 逃逸；
+ * - SVG 强制 attachment + CSP sandbox，禁止在同源上下文执行脚本。
  */
 import { NextResponse } from 'next/server'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { db } from '@/lib/db'
+import {
+  LocalDirPolicyError,
+  assertAllowedLocalDir,
+  isPathWithinRoot,
+  resolveInsideRealRoot,
+} from '@/lib/projects/local-dir'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,34 +49,27 @@ const MIME_MAP: Record<string, string> = {
   '.zip': 'application/zip',
 }
 
-function normalizeRoot(raw: string): string {
-  const cleaned = raw.trim().replace(/^local-dir:\/\//i, '').replace(/^["']|["']$/g, '')
-  if (!cleaned) throw new Error('请填写本地文件夹路径')
-  return path.resolve(cleaned)
-}
+const SAFE_INLINE_EXTS = new Set([
+  '.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif',
+  '.txt', '.log', '.md', '.csv', '.json', '.star', '.pdb', '.cif',
+])
 
-function resolveInsideRoot(rootDir: string, rel: string): string {
-  const safeRel = rel.replace(/^[/\\]+/, '')
-  const target = path.resolve(rootDir, safeRel)
-  const relBack = path.relative(rootDir, target)
-  if (relBack.startsWith('..') || path.isAbsolute(relBack)) {
-    throw new Error('非法路径：禁止访问绑定文件夹以外的目录')
-  }
-  return target
-}
-
-export async function POST(req: Request) {
+export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const body = await req.json() as { path?: string }
-    const rootDir = normalizeRoot(body.path || '')
-    const stat = await fs.stat(rootDir).catch(() => null)
-    if (!stat) {
-      return NextResponse.json({ ok: false, error: `路径不存在或无权访问：${rootDir}` }, { status: 400 })
+    const { id } = await ctx.params
+    const project = await db.project.findUnique({ where: { id }, select: { id: true } })
+    if (!project) {
+      return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
     }
-    if (!stat.isDirectory()) {
-      return NextResponse.json({ ok: false, error: `该路径不是文件夹：${rootDir}` }, { status: 400 })
+
+    const body = await req.json().catch(() => ({})) as { path?: string }
+    const realRootDir = await assertAllowedLocalDir(body.path || '')
+    const stat = await fs.stat(realRootDir).catch(() => null)
+    if (!stat || !stat.isDirectory()) {
+      return NextResponse.json({ ok: false, error: `该路径不是文件夹：${realRootDir}` }, { status: 400 })
     }
-    const dirents = await fs.readdir(rootDir, { withFileTypes: true })
+
+    const dirents = await fs.readdir(realRootDir, { withFileTypes: true })
     let fileCount = 0
     let dirCount = 0
     for (const d of dirents) {
@@ -79,15 +79,16 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({
       ok: true,
-      resolvedPath: rootDir,
-      fileRef: `local-dir://${rootDir}`,
+      resolvedPath: realRootDir,
+      fileRef: `local-dir://${realRootDir}`,
       fileCount,
       dirCount,
     })
   } catch (e) {
+    const status = e instanceof LocalDirPolicyError ? e.status : 400
     return NextResponse.json(
       { ok: false, error: e instanceof Error ? e.message : '校验本地文件夹失败' },
-      { status: 400 },
+      { status },
     )
   }
 }
@@ -101,39 +102,39 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     const download = searchParams.get('download') === '1'
 
     const { id } = await ctx.params
-    const rootDir = normalizeRoot(rawRoot)
+    // 1) 服务端白名单根校验（fail-closed）+ realpath 归一化
+    const realRootDir = await assertAllowedLocalDir(rawRoot)
 
-    // 白名单校验：仅允许浏览当前项目在数据库中已绑定的 local-dir:// 目录
+    // 2) 项目交付物绑定交集校验：同时要求已绑定到当前项目
     const boundRows = await db.projectDeliverable.findMany({
       where: { projectId: id, fileRef: { startsWith: 'local-dir://' } },
       select: { fileRef: true },
     })
-    const allowedRoots = boundRows
-      .map(r => r.fileRef)
-      .filter((v): v is string => Boolean(v))
-      .map(v => {
-        try { return normalizeRoot(v) } catch { return '' }
-      })
-      .filter(Boolean)
-    const isAllowed = allowedRoots.some(allowed => {
-      const rel = path.relative(allowed, rootDir)
-      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
-    })
-    if (!isAllowed) {
+    const boundRealRoots: string[] = []
+    for (const row of boundRows) {
+      if (!row.fileRef) continue
+      try {
+        boundRealRoots.push(await assertAllowedLocalDir(row.fileRef))
+      } catch {
+        // 忽略已失效或不在服务端白名单内的旧交付物绑定
+      }
+    }
+    const isBoundToProject = boundRealRoots.some(allowed => isPathWithinRoot(allowed, realRootDir))
+    if (!isBoundToProject) {
       return NextResponse.json(
         { ok: false, error: '该本地目录尚未绑定到当前项目交付物，禁止访问' },
         { status: 403 },
       )
     }
 
-    const rootStat = await fs.stat(rootDir).catch(() => null)
+    const rootStat = await fs.stat(realRootDir).catch(() => null)
     if (!rootStat || !rootStat.isDirectory()) {
-      return NextResponse.json({ ok: false, error: `绑定的本地文件夹不可访问：${rootDir}` }, { status: 404 })
+      return NextResponse.json({ ok: false, error: `绑定的本地文件夹不可访问：${realRootDir}` }, { status: 404 })
     }
 
     // 单文件预览或下载模式
     if (fileRel) {
-      const targetFile = resolveInsideRoot(rootDir, fileRel)
+      const targetFile = await resolveInsideRealRoot(realRootDir, fileRel)
       const fStat = await fs.stat(targetFile).catch(() => null)
       if (!fStat || !fStat.isFile()) {
         return NextResponse.json({ ok: false, error: '文件不存在' }, { status: 404 })
@@ -147,20 +148,23 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       const data = await fs.readFile(targetFile)
       const ext = path.extname(targetFile).toLowerCase()
       const contentType = MIME_MAP[ext] || 'application/octet-stream'
-      const isInline = !download && ['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif', '.txt', '.log', '.md', '.csv', '.json', '.star', '.pdb', '.cif'].includes(ext)
+      // .svg 强制 attachment 且加 CSP sandbox，避免同源 XSS
+      const isInline = !download && SAFE_INLINE_EXTS.has(ext)
       const dispName = encodeURIComponent(path.basename(targetFile))
-      return new Response(data, {
-        status: 200,
-        headers: {
-          'Content-Type': contentType,
-          'Content-Disposition': `${isInline ? 'inline' : 'attachment'}; filename*=UTF-8''${dispName}`,
-          'Cache-Control': 'private, max-age=60',
-        },
-      })
+      const headers: Record<string, string> = {
+        'Content-Type': contentType,
+        'Content-Disposition': `${isInline ? 'inline' : 'attachment'}; filename*=UTF-8''${dispName}`,
+        'Cache-Control': 'private, max-age=60',
+        'X-Content-Type-Options': 'nosniff',
+      }
+      if (ext === '.svg') {
+        headers['Content-Security-Policy'] = "default-src 'none'; sandbox"
+      }
+      return new Response(data, { status: 200, headers })
     }
 
     // 目录列表浏览模式
-    const currentDir = sub ? resolveInsideRoot(rootDir, sub) : rootDir
+    const currentDir = sub ? await resolveInsideRealRoot(realRootDir, sub) : realRootDir
     const curStat = await fs.stat(currentDir).catch(() => null)
     if (!curStat || !curStat.isDirectory()) {
       return NextResponse.json({ ok: false, error: '子目录不存在' }, { status: 404 })
@@ -174,7 +178,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     const entries = await Promise.all(
       slice.map(async d => {
         const full = path.join(currentDir, d.name)
-        const relPath = path.relative(rootDir, full).replace(/\\/g, '/')
+        const relPath = path.relative(realRootDir, full).replace(/\\/g, '/')
         const st = await fs.stat(full).catch(() => null)
         return {
           name: d.name,
@@ -194,16 +198,17 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 
     return NextResponse.json({
       ok: true,
-      rootPath: rootDir,
-      currentSub: path.relative(rootDir, currentDir).replace(/\\/g, '/'),
+      rootPath: realRootDir,
+      currentSub: path.relative(realRootDir, currentDir).replace(/\\/g, '/'),
       totalCount: visible.length,
       truncated,
       entries,
     })
   } catch (e) {
+    const status = e instanceof LocalDirPolicyError ? e.status : 400
     return NextResponse.json(
       { ok: false, error: e instanceof Error ? e.message : '读取本地文件夹失败' },
-      { status: 400 },
+      { status },
     )
   }
 }

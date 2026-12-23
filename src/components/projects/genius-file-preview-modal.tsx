@@ -399,38 +399,38 @@ export function GeniusFilePreviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
-        className="flex h-[88vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
+        className="te-card flex h-[88vh] w-full max-w-6xl flex-col overflow-hidden shadow-2xl dark:bg-[#141720]"
         onClick={e => e.stopPropagation()}
       >
         {/* 顶栏 */}
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="te-tray flex items-center justify-between gap-3 border-b border-border/70 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
             {activeZipEntry && (
               <button
                 type="button"
                 onClick={() => setActiveZipEntry(null)}
-                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border px-2 text-[11px] hover:bg-accent"
+                className="te-btn-secondary inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11px]"
               >
                 <ArrowLeft className="size-3" />
                 返回 ZIP 列表
               </button>
             )}
             {isImage
-              ? <ImageIcon className="size-4 shrink-0 text-primary" />
+              ? <ImageIcon className="size-4 shrink-0 text-[#3b5bdb] dark:text-[#748ffc]" />
               : isPptx
                 ? <Presentation className="size-4 shrink-0 text-orange-500" />
                 : isZip
                   ? <FileArchive className="size-4 shrink-0 text-amber-600" />
                   : isMol3d
                     ? <Box className="size-4 shrink-0 text-sky-500" />
-                    : <FileText className="size-4 shrink-0 text-primary" />}
+                    : <FileText className="size-4 shrink-0 text-[#3b5bdb] dark:text-[#748ffc]" />}
             <div className="min-w-0">
               <div className="truncate text-xs font-semibold">{displayFileName}</div>
-              <div className="text-[10.5px] text-muted-foreground">
+              <div className="text-[10.5px] tabular-nums text-muted-foreground">
                 {ext.toUpperCase() || 'FILE'}
                 {activeZipEntry
                   ? ` · 来自 ${file.fileName} (${Math.max(1, Math.round(activeZipEntry.size / 1024))} KB)`
@@ -449,7 +449,7 @@ export function GeniusFilePreviewModal({
                 href={isPptx ? pptxPdfUrl : inlineUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-[11px] hover:bg-accent"
+                className="te-btn-secondary inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px]"
               >
                 <ExternalLink className="size-3" />
                 新窗口打开
@@ -458,7 +458,7 @@ export function GeniusFilePreviewModal({
             <a
               href={downloadUrl}
               download={displayFileName}
-              className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+              className="te-btn-primary inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-medium"
             >
               <Download className="size-3" />
               下载原文件
@@ -466,7 +466,7 @@ export function GeniusFilePreviewModal({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
             >
               <X className="size-4" />
             </button>
@@ -474,7 +474,7 @@ export function GeniusFilePreviewModal({
         </div>
 
         {/* 预览主体 */}
-        <div className="min-h-0 flex-1 overflow-auto bg-muted/20 p-3">
+        <div className="eval-scroll min-h-0 flex-1 overflow-auto bg-[#f6f7f9] p-3 dark:bg-[#0b0d12]">
           {isMol3d ? (
             <MolstarViewer fileUrl={inlineUrl} fileName={displayFileName} ext={ext} />
           ) : isImage ? (

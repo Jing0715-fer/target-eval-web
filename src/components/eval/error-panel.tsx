@@ -20,21 +20,23 @@ export function ErrorPanel({ job, submitting, onRetry, onReset, submitError }: E
   const logs = job?.logs ?? []
   const errorText = job?.error?.trim() || submitError?.trim() || ''
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-3">
-        <p className="lin-eyebrow text-red-600 dark:text-red-400">Evaluation Failed</p>
-        <h1 className="text-2xl leading-snug font-semibold tracking-[-0.02em] text-foreground sm:text-[28px]">
+    <div className="flex flex-col gap-5">
+      <header className="flex flex-col gap-1.5">
+        <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-rose-600 dark:text-rose-400">
+          Evaluation Failed
+        </p>
+        <h1 className="text-[22px] leading-snug font-semibold tracking-[-0.02em] text-[#111318] dark:text-[#f8f9fb]">
           评估失败
         </h1>
       </header>
 
       <Alert
         variant="destructive"
-        className="rounded-xl bg-card text-red-700 studio-card has-[>svg]:grid-cols-[calc(var(--spacing)*8)_1fr] [&>svg]:size-8 [&>svg]:translate-y-0 [&>svg]:rounded-xl [&>svg]:border [&>svg]:border-red-500/25 [&>svg]:bg-red-500/[0.07] [&>svg]:p-2 dark:bg-card dark:text-red-400 dark:[&>svg]:bg-red-500/[0.12] dark:[&>svg]:border-red-500/30"
+        className="rounded-xl border-0 bg-white text-rose-700 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(225,29,72,0.2)] has-[>svg]:grid-cols-[calc(var(--spacing)*8)_1fr] [&>svg]:size-8 [&>svg]:translate-y-0 [&>svg]:rounded-lg [&>svg]:bg-rose-500/[0.09] [&>svg]:p-2 dark:bg-[#151821] dark:text-rose-400 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(244,63,94,0.25)] dark:[&>svg]:bg-rose-500/15"
       >
         <CircleAlert />
-        <AlertTitle className="text-sm font-semibold">执行出错</AlertTitle>
-        <AlertDescription className="text-red-700/90 dark:text-red-400/90">
+        <AlertTitle className="text-[13px] font-semibold">执行出错</AlertTitle>
+        <AlertDescription className="text-rose-700/90 dark:text-rose-300/90">
           <p className="leading-relaxed">{errorText || '作业执行过程中发生未知错误'}</p>
           {job?.uniprotId && (
             <p className="mt-1 font-mono text-xs opacity-75">目标蛋白：{job.uniprotId}</p>
@@ -42,21 +44,25 @@ export function ErrorPanel({ job, submitting, onRetry, onReset, submitError }: E
         </AlertDescription>
       </Alert>
 
-      <div className="flex flex-wrap gap-2.5">
+      <div className="flex flex-wrap gap-2">
         <Button
           onClick={onRetry}
           disabled={submitting}
-          className="h-10 gap-2 rounded-lg bg-primary font-medium text-primary-foreground transition-all hover:-translate-y-px hover:bg-[#7a84dc] active:translate-y-0 dark:hover:bg-[#828fff]"
+          className="h-9 gap-2 rounded-lg bg-[#18181b] px-4 text-[12.5px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_3px_rgba(0,0,0,0.5)] dark:hover:bg-[#3b5bdb]"
         >
           {submitting ? (
-            <LoaderCircle className="size-4 animate-spin" />
+            <LoaderCircle className="size-3.5 animate-spin" />
           ) : (
-            <RotateCcw className="size-4" />
+            <RotateCcw className="size-3.5" />
           )}
           {submitting ? '正在重新提交…' : '重试评估'}
         </Button>
-        <Button variant="outline" onClick={onReset} className="h-10 gap-2 rounded-lg transition-all hover:border-primary/40 active:scale-[0.98]">
-          <Undo2 className="size-4" />
+        <Button
+          variant="outline"
+          onClick={onReset}
+          className="h-9 gap-2 rounded-lg border-0 bg-white px-4 text-[12.5px] font-medium text-[#374151] ring-1 ring-black/[0.08] transition hover:bg-[#f6f7fa] hover:text-[#111318] dark:bg-white/[0.04] dark:text-[#d5dae3] dark:ring-white/[0.09] dark:hover:bg-white/[0.08]"
+        >
+          <Undo2 className="size-3.5" />
           返回修改输入
         </Button>
       </div>

@@ -110,11 +110,10 @@ function MergedReportFrame({
   }, [loaded, syncHeight])
 
   return (
-    <div className="studio-card relative overflow-hidden rounded-xl border border-border bg-card">
-      <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
+    <div className="te-card relative overflow-hidden">
       {!loaded && (
-        <div className="absolute inset-0 z-10 flex min-h-72 flex-col items-center justify-center gap-3 bg-card">
-          <Loader2 className="size-6 animate-spin text-primary" aria-hidden />
+        <div className="absolute inset-0 z-10 flex min-h-72 flex-col items-center justify-center gap-3 bg-white dark:bg-[#151821]">
+          <Loader2 className="size-6 animate-spin text-[#3b5bdb] dark:text-[#748ffc]" aria-hidden />
           <p className="font-mono text-xs text-muted-foreground">正在加载完整合并报告（与下载 HTML 同一份）…</p>
         </div>
       )}
@@ -173,10 +172,10 @@ function relationTone(type: BatchReportInfo['relation']['relationType']): { chip
 function TargetGroupHeader({ t, right }: { t: MergedTargetLite; right?: string }) {
   return (
     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-      <span className="rounded-md border border-primary/30 bg-primary/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary">
+      <span className="te-badge-cobalt rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold">
         {t.uniprotId ?? '—'}
       </span>
-      <span className="text-sm font-semibold text-foreground">{t.proteinName}{t.nspLabel && <span className="ml-1 font-mono text-[0.8em] font-semibold text-primary">{t.nspLabel}</span>}</span>
+      <span className="text-sm font-semibold text-foreground">{t.proteinName}{t.nspLabel && <span className="ml-1 font-mono text-[0.8em] font-semibold text-[#3b5bdb] dark:text-[#748ffc]">{t.nspLabel}</span>}</span>
       {/* v2.16：序列靶点身份徽标（无 UniProt 归属 — 识别来源与一致性） */}
       {!t.uniprotId && t.targetIdentity && (
         <span
@@ -260,17 +259,16 @@ function TargetMiniReport({ t, index }: { t: MergedTargetLite; index: number }) 
     ...(t.construct ? [{ k: '客户构建', v: `${t.construct.providedLength} aa（与全长一致性 ${t.construct.identity}%${t.construct.start != null && t.construct.end != null ? `，区间 ${t.construct.start}-${t.construct.end}` : ''}）` }] : []),
   ]
   return (
-    <div className="studio-card relative overflow-hidden rounded-xl border border-border bg-card">
-      <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border/70 bg-muted/30 px-4 py-3">
-        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground font-mono text-[11px] font-bold text-background">{index + 1}</span>
-        <span className="text-sm font-semibold text-foreground">{t.proteinName}{t.nspLabel && <span className="ml-1 font-mono text-[0.8em] font-semibold text-primary">{t.nspLabel}</span>}</span>
+    <div className="te-card relative overflow-hidden">
+      <div className="te-tray flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-4 py-3">
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[#18181b] font-mono text-[11px] font-bold tabular-nums text-white dark:bg-[#4c6ef5]">{index + 1}</span>
+        <span className="text-sm font-semibold text-foreground">{t.proteinName}{t.nspLabel && <span className="ml-1 font-mono text-[0.8em] font-semibold text-[#3b5bdb] dark:text-[#748ffc]">{t.nspLabel}</span>}</span>
         {t.uniprotId ? (
           <a
             href={`https://www.uniprot.org/uniprotkb/${t.uniprotId}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-md border border-primary/30 bg-primary/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary hover:bg-primary/[0.12]"
+            className="te-badge-cobalt rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold transition-opacity hover:opacity-85"
           >
             {t.uniprotId}
           </a>
@@ -534,7 +532,7 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
         transition={{ duration: 0.35, ease: 'easeOut' }}
         className="flex flex-col gap-3"
       >
-        <p className="lin-eyebrow text-primary">
+        <p className="lin-eyebrow text-[#3b5bdb] dark:text-[#748ffc]">
           Merged Evaluation Report · 合并评估报告
         </p>
         <h1 className="text-2xl leading-snug font-semibold tracking-[-0.02em] text-foreground sm:text-[28px]">
@@ -542,8 +540,7 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
         </h1>
 
         {/* 关系判定卡 */}
-        <div className={cn('studio-card relative flex flex-col gap-2.5 overflow-hidden rounded-xl border px-4 py-3.5 sm:px-5', tone.border)}>
-          <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
+        <div className={cn('te-card relative flex flex-col gap-2.5 overflow-hidden px-4 py-3.5 sm:px-5', tone.border)}>
           <div className="flex flex-wrap items-center gap-2">
             <Link2 className={cn('size-4 shrink-0', tone.icon)} aria-hidden />
             <span className="text-sm font-semibold text-foreground">
@@ -607,37 +604,33 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
       >
         {regenerating ? (
           /* 需求B：重新生成进行中 — 分钟级 LLM 三段式重跑，期间下方仍展示上一版内容 */
-          <div className="studio-card relative flex flex-col gap-3 overflow-hidden rounded-xl border border-primary/30 bg-primary/[0.05] px-5 py-4 sm:flex-row sm:items-center">
-            <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
+          <div className="te-card relative flex flex-col gap-3 overflow-hidden px-5 py-4 sm:flex-row sm:items-center print:hidden">
             <div className="flex items-center gap-3">
-              <div className="pulse-ring flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <div className="pulse-ring flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#3b5bdb] text-white dark:bg-[#4c6ef5]">
                 <RefreshCw className="size-4.5 animate-spin" aria-hidden />
               </div>
               <div>
                 <div className="text-sm font-semibold text-foreground">正在重新生成合并报告…</div>
-                <div className="font-mono text-[11px] text-muted-foreground">
+                <div className="font-mono text-[11px] tabular-nums text-muted-foreground">
                   LLM 三段式重跑 · 已等待 {Math.floor(regenElapsed / 60)}:{String(regenElapsed % 60).padStart(2, '0')} · 完成前下方仍为上一版内容，生成后自动更新
                 </div>
               </div>
             </div>
-            <div className="font-mono text-[11px] text-muted-foreground/80 sm:ml-auto">
+            <div className="font-mono text-[11px] tabular-nums text-muted-foreground/80 sm:ml-auto">
               靶点数据不重跑（直接复用 {report.jobIds.length} 个既有作业）
             </div>
           </div>
         ) : (
         <div
           className={cn(
-            'studio-card relative flex flex-col gap-4 overflow-hidden rounded-xl border px-5 py-4 sm:flex-row sm:items-center',
-            llmOk
-              ? 'border-violet-500/30 bg-violet-500/[0.06]'
-              : 'border-amber-500/30 bg-amber-500/[0.06]'
+            'te-card relative flex flex-col gap-4 overflow-hidden px-5 py-4 sm:flex-row sm:items-center print:hidden',
+            !llmOk && 'ring-1 ring-amber-500/35'
           )}
         >
-          <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
           <div className="flex items-center gap-3">
             <div className={cn(
-              'flex size-9 shrink-0 items-center justify-center rounded-lg text-primary-foreground',
-              llmOk ? 'bg-violet-600 dark:bg-violet-700' : 'bg-amber-600 dark:bg-amber-700'
+              'flex size-9 shrink-0 items-center justify-center rounded-lg text-white shadow-xs',
+              llmOk ? 'bg-[#18181b] dark:bg-[#4c6ef5]' : 'bg-amber-600 dark:bg-amber-700'
             )}>
               {llmOk ? <Layers className="size-4.5" /> : <AlertTriangle className="size-4.5" />}
             </div>
@@ -645,7 +638,7 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
               <div className="text-sm font-semibold text-foreground">
                 {llmOk ? '合并评估报告已生成' : '合并报告（LLM 部分失败）'}
               </div>
-              <div className="font-mono text-[11px] text-muted-foreground">
+              <div className="font-mono text-[11px] tabular-nums text-muted-foreground">
                 完整 HTML 报告 · 在线展示与下载文件一致{md.length > 0 ? ` · ${md.length.toLocaleString()} 字分析` : ''} · 可独立分享
               </div>
             </div>
@@ -653,9 +646,9 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
           <div className="flex flex-wrap gap-2 sm:ml-auto">
             <Button
               onClick={openPreview}
-              className="btn-brand h-10 gap-2 rounded-lg px-4 font-medium text-primary-foreground"
+              className="te-btn-primary h-9 gap-2 rounded-lg px-4 text-xs font-medium"
             >
-              <Eye className="size-4" />
+              <Eye className="size-3.5" />
               大窗预览
             </Button>
             {/* v2.87/v2.88：下载报告菜单（HTML / PDF 双格式 — PDF 连续长页：全部靶点视图展开、整份报告一页装下不分页） */}
@@ -719,38 +712,37 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
           <div id="sec-attribution" className="lin-eyebrow text-muted-foreground">
             Sequence Attribution · 评估表序列归属（系统比对）
           </div>
-          <div className="studio-card relative overflow-hidden rounded-xl border border-border bg-card">
-            <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
-            <div className="overflow-x-auto">
+          <div className="te-card relative overflow-hidden">
+            <div className="eval-scroll overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-border bg-muted/60">
-                    <th className="px-3 py-2 text-left font-medium text-muted-foreground">#</th>
-                    <th className="px-3 py-2 text-left font-medium text-muted-foreground">序列</th>
-                    <th className="px-3 py-2 text-right font-medium text-muted-foreground">长度</th>
-                    <th className="px-3 py-2 text-left font-medium text-muted-foreground">最佳匹配</th>
-                    <th className="px-3 py-2 text-right font-medium text-muted-foreground">一致性</th>
-                    <th className="px-3 py-2 text-left font-medium text-muted-foreground">归属</th>
+                <thead className="te-table-head border-b border-black/[0.06] dark:border-white/[0.06]">
+                  <tr>
+                    <th className="eval-eyebrow px-3 py-2.5 text-left font-medium text-muted-foreground">#</th>
+                    <th className="eval-eyebrow px-3 py-2.5 text-left font-medium text-muted-foreground">序列</th>
+                    <th className="eval-eyebrow px-3 py-2.5 text-right font-medium text-muted-foreground">长度</th>
+                    <th className="eval-eyebrow px-3 py-2.5 text-left font-medium text-muted-foreground">最佳匹配</th>
+                    <th className="eval-eyebrow px-3 py-2.5 text-right font-medium text-muted-foreground">一致性</th>
+                    <th className="eval-eyebrow px-3 py-2.5 text-left font-medium text-muted-foreground">归属</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.05]">
                   {attribution.map((a, i) => {
                     const kindMeta = {
                       construct: { text: '客户构建 · 已并入评估', cls: 'border-teal-500/40 bg-teal-500/[0.07] text-teal-700 dark:text-teal-300' },
                       homolog: { text: '同源家族成员', cls: 'border-amber-500/40 bg-amber-500/[0.07] text-amber-700 dark:text-amber-300' },
-                      antibody: { text: '抗体 · 背景证据', cls: 'border-violet-500/40 bg-violet-500/[0.07] text-violet-700 dark:text-violet-300' },
+                      antibody: { text: '抗体 · 背景证据', cls: 'te-badge-cobalt' },
                       unmatched: { text: '未匹配', cls: 'border-border bg-muted text-muted-foreground' },
                     }[a.kind]
                     return (
-                      <tr key={a.index} className="border-b border-border/60 transition-colors last:border-0 hover:bg-muted/60" title={a.note}>
-                        <td className="px-3 py-2 font-mono text-muted-foreground/80">{i + 1}</td>
-                        <td className="max-w-56 truncate px-3 py-2 text-foreground/80" title={a.header}>
+                      <tr key={a.index} className="transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.025]" title={a.note}>
+                        <td className="px-3 py-2.5 font-mono tabular-nums text-muted-foreground/80">{i + 1}</td>
+                        <td className="max-w-56 truncate px-3 py-2.5 text-foreground/85" title={a.header}>
                           {a.header || '（未命名序列）'}
                         </td>
-                        <td className="px-3 py-2 text-right font-mono text-foreground/80">{a.length} aa</td>
-                        <td className="px-3 py-2 font-mono text-foreground/80">{a.uniprotId ?? '—'}</td>
-                        <td className="px-3 py-2 text-right font-mono text-foreground/80">{a.identity != null ? `${a.identity}%` : '—'}</td>
-                        <td className="px-3 py-2">
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-foreground/85">{a.length} aa</td>
+                        <td className="px-3 py-2.5 font-mono text-foreground/85">{a.uniprotId ?? '—'}</td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-foreground/85">{a.identity != null ? `${a.identity}%` : '—'}</td>
+                        <td className="px-3 py-2.5">
                           <span className={cn('inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium', kindMeta.cls)}>
                             {kindMeta.text}
                             {a.kind === 'construct' && a.start != null && a.end != null && (
@@ -789,8 +781,7 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
             </div>
           )
         })()}
-        <Card className="studio-card relative overflow-hidden rounded-xl border-border bg-card">
-          <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
+        <Card className="te-card relative overflow-hidden">
           <CardContent className="px-5 py-5 sm:px-7 sm:py-6">
             <div className="mb-4 flex items-center gap-2 text-muted-foreground/85">
               <BookOpenText className="size-3.5" aria-hidden />
@@ -860,9 +851,8 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
           transition={{ duration: 0.35, delay: 0.22, ease: 'easeOut' }}
           aria-labelledby="sec-merged-oligomer"
         >
-          <details className="group studio-card relative overflow-hidden rounded-xl border border-border bg-card">
-            <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
-            <summary className="flex cursor-pointer select-none flex-wrap items-center gap-x-2 gap-y-1.5 px-5 py-3.5 list-none transition-colors hover:bg-muted/50 [&::-webkit-details-marker]:hidden">
+          <details className="group te-card relative overflow-hidden">
+            <summary className="flex cursor-pointer select-none flex-wrap items-center gap-x-2 gap-y-1.5 px-5 py-3.5 list-none transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.025] [&::-webkit-details-marker]:hidden">
               <ChevronDown className="size-3.5 shrink-0 text-muted-foreground/80 transition-transform duration-200 group-open:rotate-180" aria-hidden />
               <span id="sec-merged-oligomer" className="lin-eyebrow text-muted-foreground">
                 Oligomeric State · 聚集形式判定（{oligoTargets.length} 个靶点 · 已计入各靶点评分）
@@ -895,7 +885,7 @@ export function MergedReportView({ report: reportProp, targetLabels, onNewEvalua
                     ? 'border-amber-500/40 bg-amber-500/[0.08] text-amber-700 dark:text-amber-400'
                     : 'border-border bg-muted text-foreground/70'
                 return (
-                  <div key={t.jobId} className="studio-card studio-card-hover flex flex-col gap-2.5 rounded-xl border border-border bg-card px-5 py-4">
+                  <div key={t.jobId} className="te-card-interactive flex flex-col gap-2.5 px-5 py-4">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <span className="text-sm font-semibold text-foreground">
                         {t.proteinName}{t.nspLabel && <span className="ml-1 font-mono text-[0.8em] font-semibold text-primary">{t.nspLabel}</span>}

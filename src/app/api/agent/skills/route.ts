@@ -1,9 +1,11 @@
 /**
  * GET /api/agent/skills   — 列出可用于动态技能沉淀的项目复盘记录及当前人机审核状态（置顶/屏蔽/修订文案）
- * PATCH /api/agent/skills — 更新单条复盘记录的审核状态（P4-4 复盘技能审核台）
+ * PATCH /api/agent/skills — 更新单条复盘记录的审核状态（P4-4 复盘技能审核台，仅管理员且须存在对应里程碑）
  */
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { db } from '@/lib/db'
+import { canDeleteProject, parseActorHeader, parseRoleHeader } from '@/lib/projects/role'
 import {
   listGovernedRetrospectiveRecords,
   saveSkillGovernanceOverride,
@@ -33,6 +35,14 @@ export async function GET() {
 
 export async function PATCH(req: Request) {
   try {
+    const role = parseRoleHeader(req)
+    if (!canDeleteProject(role)) {
+      return NextResponse.json(
+        { ok: false, error: '仅管理员角色可修改动态复盘技能审核状态，请切换至管理员角色后再试' },
+        { status: 403 },
+      )
+    }
+
     const raw = await req.json().catch(() => ({}))
     const parsed = PatchSkillGovernanceSchema.safeParse(raw)
     if (!parsed.success) {
@@ -42,11 +52,24 @@ export async function PATCH(req: Request) {
       )
     }
 
+    const milestone = await db.projectMilestone.findUnique({
+      where: { id: parsed.data.milestoneId },
+      select: { id: true },
+    })
+    if (!milestone) {
+      return NextResponse.json(
+        { ok: false, error: '目标实验里程碑不存在，无法写入复盘技能审核记录' },
+        { status: 404 },
+      )
+    }
+
+    const actor = parseActorHeader(req, '管理员')
     const override = await saveSkillGovernanceOverride({
       milestoneId: parsed.data.milestoneId,
       disabled: parsed.data.disabled,
       pinned: parsed.data.pinned,
       editedLesson: parsed.data.editedLesson,
+      updatedBy: actor,
     })
 
     return NextResponse.json({ ok: true, override })

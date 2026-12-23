@@ -124,6 +124,7 @@ const KB_DDL_STATEMENTS: string[] = [
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE INDEX IF NOT EXISTS "KbLiterature_year_idx" ON "KbLiterature"("year")`,
+  `CREATE INDEX IF NOT EXISTS "KbLiterature_pmcStatus_idx" ON "KbLiterature"("pmcStatus")`,
 
   `CREATE TABLE IF NOT EXISTS "KbTargetLiterature" (
     "targetId" TEXT NOT NULL,
@@ -176,6 +177,7 @@ const KB_DDL_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS "KbChunk_targetId_sourceType_idx" ON "KbChunk"("targetId", "sourceType")`,
   `CREATE INDEX IF NOT EXISTS "KbChunk_entityType_entityId_idx" ON "KbChunk"("entityType", "entityId")`,
   `CREATE INDEX IF NOT EXISTS "KbChunk_contentSha_idx" ON "KbChunk"("contentSha")`,
+  `CREATE INDEX IF NOT EXISTS "KbChunk_embeddingModel_idx" ON "KbChunk"("embeddingModel")`,
 
   `CREATE TABLE IF NOT EXISTS "Project" (
     "id" TEXT NOT NULL PRIMARY KEY,
@@ -273,6 +275,36 @@ const KB_DDL_STATEMENTS: string[] = [
     FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE
   )`,
   `CREATE INDEX IF NOT EXISTS "ProjectConstruct_projectId_createdAt_idx" ON "ProjectConstruct"("projectId", "createdAt")`,
+
+  `CREATE TABLE IF NOT EXISTS "KbChatSession" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "ownerKey" TEXT,
+    "title" TEXT NOT NULL,
+    "scopeKind" TEXT NOT NULL DEFAULT 'global',
+    "scopeId" TEXT,
+    "scopeLabel" TEXT,
+    "sourceScope" TEXT NOT NULL DEFAULT 'all',
+    "messageCount" INTEGER NOT NULL DEFAULT 0,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "KbChatSession_owner_updated_idx" ON "KbChatSession"("ownerKey", "updatedAt")`,
+  `CREATE INDEX IF NOT EXISTS "KbChatSession_scope_updated_idx" ON "KbChatSession"("scopeKind", "scopeId", "updatedAt")`,
+
+  `CREATE TABLE IF NOT EXISTS "KbChatMessage" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "sessionId" TEXT NOT NULL,
+    "role" TEXT NOT NULL,
+    "content" TEXT NOT NULL,
+    "citationsJson" TEXT,
+    "toolTraceJson" TEXT,
+    "engine" TEXT,
+    "durationMs" INTEGER,
+    "isError" INTEGER NOT NULL DEFAULT 0,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY ("sessionId") REFERENCES "KbChatSession"("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS "KbChatMessage_session_created_idx" ON "KbChatMessage"("sessionId", "createdAt")`,
 ]
 
 export function ensureKbSchema(): Promise<{ fts5: boolean }> {

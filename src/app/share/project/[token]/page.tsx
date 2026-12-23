@@ -133,71 +133,88 @@ export default function SharedProjectPortalPage({ params }: { params: Promise<{ 
   }
 
   return (
-    <div className="min-h-dvh bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur print:hidden dark:border-slate-800 dark:bg-slate-900/95">
+    <div className="min-h-dvh bg-[#fafafb] text-foreground dark:bg-[#0a0b0e] dark:text-[#f4f5f7] print:min-h-0 print:bg-white print:text-[#111318]">
+      <header className="sticky top-0 z-20 border-b border-black/[0.06] bg-white/90 backdrop-blur-md print:hidden dark:border-white/[0.07] dark:bg-[#0e1015]/90">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#6d74e0] via-[#5e6ad2] to-[#7a5ce4] text-xs font-bold text-white">
-              T
+            <span className="flex size-7 items-center justify-center rounded-lg bg-[#18181b] font-mono text-[11px] font-bold tracking-tight text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.14)] dark:bg-[#4c6ef5] dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.2)]">
+              TE
             </span>
             <div>
-              <div className="text-sm font-bold leading-tight">TargetEval · 客户项目进展门户</div>
-              <div className="text-[10.5px] text-slate-500">只读加密分享视图</div>
+              <div className="text-[13.5px] font-semibold leading-tight tracking-tight text-foreground">
+                TargetEval · 客户项目进展门户
+              </div>
+              <div className="text-[10.5px] text-muted-foreground">只读加密分享视图</div>
             </div>
           </div>
           {project && (
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(16,24,40,0.05),0_0_0_1px_rgba(16,24,40,0.09)] transition hover:bg-[#f8f9fb] dark:bg-[#151821] dark:text-[#e4e7ec] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.45),0_0_0_1px_rgba(255,255,255,0.09)] dark:hover:bg-[#1a1e29]"
             >
-              <Printer className="size-3.5" />
+              <Printer className="size-3.5 text-muted-foreground" />
               打印 / 存为 PDF
             </button>
           )}
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 print:max-w-none print:px-0 print:py-0">
+        {project && (
+          <div className="mb-4 hidden items-end justify-between border-b border-[#d8dce3] pb-3 print:flex">
+            <div>
+              <div className="font-mono text-[9.5px] font-semibold tracking-[0.1em] text-[#3b5bdb] uppercase">
+                TargetEval · Client Progress Portal
+              </div>
+              <div className="mt-0.5 text-[16px] font-semibold tracking-tight text-[#111318]">
+                {project.code} · {project.name}
+              </div>
+            </div>
+            <div className="text-right font-mono text-[10px] tabular-nums text-[#6b7280]">
+              导出日期 {new Date().toISOString().slice(0, 10)}
+            </div>
+          </div>
+        )}
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-24 text-sm text-slate-500">
-            <LoaderCircle className="size-4 animate-spin text-indigo-600" />
+          <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
+            <LoaderCircle className="size-4 animate-spin text-[#3b5bdb] dark:text-[#748ffc]" />
             正在加载项目进展…
           </div>
         ) : requiresPasscode ? (
-          <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="mx-auto max-w-md rounded-xl border-0 bg-white p-6 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_4px_12px_-2px_rgba(16,24,40,0.05),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_4px_16px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.08)]">
             <div className="mb-4 flex items-center gap-2.5">
-              <div className="flex size-9 items-center justify-center rounded-xl bg-indigo-500/10 text-indigo-600">
+              <div className="flex size-9 items-center justify-center rounded-lg bg-[#3b5bdb]/[0.08] text-[#3b5bdb] ring-1 ring-[#3b5bdb]/15 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:ring-[#5c7cfa]/25">
                 <Lock className="size-4" />
               </div>
               <div>
-                <h1 className="text-sm font-semibold">需要访问码以查看项目进展</h1>
+                <h1 className="text-sm font-semibold text-foreground">需要访问码以查看项目进展</h1>
                 {meta && (
-                  <p className="text-xs text-slate-500">{meta.code} · {meta.name}</p>
+                  <p className="font-mono text-xs text-muted-foreground">{meta.code} · {meta.name}</p>
                 )}
               </div>
             </div>
             {error && (
-              <div className="mb-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+              <div className="mb-3 rounded-lg border border-rose-500/25 bg-rose-500/[0.07] px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
                 {error}
               </div>
             )}
             <form onSubmit={e => void handleUnlock(e)} className="space-y-3">
               <div className="relative">
-                <KeyRound className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-slate-400" />
+                <KeyRound className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
                 <input
                   type="password"
                   value={passcode}
                   onChange={e => setPasscode(e.target.value)}
                   placeholder="请输入项目经理提供的访问码"
                   autoFocus
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white pr-3 pl-9 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950"
+                  className="h-9 w-full rounded-lg border border-border bg-background pr-3 pl-9 text-xs outline-none transition focus:border-[#3b5bdb] focus:ring-2 focus:ring-[#3b5bdb]/15 dark:bg-[#0d0f15] dark:focus:border-[#5c7cfa] dark:focus:ring-[#5c7cfa]/20"
                 />
               </div>
               <button
                 type="submit"
                 disabled={verifying || !passcode.trim()}
-                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#18181b] text-xs font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] transition hover:bg-[#27272a] disabled:opacity-50 dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa] dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]"
               >
                 {verifying && <LoaderCircle className="size-3.5 animate-spin" />}
                 验证并查看进展
@@ -205,55 +222,60 @@ export default function SharedProjectPortalPage({ params }: { params: Promise<{ 
             </form>
           </div>
         ) : error || !project ? (
-          <div className="mx-auto max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm dark:border-rose-900/50 dark:bg-slate-900">
-            <p className="text-sm font-semibold text-rose-600">{error || '无法加载项目'}</p>
-            <p className="mt-1.5 text-xs text-slate-500">请核对分享链接是否完整，或联系项目经理重新生成。</p>
+          <div className="mx-auto max-w-md rounded-xl border-0 bg-white p-6 text-center shadow-[0_1px_2px_rgba(16,24,40,0.04),0_0_0_1px_rgba(244,63,94,0.22)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(244,63,94,0.3)]">
+            <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">{error || '无法加载项目'}</p>
+            <p className="mt-1.5 text-xs text-muted-foreground">请核对分享链接是否完整，或联系项目经理重新生成。</p>
           </div>
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-5">
             {/* 项目概览卡片 */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-wrap items-start justify-between gap-3">
+            <section className="rounded-xl border-0 bg-white p-6 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
+              <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-indigo-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-300">
+                    <span className="rounded-md bg-[#3b5bdb]/[0.08] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#3b5bdb] ring-1 ring-[#3b5bdb]/15 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:ring-[#5c7cfa]/25">
                       {project.code}
                     </span>
-                    <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                    <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-500/20 dark:text-emerald-300">
                       {project.stageLabel}
                     </span>
                     {project.methodGoal && (
-                      <span className="rounded border border-slate-200 px-2 py-0.5 font-mono text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                      <span className="rounded-md bg-[#f2f3f6] px-2 py-0.5 font-mono text-[11px] text-foreground/80 dark:bg-[#0d0f15] dark:text-[#c7ccd6] dark:ring-1 dark:ring-white/[0.06]">
                         {project.methodGoal}
                       </span>
                     )}
                   </div>
-                  <h1 className="mt-2 text-xl font-bold">{project.name}</h1>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                  <h1 className="mt-2.5 text-xl font-semibold tracking-tight text-foreground">{project.name}</h1>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                     {project.clientOrg && <span>合作单位：{project.clientOrg}</span>}
-                    {project.startDate && <span>立项日期：{project.startDate}</span>}
-                    {project.dueDate && <span>计划交付：{project.dueDate}</span>}
-                    <span>最近更新：{project.updatedAt.slice(0, 10)}</span>
+                    {project.startDate && <span className="font-mono tabular-nums">立项：{project.startDate}</span>}
+                    {project.dueDate && <span className="font-mono tabular-nums">计划交付：{project.dueDate}</span>}
+                    <span className="font-mono tabular-nums">更新：{project.updatedAt.slice(0, 10)}</span>
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-2xl font-bold text-indigo-600 tabular-nums">{project.progress}%</div>
-                  <div className="text-[11px] text-slate-500">总体阶段进度</div>
+                  <div className="font-mono text-2xl font-semibold tabular-nums text-[#3b5bdb] dark:text-[#748ffc]">
+                    {project.progress}%
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">总体阶段进度</div>
                 </div>
               </div>
 
-              <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-[#e6e8ec] dark:bg-white/[0.08]">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-500 transition-all"
+                  className="h-full rounded-full bg-gradient-to-r from-[#3b5bdb] to-[#4c6ef5] transition-all dark:from-[#5c7cfa] dark:to-[#748ffc]"
                   style={{ width: `${project.progress}%` }}
                 />
               </div>
 
               {project.targetIds.length > 0 && (
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="text-slate-500">关联靶点：</span>
+                <div className="mt-3.5 flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-muted-foreground">关联靶点：</span>
                   {project.targetIds.map(t => (
-                    <span key={t} className="rounded bg-indigo-500/10 px-2 py-0.5 font-mono text-indigo-700 dark:text-indigo-300">
+                    <span
+                      key={t}
+                      className="rounded-md bg-[#f2f3f6] px-2 py-0.5 font-mono text-[11px] font-medium text-foreground/85 dark:bg-[#0d0f15] dark:text-[#d0d5dd] dark:ring-1 dark:ring-white/[0.06]"
+                    >
                       {t}
                     </span>
                   ))}
@@ -261,7 +283,7 @@ export default function SharedProjectPortalPage({ params }: { params: Promise<{ 
               )}
 
               {project.summary && (
-                <p className="mt-3 rounded-xl bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                <p className="mt-3.5 rounded-lg bg-[#f8f9fb] p-3.5 text-xs leading-relaxed text-muted-foreground ring-1 ring-black/[0.045] dark:bg-[#0d0f15] dark:text-[#c7ccd6] dark:ring-white/[0.06]">
                   {project.summary}
                 </p>
               )}
@@ -269,33 +291,44 @@ export default function SharedProjectPortalPage({ params }: { params: Promise<{ 
 
             {/* 构建体矩阵 */}
             {project.constructs.length > 0 && (
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
-                  <FlaskConical className="size-4 text-indigo-600" />
-                  构建体设计与筛选进展（{project.constructs.length}）
-                </h2>
+              <section className="overflow-hidden rounded-xl border-0 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
+                <div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
+                  <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <FlaskConical className="size-4 text-[#3b5bdb] dark:text-[#748ffc]" />
+                    构建体设计与筛选进展
+                  </h2>
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                    {project.constructs.length} 个构建体
+                  </span>
+                </div>
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-left text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-800/50">
-                        <th className="px-3 py-2 font-medium">构建体</th>
-                        <th className="px-3 py-2 font-medium">区间 / 突变</th>
-                        <th className="px-3 py-2 font-medium">载体 / 标签</th>
-                        <th className="px-3 py-2 font-medium">表达宿主</th>
-                        <th className="px-3 py-2 font-medium">表达 / 可溶性</th>
-                        <th className="px-3 py-2 font-medium">状态</th>
+                      <tr className="border-b border-border/70 bg-[#f8f9fb] text-[11px] text-muted-foreground dark:bg-[#0d0f15]">
+                        <th className="px-4 py-2.5 font-medium">构建体</th>
+                        <th className="px-4 py-2.5 font-medium">区间 / 突变</th>
+                        <th className="px-4 py-2.5 font-medium">载体 / 标签</th>
+                        <th className="px-4 py-2.5 font-medium">表达宿主</th>
+                        <th className="px-4 py-2.5 font-medium">表达 / 可溶性</th>
+                        <th className="px-4 py-2.5 font-medium">状态</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <tbody className="divide-y divide-border/60">
                       {project.constructs.map(c => (
-                        <tr key={c.id}>
-                          <td className="px-3 py-2 font-semibold">{c.name}</td>
-                          <td className="px-3 py-2 font-mono">{[c.range, c.mutation].filter(Boolean).join(' / ') || '—'}</td>
-                          <td className="px-3 py-2">{[c.vector, c.tag].filter(Boolean).join(' / ') || '—'}</td>
-                          <td className="px-3 py-2">{c.host || '—'}</td>
-                          <td className="px-3 py-2">{[c.expressionLevel, c.solubility].filter(Boolean).join(' / ') || '—'}</td>
-                          <td className="px-3 py-2">
-                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium dark:bg-slate-800">
+                        <tr key={c.id} className="transition-colors hover:bg-muted/25">
+                          <td className="px-4 py-2.5 font-semibold text-foreground">{c.name}</td>
+                          <td className="px-4 py-2.5 font-mono text-[11.5px] text-foreground/85">
+                            {[c.range, c.mutation].filter(Boolean).join(' / ') || '—'}
+                          </td>
+                          <td className="px-4 py-2.5 text-foreground/85">
+                            {[c.vector, c.tag].filter(Boolean).join(' / ') || '—'}
+                          </td>
+                          <td className="px-4 py-2.5 text-foreground/85">{c.host || '—'}</td>
+                          <td className="px-4 py-2.5 text-foreground/85">
+                            {[c.expressionLevel, c.solubility].filter(Boolean).join(' / ') || '—'}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <span className="rounded-md bg-[#f2f3f6] px-2 py-0.5 text-[11px] font-medium text-foreground/85 dark:bg-[#0d0f15] dark:text-[#d0d5dd] dark:ring-1 dark:ring-white/[0.06]">
                               {CONSTRUCT_STATUS_MAP[c.status] ?? c.status}
                             </span>
                           </td>
@@ -309,12 +342,17 @@ export default function SharedProjectPortalPage({ params }: { params: Promise<{ 
 
             {/* 关键实验进展 */}
             {project.milestones.length > 0 && (
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
-                  <CheckCircle2 className="size-4 text-emerald-600" />
-                  阶段实验进展与核心参数（{project.milestones.length}）
-                </h2>
-                <div className="space-y-3">
+              <section className="rounded-xl border-0 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
+                <div className="mb-3.5 flex items-center justify-between">
+                  <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
+                    阶段实验进展与核心参数
+                  </h2>
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                    {project.milestones.length} 条记录
+                  </span>
+                </div>
+                <div className="space-y-2.5">
                   {project.milestones.map(m => {
                     const paramList = [
                       m.params.constructRange ? `构建: ${m.params.constructRange}` : '',
@@ -326,30 +364,38 @@ export default function SharedProjectPortalPage({ params }: { params: Promise<{ 
                       m.params.resolutionA ? `分辨率: ${m.params.resolutionA} Å` : '',
                     ].filter(Boolean)
                     return (
-                      <div key={m.id} className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 dark:border-slate-800 dark:bg-slate-800/30">
+                      <div
+                        key={m.id}
+                        className="rounded-lg bg-[#f8f9fb] p-3.5 ring-1 ring-black/[0.045] dark:bg-[#0d0f15] dark:ring-white/[0.06]"
+                      >
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-indigo-700 dark:text-indigo-300">
+                          <span className="rounded-md bg-[#3b5bdb]/[0.08] px-1.5 py-0.5 text-[10.5px] font-medium text-[#3b5bdb] dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff]">
                             {STAGE_MAP[m.stage]?.label ?? m.stage}
                           </span>
-                          <span className="text-xs font-semibold">{m.title}</span>
-                          <span className="rounded bg-white px-1.5 py-0.5 text-[10.5px] text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+                          <span className="text-xs font-semibold text-foreground">{m.title}</span>
+                          <span className="rounded-md bg-white px-1.5 py-0.5 text-[10.5px] text-muted-foreground ring-1 ring-black/[0.05] dark:bg-[#151821] dark:ring-white/[0.07]">
                             {MSTATUS_LABEL[m.status] ?? m.status}
                           </span>
                           {m.recordedAt && (
-                            <span className="ml-auto font-mono text-[11px] text-slate-400">{m.recordedAt}</span>
+                            <span className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground">
+                              {m.recordedAt}
+                            </span>
                           )}
                         </div>
                         {paramList.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          <div className="mt-2 flex flex-wrap gap-1.5">
                             {paramList.map(p => (
-                              <span key={p} className="rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10.5px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                              <span
+                                key={p}
+                                className="rounded-md bg-white px-2 py-0.5 font-mono text-[10.5px] text-foreground/80 ring-1 ring-black/[0.055] dark:bg-[#151821] dark:text-[#d0d5dd] dark:ring-white/[0.08]"
+                              >
                                 {p}
                               </span>
                             ))}
                           </div>
                         )}
                         {m.notes && (
-                          <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                          <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-muted-foreground">
                             {m.notes}
                           </p>
                         )}
@@ -362,27 +408,34 @@ export default function SharedProjectPortalPage({ params }: { params: Promise<{ 
 
             {/* 交付物验收清单 */}
             {project.deliverables.length > 0 && (
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
-                  <ShieldCheck className="size-4 text-indigo-600" />
-                  交付物清单与验收状态（{project.deliverables.length}）
-                </h2>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              <section className="rounded-xl border-0 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <ShieldCheck className="size-4 text-[#3b5bdb] dark:text-[#748ffc]" />
+                    交付物清单与验收状态
+                  </h2>
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                    {project.deliverables.length} 项交付物
+                  </span>
+                </div>
+                <div className="divide-y divide-border/60">
                   {project.deliverables.map(d => (
-                    <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
+                    <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs first:pt-1 last:pb-0">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          <span className="rounded-md bg-[#f2f3f6] px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground dark:bg-[#0d0f15] dark:ring-1 dark:ring-white/[0.06]">
                             {KIND_LABEL[d.kind] ?? d.kind}
                           </span>
-                          <span className="font-semibold">{d.title}</span>
-                          {d.version && <span className="font-mono text-[10.5px] text-slate-400">{d.version}</span>}
+                          <span className="font-semibold text-foreground">{d.title}</span>
+                          {d.version && <span className="font-mono text-[10.5px] text-muted-foreground">{d.version}</span>}
                         </div>
-                        {d.notes && <p className="mt-0.5 text-[11.5px] text-slate-500">{d.notes}</p>}
+                        {d.notes && <p className="mt-0.5 text-[11.5px] text-muted-foreground">{d.notes}</p>}
                       </div>
                       <div className="flex items-center gap-2">
-                        {d.deliveredAt && <span className="font-mono text-[11px] text-slate-400">{d.deliveredAt}</span>}
-                        <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        {d.deliveredAt && (
+                          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{d.deliveredAt}</span>
+                        )}
+                        <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-500/20 dark:text-emerald-300">
                           {DSTATUS_LABEL[d.status] ?? d.status}
                         </span>
                         {d.externalUrl && (
@@ -390,7 +443,7 @@ export default function SharedProjectPortalPage({ params }: { params: Promise<{ 
                             href={d.externalUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
+                            className="inline-flex items-center gap-1 rounded-md bg-[#3b5bdb]/[0.08] px-2 py-0.5 text-[11px] font-medium text-[#3b5bdb] ring-1 ring-[#3b5bdb]/20 transition hover:bg-[#3b5bdb]/15 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:ring-[#5c7cfa]/30 dark:hover:bg-[#5c7cfa]/25"
                           >
                             查看
                             <ExternalLink className="size-3" />

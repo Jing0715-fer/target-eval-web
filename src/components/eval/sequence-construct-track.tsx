@@ -57,14 +57,17 @@ export function SequenceConstructTrack({ tracks, constructs }: SequenceConstruct
   const glycos = tracks.features.filter(f => f.type === 'glyco')
 
   return (
-    <div className="space-y-2 rounded-md border border-border/80 bg-background/90 p-3">
+    <div className="space-y-2.5 rounded-xl border border-black/[0.07] bg-[#f8f9fb] p-3.5 dark:border-white/[0.07] dark:bg-[#0d0f15]">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <span className="font-semibold text-foreground">
-          1D 序列域与候选构建体边界对齐（全长 {seqLen} aa）
+        <span className="font-semibold tracking-tight text-foreground">
+          1D 序列域与候选构建体边界对齐
+          <span className="ml-1.5 font-mono text-[10.5px] font-normal tabular-nums text-muted-foreground">
+            全长 {seqLen} aa
+          </span>
         </span>
         <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-muted-foreground">
           {tracks.afGlobalPlddt != null && (
-            <span className="rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-sky-700 dark:text-sky-300">
+            <span className="rounded-md border border-[#3b5bdb]/25 bg-[#3b5bdb]/[0.07] px-1.5 py-0.5 tabular-nums text-[#3b5bdb] dark:border-[#748ffc]/30 dark:bg-[#4c6ef5]/[0.14] dark:text-[#91a7ff]">
               {tracks.afModelId ?? 'AlphaFold'} pLDDT {tracks.afGlobalPlddt.toFixed(1)}
               {tracks.afFracVeryHigh != null ? ` · ≥90占 ${Math.round(tracks.afFracVeryHigh * 100)}%` : ''}
             </span>
@@ -90,7 +93,7 @@ export function SequenceConstructTrack({ tracks, constructs }: SequenceConstruct
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto rounded-lg border border-black/[0.05] bg-white px-2.5 py-2 dark:border-white/[0.05] dark:bg-[#151821]">
         <svg
           viewBox={`0 0 ${width} ${totalH}`}
           className="h-auto w-full min-w-[620px] select-none"

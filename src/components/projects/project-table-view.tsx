@@ -42,32 +42,32 @@ export function ProjectTableView({
 }) {
   const allSelected = batchMode && projects.length > 0 && projects.every(p => selectedIds?.has(p.id))
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card">
+    <div className="overflow-hidden rounded-xl bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[0_1px_3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] dark:ring-1 dark:ring-white/[0.08]">
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
+          <thead className="border-b border-black/[0.06] bg-[#f8f9fb] text-[11px] text-[#71717a] dark:border-white/[0.065] dark:bg-[#11131a] dark:text-zinc-400">
             <tr>
               {batchMode && (
-                <th className="w-9 px-2.5 py-2.5 text-center">
+                <th className="w-9 px-3 py-2.5 text-center">
                   <input
                     type="checkbox"
                     aria-label="全选当前列表项目"
                     checked={allSelected}
                     onChange={() => onToggleSelectAll?.()}
-                    className="size-3.5 cursor-pointer rounded border-border accent-rose-600"
+                    className="size-3.5 cursor-pointer rounded border-zinc-300 accent-[#3b5bdb] dark:border-zinc-600"
                   />
                 </th>
               )}
-              <th className="px-3 py-2.5 font-medium">编号 / 项目名称</th>
-              <th className="px-3 py-2.5 font-medium">客户单位 / 联系人</th>
-              <th className="px-3 py-2.5 font-medium">样品 / 靶点</th>
-              <th className="px-3 py-2.5 font-medium">阶段与进度</th>
-              <th className="px-3 py-2.5 font-medium">负责人</th>
-              <th className="px-3 py-2.5 font-medium">风险预警</th>
-              <th className="px-3 py-2.5 font-medium">最新进展</th>
+              <th className="px-4 py-2.5 font-medium">编号 / 项目名称</th>
+              <th className="px-3.5 py-2.5 font-medium">客户单位 / 联系人</th>
+              <th className="px-3.5 py-2.5 font-medium">样品 / 靶点</th>
+              <th className="px-3.5 py-2.5 font-medium">阶段与进度</th>
+              <th className="px-3.5 py-2.5 font-medium">负责人</th>
+              <th className="px-3.5 py-2.5 font-medium">风险预警</th>
+              <th className="px-4 py-2.5 font-medium">最新进展</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border/70">
+          <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.055]">
             {projects.map(p => {
               const stageMeta = STAGE_MAP[p.stage]
               const pct = stageMeta?.progress ?? 0
@@ -75,18 +75,20 @@ export function ProjectTableView({
               const meta = formatProjectDisplayMeta(p, 3)
 
               const checked = Boolean(batchMode && selectedIds?.has(p.id))
+              const ownerInitial = meta.hasOwner ? meta.ownerLabel.trim().slice(0, 1) : ''
+              const hasHighRisk = risks.some(r => r.severity === 'high')
               return (
                 <tr
                   key={p.id}
                   onClick={() => (batchMode ? onToggleSelect?.(p.id) : onSelect(p.id))}
                   className={cn(
-                    'cursor-pointer transition-colors hover:bg-accent/40',
-                    checked && 'bg-rose-500/[0.06]',
+                    'group cursor-pointer transition-colors hover:bg-[#fafafa] dark:hover:bg-white/[0.03]',
+                    checked && 'bg-[#eef2ff]/60 dark:bg-[#5c7cfa]/10',
                   )}
                 >
                   {batchMode && (
                     <td
-                      className="w-9 px-2.5 py-2.5 text-center align-top"
+                      className="w-9 px-3 py-3 text-center align-top"
                       onClick={e => e.stopPropagation()}
                     >
                       <input
@@ -94,84 +96,107 @@ export function ProjectTableView({
                         aria-label={`选择项目 ${meta.displayName}`}
                         checked={checked}
                         onChange={() => onToggleSelect?.(p.id)}
-                        className="mt-0.5 size-3.5 cursor-pointer rounded border-border accent-rose-600"
+                        className="mt-0.5 size-3.5 cursor-pointer rounded border-zinc-300 accent-[#3b5bdb] dark:border-zinc-600"
                       />
                     </td>
                   )}
-                  <td className="max-w-[240px] px-3 py-2.5 align-top">
+                  <td className="max-w-[260px] px-4 py-3 align-top">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[10.5px] font-semibold text-primary">
+                      <span className="font-mono text-[11px] font-medium tracking-[-0.01em] text-[#71717a] transition-colors group-hover:text-[#09090b] dark:text-zinc-400 dark:group-hover:text-zinc-200">
                         {meta.displayCode}
                       </span>
                       {p.geniusServiceId && (
-                        <span className="rounded bg-emerald-500/15 px-1 py-0.2 text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300">
-                          Genius
+                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50/70 px-1.5 py-0.2 font-mono text-[9.5px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/15 dark:bg-emerald-500/12 dark:text-emerald-300 dark:ring-emerald-400/20">
+                          <span className="size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                          G
                         </span>
                       )}
                       {(p.unreadChanges ?? 0) > 0 && (
-                        <span className="rounded-full bg-rose-500 px-1.5 py-0.2 text-[9.5px] font-semibold text-white">
+                        <span className="rounded-full bg-rose-50 px-1.5 py-0.2 font-mono text-[9.5px] font-semibold text-rose-600 ring-1 ring-inset ring-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-400/25">
                           +{p.unreadChanges}
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 truncate font-medium text-foreground" title={meta.displayName}>
+                    <div
+                      className="mt-1 truncate text-[13px] font-semibold tracking-[-0.015em] text-[#09090b] transition-colors group-hover:text-[#3b5bdb] dark:text-zinc-100 dark:group-hover:text-[#91a7ff]"
+                      title={meta.displayName}
+                    >
                       {meta.displayName}
                     </div>
                   </td>
 
-                  <td className="max-w-[180px] px-3 py-2.5 align-top text-[11px]">
-                    <div className={cn('truncate font-medium', !meta.hasOrg && 'font-normal text-muted-foreground/60')}>
+                  <td className="max-w-[190px] px-3.5 py-3 align-top text-[11.5px]">
+                    <div className={cn('truncate font-medium text-[#3f3f46] dark:text-zinc-200', !meta.hasOrg && 'font-normal text-[#a1a1aa] dark:text-zinc-500')}>
                       {meta.orgLabel}
                     </div>
                     {meta.contactLabel && (
-                      <div className="truncate text-muted-foreground">{meta.contactLabel}</div>
+                      <div className="mt-0.5 truncate text-[11px] text-[#71717a] dark:text-zinc-400">{meta.contactLabel}</div>
                     )}
                   </td>
 
-                  <td className="max-w-[200px] px-3 py-2.5 align-top">
+                  <td className="max-w-[210px] px-3.5 py-3 align-top">
                     {meta.pills.length > 0 ? (
                       <div className="flex flex-wrap gap-1">
                         {meta.pills.map(tag => (
                           <span
                             key={tag}
-                            className="rounded border border-primary/25 bg-primary/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary"
+                            className="rounded-md bg-[#f4f5f7] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#27272a] ring-1 ring-inset ring-black/[0.05] dark:bg-white/[0.055] dark:text-zinc-200 dark:ring-white/[0.09]"
                           >
                             {tag}
                           </span>
                         ))}
                       </div>
                     ) : (
-                      <span className="text-[11px] text-muted-foreground">—</span>
+                      <span className="text-[11px] text-[#a1a1aa] dark:text-zinc-600">—</span>
                     )}
                   </td>
 
-                  <td className="w-[140px] px-3 py-2.5 align-top">
+                  <td className="w-[160px] px-3.5 py-3 align-top">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-medium">{stageMeta?.label ?? p.stage}</span>
-                      <span className="font-mono text-[10px] text-muted-foreground">{pct}%</span>
+                      <span className="font-medium text-[#27272a] dark:text-zinc-200">{stageMeta?.label ?? p.stage}</span>
+                      <span className="font-mono text-[10.5px] tabular-nums text-[#71717a] dark:text-zinc-400">{pct}%</span>
                     </div>
-                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-primary/75" style={{ width: `${pct}%` }} />
+                    <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[#eceef2] dark:bg-white/[0.08]">
+                      <div
+                        className={cn(
+                          'h-full rounded-full transition-all',
+                          hasHighRisk
+                            ? 'bg-rose-500 dark:shadow-[0_0_8px_rgba(244,63,94,0.3)]'
+                            : pct >= 100
+                              ? 'bg-emerald-500 dark:bg-emerald-400'
+                              : 'bg-gradient-to-r from-[#3b5bdb] to-[#5c7cfa] dark:from-[#5c7cfa] dark:to-[#748ffc]',
+                        )}
+                        style={{ width: `${pct}%` }}
+                      />
                     </div>
                   </td>
 
-                  <td className={cn('whitespace-nowrap px-3 py-2.5 align-top text-[11px]', meta.hasOwner ? 'font-medium text-foreground/85' : 'text-muted-foreground/60')}>
-                    {meta.ownerLabel}
+                  <td className="whitespace-nowrap px-3.5 py-3 align-top text-[11.5px]">
+                    {meta.hasOwner ? (
+                      <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#3f3f46] dark:text-zinc-200">
+                        <span className="inline-flex size-5 items-center justify-center rounded-full bg-[#18181b]/[0.055] text-[9.5px] font-semibold text-[#27272a] ring-1 ring-black/[0.06] dark:bg-white/[0.08] dark:text-zinc-200 dark:ring-white/[0.12]">
+                          {ownerInitial}
+                        </span>
+                        {meta.ownerLabel}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-[#a1a1aa] dark:text-zinc-500">{meta.ownerLabel}</span>
+                    )}
                   </td>
 
-                  <td className="px-3 py-2.5 align-top">
+                  <td className="px-3.5 py-3 align-top">
                     {risks.length > 0 ? (
                       <div className="flex flex-wrap gap-1">
                         {risks.slice(0, 2).map((r, i) => (
                           <span
                             key={i}
                             className={cn(
-                              'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium',
+                              'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset',
                               r.severity === 'high'
-                                ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                                ? 'bg-rose-50 text-rose-600 ring-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-400/25'
                                 : r.severity === 'medium'
-                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                  : 'bg-muted text-muted-foreground',
+                                  ? 'bg-amber-50 text-amber-700 ring-amber-500/15 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25'
+                                  : 'bg-[#f4f5f7] text-[#52525b] ring-black/[0.05] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.08]',
                             )}
                           >
                             {r.severity === 'high' && <AlertTriangle className="size-2.5" />}
@@ -180,15 +205,18 @@ export function ProjectTableView({
                         ))}
                       </div>
                     ) : (
-                      <span className="text-[10.5px] text-emerald-600 dark:text-emerald-400">正常</span>
+                      <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50/70 px-2 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/15 dark:bg-emerald-500/12 dark:text-emerald-300 dark:ring-emerald-400/20">
+                        <span className="size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                        正常
+                      </span>
                     )}
                   </td>
 
-                  <td className="max-w-[200px] px-3 py-2.5 align-top text-[11px]">
-                    <div className="truncate text-foreground/85" title={p.latestActivitySummary || ''}>
+                  <td className="max-w-[220px] px-4 py-3 align-top text-[11px]">
+                    <div className="truncate text-[#3f3f46] dark:text-zinc-300" title={p.latestActivitySummary || ''}>
                       {p.latestActivitySummary || '—'}
                     </div>
-                    <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                    <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[#8e8e93] dark:text-zinc-500">
                       {p.updatedAt.slice(0, 10)}
                     </div>
                   </td>

@@ -8,7 +8,8 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { NextResponse } from 'next/server'
-import { getProjectDetail } from '@/lib/projects/service'
+import { getOwner } from '@/lib/eval/request-guard'
+import { getProjectDetail, isValidJobIdFormat } from '@/lib/projects/service'
 import { runWithLlmOverride, sanitizeLlmOverride } from '@/lib/eval/llm-provider'
 import type { ReportContext } from '@/lib/eval/report'
 import { listGovernedRetrospectiveRecords } from '@/lib/agent/skills/retrospective-skills'
@@ -41,7 +42,8 @@ export async function POST(
 ) {
   try {
     const { id } = await context.params
-    const project = await getProjectDetail(id)
+    const owner = getOwner(req)
+    const project = await getProjectDetail(id, owner)
     if (!project) {
       return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
     }
@@ -51,15 +53,21 @@ export async function POST(
     const symptomDescription =
       typeof body.symptomDescription === 'string' ? body.symptomDescription.trim().slice(0, 600) : undefined
 
-    // 尝试加载首个已完成关联评估作业的 llm-ctx.json（用于序列/结构域/pLDDT 硬护栏）
+    // 仅从当前请求属主有权访问的 linkedJobs 读取 llm-ctx.json，并严格校验作业 ID 格式防止路径穿越
     let reportCtx: ReportContext | null = null
-    const linkedJobIds = [
-      ...(project.linkedJobs?.filter(j => j.status === 'done').map(j => j.id) ?? []),
-      ...(project.jobIds ?? []),
-    ]
-    for (const jid of linkedJobIds) {
+    const ownedDoneIds = (project.linkedJobs ?? [])
+      .filter(j => j.status === 'done' && isValidJobIdFormat(j.id))
+      .map(j => j.id)
+    const ownedOtherIds = (project.linkedJobs ?? [])
+      .filter(j => j.status !== 'done' && isValidJobIdFormat(j.id))
+      .map(j => j.id)
+    const candidateIds = [...new Set([...ownedDoneIds, ...ownedOtherIds])]
+    const reportsRoot = path.resolve(process.cwd(), 'db', 'reports')
+    for (const jid of candidateIds) {
       try {
-        const ctxPath = path.join(process.cwd(), 'db', 'reports', jid, 'llm-ctx.json')
+        const ctxPath = path.resolve(reportsRoot, jid, 'llm-ctx.json')
+        const rel = path.relative(reportsRoot, ctxPath)
+        if (rel.startsWith('..') || path.isAbsolute(rel)) continue
         const parsed = JSON.parse(await fs.readFile(ctxPath, 'utf-8')) as { ctx?: ReportContext }
         if (parsed?.ctx) {
           reportCtx = parsed.ctx

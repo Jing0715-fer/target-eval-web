@@ -70,14 +70,14 @@ export function SlidingTabsList({
     <TabsList
       ref={listRef}
       className={cn(
-        'mode-segmented-control relative h-9 w-full justify-between gap-0 rounded-full p-[3px] sm:w-auto sm:justify-start',
+        'relative h-9 w-full justify-between gap-0 rounded-lg bg-[#f2f3f6] p-[3px] ring-1 ring-black/[0.05] sm:w-auto sm:justify-start dark:bg-[#0d0f15] dark:ring-white/[0.06]',
         className,
       )}
     >
       {/* 滑动指示 pill：绝对定位 + CSS 过渡 — 切换时从旧位置滑到新位置 */}
       <span
         aria-hidden
-        className="mode-segmented-pill absolute top-[3px] h-[calc(100%-6px)] rounded-full transition-[left,width,opacity] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]"
+        className="absolute top-[3px] h-[calc(100%-6px)] rounded-md bg-white shadow-[0_1px_2px_rgba(16,24,40,0.08),0_0_0_1px_rgba(16,24,40,0.04)] transition-[left,width,opacity] duration-250 ease-[cubic-bezier(0.4,0,0.2,1)] dark:bg-[#1a1e29] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.45)]"
         style={{
           left: pill.left,
           width: pill.width,
@@ -89,7 +89,7 @@ export function SlidingTabsList({
           key={value}
           value={value}
           className={cn(
-            'mode-segmented-tab relative z-10 h-7 flex-1 gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-muted-foreground shadow-none transition-colors duration-200 data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none sm:flex-none sm:px-3.5 [&_svg]:size-3.5',
+            'relative z-10 h-7 flex-1 gap-1.5 rounded-md px-2.5 text-[12px] font-medium text-[#646b7a] shadow-none transition-colors duration-200 hover:text-[#111318] data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-[#111318] data-[state=active]:shadow-none sm:flex-none sm:px-3 dark:text-[#868e9c] dark:hover:text-[#e5e7eb] dark:data-[state=active]:text-[#f8f9fb] [&_svg]:size-3.5',
             triggerClassName,
           )}
         >

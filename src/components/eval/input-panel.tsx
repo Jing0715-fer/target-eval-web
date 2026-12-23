@@ -133,23 +133,23 @@ function StepSection({
       <div className="flex gap-3 sm:gap-3.5">
         {/* 步骤轨道：连线（跨段连续，紧贴节点无断口）+ 编号节点 */}
         <div className="-mb-4 flex flex-col items-center" aria-hidden>
-          {no !== '01' && <span className="-mt-4 h-4 w-px bg-border" />}
+          {no !== '01' && <span className="-mt-4 h-4 w-px bg-black/[0.08] dark:bg-white/[0.08]" />}
           <span
             className={cn(
-              'flex size-5.5 shrink-0 items-center justify-center rounded-full border font-mono text-[9.5px] font-semibold tabular-nums transition-all duration-300',
+              'flex size-5.5 shrink-0 items-center justify-center rounded-full border font-mono text-[9.5px] font-semibold tabular-nums transition-all duration-200',
               tone === 'done'
-                ? 'border-transparent bg-gradient-to-br from-[#6d74e0] to-[#7a5ce4] text-white shadow-[0_0_0_3px_rgb(94_106_210/0.15),0_2px_8px_-2px_rgb(94_106_210/0.45)]'
+                ? 'border-transparent bg-[#3b5bdb] text-white shadow-[0_1px_2px_rgba(59,91,219,0.28)] dark:bg-[#5c7cfa] dark:shadow-[0_1px_3px_rgba(0,0,0,0.5)]'
                 : tone === 'optional'
-                  ? 'border-dashed border-border bg-background text-muted-foreground/85'
-                  : 'border-border bg-background text-muted-foreground',
+                  ? 'border-dashed border-black/[0.14] bg-white text-[#8b92a2] dark:border-white/[0.14] dark:bg-[#151821] dark:text-[#767f8f]'
+                  : 'border-black/[0.12] bg-white text-[#646b7a] dark:border-white/[0.12] dark:bg-[#151821] dark:text-[#868e9c]',
             )}
           >
             {no}
           </span>
           {last ? (
-            <span className="w-px flex-1 bg-gradient-to-b from-border to-transparent" />
+            <span className="w-px flex-1 bg-gradient-to-b from-black/[0.08] to-transparent dark:from-white/[0.08]" />
           ) : (
-            <span className="w-px flex-1 bg-border" />
+            <span className="w-px flex-1 bg-black/[0.08] dark:bg-white/[0.08]" />
           )}
         </div>
 
@@ -677,13 +677,13 @@ export function InputPanel({ submitting, submitError, onStart, onClearSubmitErro
             : '开始评估'
 
   return (
-    <div className="studio-card relative flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
-      {/* 顶部品牌渐变发丝线 — 与全站卡片呼应 */}
-      <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-px bg-gradient-to-r from-transparent via-primary/25 to-transparent" />
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-xl bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
       <Tabs value={mode} onValueChange={(v) => setMode(v as TabMode)} className="flex min-h-0 flex-1 flex-col gap-0">
-        {/* 卡头工具条：输入方式切换（v2.86 Claude 式滑动胶囊分段控件 — pill 随选中项滑动；移动端占满整行） */}
-        <div className="flex shrink-0 items-center gap-x-3 gap-y-2 border-b border-border bg-secondary/40 px-4 py-2.5 sm:px-5">
-          <span className="lin-eyebrow hidden text-muted-foreground/80 sm:inline">Input · 输入方式</span>
+        {/* 卡头工具条：输入方式切换 */}
+        <div className="flex shrink-0 items-center gap-x-3 gap-y-2 border-b border-black/[0.06] bg-[#f8f9fb]/80 px-4 py-2.5 sm:px-5 dark:border-white/[0.07] dark:bg-[#11131a]">
+          <span className="hidden font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#7b8394] sm:inline dark:text-[#868e9c]">
+            Input · 输入方式
+          </span>
           <SlidingTabsList
             className="sm:ml-auto"
             items={[
@@ -1262,7 +1262,7 @@ export function InputPanel({ submitting, submitError, onStart, onClearSubmitErro
         </div>
 
         {/* ── 提交条（卡底固定）────────────────────────────────── */}
-        <div className="shrink-0 border-t border-border bg-secondary/40 px-4 py-3 sm:px-5">
+        <div className="shrink-0 border-t border-black/[0.06] bg-[#f8f9fb]/80 px-4 py-3 sm:px-5 dark:border-white/[0.07] dark:bg-[#11131a]">
           {submitError && (
             <Alert variant="destructive" className="mb-2.5 rounded-lg py-2.5">
               <CircleAlert />
@@ -1280,24 +1280,19 @@ export function InputPanel({ submitting, submitError, onStart, onClearSubmitErro
               size="lg"
               disabled={!inputReady || submitting}
               onClick={handleStart}
-              className="btn-brand group relative h-11 flex-1 overflow-hidden rounded-lg text-[13.5px] font-semibold tracking-[-0.01em] text-primary-foreground disabled:opacity-50 disabled:shadow-none"
+              className="group relative h-10 flex-1 overflow-hidden rounded-lg bg-[#18181b] text-[13px] font-medium tracking-[-0.01em] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#27272a] disabled:opacity-45 disabled:shadow-none dark:bg-[#4c6ef5] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_3px_rgba(0,0,0,0.5)] dark:hover:bg-[#3b5bdb]"
             >
-              {/* 悬浮时扫过的高光 — 高级感微动效 */}
-              <span
-                aria-hidden
-                className="pointer-events-none absolute inset-y-0 left-0 w-1/4 -translate-x-full bg-gradient-to-r from-transparent via-white/25 to-transparent transition-transform duration-700 ease-out group-hover:translate-x-[420%] group-disabled:hidden"
-              />
               {submitting ? (
                 <LoaderCircle className="size-4 animate-spin" />
               ) : (
-                <Target className="size-4 transition-transform duration-200 group-hover:scale-110" />
+                <Target className="size-4 transition-transform duration-200 group-hover:scale-105" />
               )}
               {startLabel}
               {!submitting && <span className="ml-0.5 font-mono text-[12px] transition-transform duration-200 group-hover:translate-x-0.5">→</span>}
             </Button>
             <div className="hidden shrink-0 flex-col items-end gap-1 sm:flex">
               <span className="eval-kbd">{kbdHint}</span>
-              <span className="text-[10px] leading-none text-muted-foreground/85">开始评估</span>
+              <span className="text-[10px] leading-none text-[#8b92a2] dark:text-[#767f8f]">开始评估</span>
             </div>
           </div>
         </div>

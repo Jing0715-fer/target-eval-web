@@ -12,6 +12,7 @@ import { ensureKbSchema } from './schema-init'
 import { computeEmbeddingsIfConfigured } from './ingest'
 import { getRawLakeStats } from './raw-lake'
 import { normalizeHostOrganisms, normalizeMethod, medianOf } from './normalize'
+import { buildExpandedFtsQuery, extractSearchTokens, scoreChunkByTokens } from './search-tokenize'
 
 function safeJson<T>(s: string | null | undefined, fallback: T): T {
   if (!s) return fallback
@@ -29,16 +30,60 @@ function cosineSim(a: number[], b: number[]): number {
   return na > 0 && nb > 0 ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0
 }
 
-/** 构造安全的 FTS5 MATCH 查询（剥离特殊操作符，保留中英文词元） */
+/** 构造安全的 FTS5 MATCH 查询（中英混合分词 + 结构生物学领域同义词扩展） */
 function buildFtsQuery(raw: string): string {
-  const tokens = raw
-    .replace(/["'*():^+\-]/g, ' ')
-    .split(/\s+/)
-    .map(t => t.trim())
-    .filter(t => t.length >= 2)
-    .slice(0, 12)
-  if (tokens.length === 0) return ''
-  return tokens.map(t => `"${t}"`).join(' OR ')
+  return buildExpandedFtsQuery(raw)
+}
+
+/** 常见生化小分子配体别名簇（RCSB CCD 名称常使用 diphosphate/triphosphate 或异构体前缀） */
+const LIGAND_ALIAS_GROUPS: ReadonlyArray<ReadonlyArray<string>> = [
+  ['fbp', 'f16bp', 'f1,6bp', 'fructose-1,6-bisphosphate', 'fructose-1,6-diphosphate', 'fructose 1,6-bisphosphate', 'fructose 1,6-diphosphate', 'beta-fructose-1,6-diphosphate', '1,6-二磷酸果糖'],
+  ['f6p', 'fructose-6-phosphate', 'fructose 6-phosphate', 'beta-fructose-6-phosphate', '6-磷酸果糖'],
+  ['g6p', 'bg6', 'glucose-6-phosphate', 'glucose 6-phosphate', '6-磷酸葡萄糖'],
+  ['atp', "adenosine-5'-triphosphate", 'adenosine triphosphate'],
+  ['adp', "adenosine-5'-diphosphate", 'adenosine diphosphate'],
+  ['amp', 'adenosine monophosphate', "adenosine-5'-monophosphate"],
+  ['anp', 'amp-pnp', 'amppnp', 'phosphoaminophosphonic acid-adenylate ester'],
+  ['ags', 'atp-gamma-s', 'atpgs', 'phosphothiophosphoric acid-adenylate ester'],
+  ['gtp', "guanosine-5'-triphosphate", 'guanosine triphosphate'],
+  ['gdp', "guanosine-5'-diphosphate", 'guanosine diphosphate'],
+  ['gnp', 'gmp-pnp', 'gmppnp', 'phosphoaminophosphonic acid-guanylate ester'],
+  ['nad', 'nicotinamide-adenine-dinucleotide'],
+  ['nai', 'nadh', '1,4-dihydronicotinamide adenine dinucleotide'],
+  ['nap', 'nadp', 'nadp nicotinamide-adenine-dinucleotide phosphate'],
+  ['ndp', 'nadph', 'dihydro-nicotinamide-adenine-dinucleotide phosphate'],
+  ['fad', 'flavin-adenine dinucleotide'],
+  ['sam', 's-adenosylmethionine'],
+  ['sah', 's-adenosyl-l-homocysteine'],
+  ['pep', 'phosphoenolpyruvate'],
+  ['coa', 'coenzyme a'],
+  ['aco', 'acetyl coenzyme a', 'acetyl-coa'],
+]
+
+/** 将配体查询词扩展为同义词与 CCD 代码集合（全小写） */
+export function expandLigandAliases(query: string): string[] {
+  const norm = query.trim().toLowerCase()
+  if (!norm) return []
+  const out = new Set<string>([norm])
+  for (const group of LIGAND_ALIAS_GROUPS) {
+    if (group.some(alias => alias === norm || (norm.length >= 4 && (alias.includes(norm) || norm.includes(alias))))) {
+      for (const alias of group) out.add(alias)
+    }
+  }
+  return [...out]
+}
+
+/** 判断结构的单个配体（compId + name）是否命中扩展后的配体检索词 */
+export function matchesLigandTerms(compId: string, name: string | null | undefined, terms: string[]): boolean {
+  const cid = compId.trim().toLowerCase()
+  const lname = (name ?? '').trim().toLowerCase()
+  for (const t of terms) {
+    if (!t) continue
+    if (cid === t) return true
+    if (t.length >= 4 && (cid.includes(t) || lname.includes(t))) return true
+    if (t.length === 3 && lname.includes(t)) return true
+  }
+  return false
 }
 
 export interface KbStructureFilter {
@@ -78,6 +123,7 @@ export async function queryKbStructures(filter: KbStructureFilter) {
   const methodNorm = filter.method?.trim().toLowerCase()
   const hostNorm = filter.hostOrganism?.trim().toLowerCase()
   const ligNorm = filter.ligand?.trim().toLowerCase()
+  const ligTerms = ligNorm ? expandLigandAliases(ligNorm) : []
 
   const matched = links
     .map(l => {
@@ -130,9 +176,7 @@ export async function queryKbStructures(filter: KbStructureFilter) {
       if (hostNorm && !item.hostOrganisms.some(h => h.toLowerCase().includes(hostNorm)) && !item.normalizedHosts.some(h => h.toLowerCase().includes(hostNorm))) {
         return false
       }
-      if (ligNorm && !item.ligands.some(l =>
-        l.compId.toLowerCase().includes(ligNorm) || (l.name ?? '').toLowerCase().includes(ligNorm),
-      )) {
+      if (ligTerms.length > 0 && !item.ligands.some(l => matchesLigandTerms(l.compId, l.name, ligTerms))) {
         return false
       }
       if (filter.hasMutation === true && item.mutations.length === 0) return false
@@ -260,20 +304,34 @@ export async function searchKbChunks(params: KbSearchParams) {
     ? { targetId: { in: params.targetIds.map(x => x.trim().toUpperCase()).filter(Boolean) } }
     : (params.targetId ? { targetId: params.targetId.trim().toUpperCase() } : {})
 
-  // 2) 若 FTS5 无命中，回落 Prisma LIKE 检索
-  if (candidateScores.size === 0) {
+  // 2) 若 FTS5 无命中或命中过少，回落多词元 Prisma LIKE 检索并按命中权重重排
+  if (candidateScores.size < Math.min(3, limit)) {
+    const { rawTokens, expandedTerms, allTokens } = extractSearchTokens(q)
+    const likeTerms = allTokens.length > 0 ? allTokens.slice(0, 10) : [q]
     const fallbackRows = await db.kbChunk.findMany({
       where: {
         ...targetFilterWhere,
         ...(params.sourceTypes?.length ? { sourceType: { in: params.sourceTypes } } : {}),
         ...(params.entityIds?.length ? { entityId: { in: params.entityIds } } : {}),
-        OR: [{ title: { contains: q } }, { content: { contains: q } }],
+        OR: likeTerms.flatMap(term => [{ title: { contains: term } }, { content: { contains: term } }]),
       },
-      select: { id: true },
-      take: (params.entityIds?.length || params.jobIds?.length) ? limit * 6 : limit * 2,
+      select: { id: true, title: true, content: true },
+      take: (params.entityIds?.length || params.jobIds?.length) ? limit * 10 : limit * 6,
     })
-    fallbackRows.forEach((r, idx) => {
-      candidateScores.set(r.id, { ftsScore: 1 / (20 + idx), vecScore: 0 })
+    const rankedFallback = fallbackRows
+      .map(r => ({
+        id: r.id,
+        hitScore: scoreChunkByTokens(r.title, r.content, rawTokens.length > 0 ? rawTokens : [q], expandedTerms),
+      }))
+      .sort((a, b) => b.hitScore - a.hitScore)
+    rankedFallback.forEach((r, idx) => {
+      const prev = candidateScores.get(r.id)
+      const likeScore = 1 / (18 + idx) + Math.min(r.hitScore, 12) * 0.004
+      if (!prev) {
+        candidateScores.set(r.id, { ftsScore: likeScore, vecScore: 0 })
+      } else if (likeScore > prev.ftsScore) {
+        prev.ftsScore = likeScore
+      }
     })
   }
 
@@ -289,7 +347,8 @@ export async function searchKbChunks(params: KbSearchParams) {
         ...(params.entityIds?.length ? { entityId: { in: params.entityIds } } : {}),
       },
       select: { id: true, embeddingJson: true },
-      take: 400,
+      orderBy: { updatedAt: 'desc' },
+      take: 1200,
     })
     const scored = embeddedRows
       .map(r => ({ id: r.id, sim: cosineSim(qVec, safeJson<number[]>(r.embeddingJson, [])) }))
@@ -368,7 +427,7 @@ export async function getKbStats() {
     db.kbLiterature.count({ where: { pmcStatus: 'ok' } }),
     db.kbProjectNote.count(),
     db.kbChunk.count(),
-    db.kbChunk.count({ where: { embeddingJson: { not: null } } }),
+    db.kbChunk.count({ where: { embeddingModel: { not: null } } }),
     getRawLakeStats(),
   ])
   return {

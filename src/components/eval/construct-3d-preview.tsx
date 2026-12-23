@@ -213,28 +213,28 @@ export function Construct3dPreview({
   }, [status, activeConstruct])
 
   return (
-    <div className="overflow-hidden rounded-md border border-sky-500/35 bg-slate-950/95 text-slate-100">
+    <div className="overflow-hidden rounded-xl border-0 bg-[#0d0f15] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_16px_rgba(0,0,0,0.24),0_0_0_1px_rgba(255,255,255,0.08)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_20px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.08)]">
       {/* 顶栏：结构来源 + 构建体切换 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-slate-900/90 px-3 py-2 text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#12151e] px-3.5 py-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-sky-300">
-            <Box className="size-3.5" />
+          <span className="inline-flex items-center gap-1.5 font-semibold tracking-tight text-slate-100">
+            <Box className="size-3.5 text-[#748ffc]" />
             3D 构建体边界校验 · {structure3d.label}
           </span>
           <a
             href={structure3d.url}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/10"
+            className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 transition-colors hover:border-white/[0.18] hover:bg-white/[0.09] hover:text-white"
           >
             mmCIF
-            <ExternalLink className="size-2.5" />
+            <ExternalLink className="size-2.5 opacity-75" />
           </a>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-slate-400 hover:bg-white/10 hover:text-white"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-white"
         >
           <X className="size-3" />
           关闭 3D
@@ -242,24 +242,24 @@ export function Construct3dPreview({
       </div>
 
       {/* 构建体切换条 + 当前构建体理化摘要 */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 bg-slate-900/60 px-3 py-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.06] bg-[#0a0c10] px-3.5 py-2">
         {constructs.map((c, idx) => (
           <button
             key={`${c.name}-${idx}`}
             type="button"
             onClick={() => onSelectIndex(idx)}
             className={cn(
-              'rounded border px-2 py-0.5 font-mono text-[10.5px] transition',
+              'rounded-md border px-2 py-0.5 font-mono text-[10.5px] transition-all',
               idx === activeIndex
-                ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
-                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10',
+                ? 'border-[#5c7cfa]/60 bg-[#4c6ef5]/20 text-[#bac8ff] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                : 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white',
             )}
           >
             {c.name} ({c.startAa}–{c.endAa})
           </button>
         ))}
         {activeConstruct && activeBio && (
-          <span className="ml-auto font-mono text-[10px] text-slate-300">
+          <span className="ml-auto rounded-md bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] tabular-nums text-slate-300">
             {activeBio.lengthAa} aa · {activeBio.mwKda.toFixed(1)} kDa · pI {activeBio.theoreticalPi.toFixed(2)} · GRAVY{' '}
             {activeBio.gravy.toFixed(2)}
           </span>
@@ -267,25 +267,25 @@ export function Construct3dPreview({
       </div>
 
       {activeBio && activeBio.boundaryWarnings.length > 0 && (
-        <div className="flex items-start gap-1.5 border-b border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-[10.5px] text-amber-200">
+        <div className="flex items-start gap-1.5 border-b border-amber-500/25 bg-amber-500/[0.09] px-3.5 py-2 text-[10.5px] text-amber-200">
           <AlertTriangle className="mt-0.5 size-3 shrink-0 text-amber-300" />
           <span>{activeBio.boundaryWarnings.join('；')}</span>
         </div>
       )}
 
       {/* Mol* 3D 画布 */}
-      <div className="relative h-[340px] w-full">
+      <div className="relative h-[340px] w-full bg-[#0a0c10]">
         <div ref={containerRef} className="h-full w-full" />
 
         {status === 'loading' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/85 text-xs text-slate-200">
-            <LoaderCircle className="size-5 animate-spin text-sky-400" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#0a0c10]/85 text-xs text-slate-200">
+            <LoaderCircle className="size-5 animate-spin text-[#748ffc]" />
             <span>正在加载 {structure3d.label} 3D 结构…</span>
           </div>
         )}
 
         {status === 'error' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-slate-950/90 p-4 text-center text-xs text-rose-300">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-[#0a0c10]/90 p-4 text-center text-xs text-rose-300">
             <p className="font-semibold">3D 结构加载失败</p>
             <p className="max-w-md text-[11px] text-slate-300">{errorMsg}</p>
           </div>

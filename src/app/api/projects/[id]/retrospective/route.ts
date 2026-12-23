@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { getOwner } from '@/lib/eval/request-guard'
 import {
   getProjectRetrospectiveSnapshot,
   runProjectRetrospective,
@@ -8,12 +9,12 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
     const { id } = await context.params
-    const snap = await getProjectRetrospectiveSnapshot(id)
+    const snap = await getProjectRetrospectiveSnapshot(id, getOwner(req))
     if (!snap) {
       return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
     }
@@ -27,12 +28,12 @@ export async function GET(
 }
 
 export async function POST(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
     const { id } = await context.params
-    const result = await runProjectRetrospective(id, 'manual')
+    const result = await runProjectRetrospective(id, 'manual', getOwner(req))
     return NextResponse.json({ ok: true, ...result })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)

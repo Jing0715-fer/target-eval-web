@@ -45,21 +45,21 @@ export function EvalOpsPanel() {
   }, [open, metrics, loading, load])
 
   return (
-    <div className="rounded-lg border border-border/80 bg-muted/20">
+    <div className="te-tray overflow-hidden rounded-xl border">
       <button
         type="button"
         onClick={() => setOpen(v => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-medium text-foreground hover:bg-muted/40"
+        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
       >
         <span className="inline-flex items-center gap-1.5">
-          <Activity className="size-3.5 text-primary" />
+          <Activity className="size-3.5 text-[#3b5bdb] dark:text-[#748ffc]" />
           EvalOps Agent 质量看板与分角色路由观测
         </span>
         {open ? <ChevronUp className="size-3.5 text-muted-foreground" /> : <ChevronDown className="size-3.5 text-muted-foreground" />}
       </button>
 
       {open && (
-        <div className="space-y-3 border-t border-border/70 px-3 py-3 text-xs">
+        <div className="space-y-3 border-t border-black/[0.06] px-3.5 py-3 text-xs dark:border-white/[0.06]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] text-muted-foreground">
               分角色模型可通过环境变量 <code className="font-mono">AGENT_MODEL_CRITIC</code> /{' '}
@@ -84,7 +84,7 @@ export function EvalOpsPanel() {
             <>
               {/* 核心 KPI 卡片 */}
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <div className="rounded-md border border-border bg-background/85 px-2.5 py-2">
+                <div className="te-card rounded-lg px-2.5 py-2">
                   <div className="text-[10px] text-muted-foreground">Agent 复核作业</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-foreground">
                     {metrics.jobs.withAgentMeta}
@@ -93,19 +93,19 @@ export function EvalOpsPanel() {
                     </span>
                   </div>
                 </div>
-                <div className="rounded-md border border-border bg-background/85 px-2.5 py-2">
+                <div className="te-card rounded-lg px-2.5 py-2">
                   <div className="text-[10px] text-muted-foreground">Critic 首轮通过率</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                     {Math.round(metrics.jobs.criticFirstPassRate * 100)}%
                   </div>
                 </div>
-                <div className="rounded-md border border-border bg-background/85 px-2.5 py-2">
+                <div className="te-card rounded-lg px-2.5 py-2">
                   <div className="text-[10px] text-muted-foreground">平均复核耗时</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-foreground">
                     {(metrics.jobs.avgReviewDurationMs / 1000).toFixed(1)}s
                   </div>
                 </div>
-                <div className="rounded-md border border-border bg-background/85 px-2.5 py-2">
+                <div className="te-card rounded-lg px-2.5 py-2">
                   <div className="text-[10px] text-muted-foreground">定向修订 / 重评</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-foreground">
                     {metrics.jobs.criticRevisionCount} / {metrics.jobs.reevalCount}
@@ -130,9 +130,9 @@ export function EvalOpsPanel() {
 
               {/* 工具命中率 */}
               {metrics.tools.length > 0 && (
-                <div className="overflow-x-auto rounded-md border border-border bg-background/85">
+                <div className="te-card overflow-x-auto rounded-lg">
                   <table className="w-full text-left text-[11px]">
-                    <thead className="border-b border-border bg-muted/40 text-[10px] text-muted-foreground">
+                    <thead className="te-tray border-b text-[10px] text-muted-foreground">
                       <tr>
                         <th className="px-2 py-1.5 font-medium">工具</th>
                         <th className="px-2 py-1.5 font-medium">调用</th>
@@ -158,9 +158,9 @@ export function EvalOpsPanel() {
 
               {/* 进程内分角色模型路由统计 */}
               {metrics.roleRouting.length > 0 && (
-                <div className="overflow-x-auto rounded-md border border-border bg-background/85">
+                <div className="te-card overflow-x-auto rounded-lg">
                   <table className="w-full text-left text-[11px]">
-                    <thead className="border-b border-border bg-muted/40 text-[10px] text-muted-foreground">
+                    <thead className="te-tray border-b text-[10px] text-muted-foreground">
                       <tr>
                         <th className="px-2 py-1.5 font-medium">Agent 角色</th>
                         <th className="px-2 py-1.5 font-medium">模型</th>
@@ -191,9 +191,9 @@ export function EvalOpsPanel() {
                     <span className="font-medium text-foreground/85">基准回归历史（最近 {Math.min(6, metrics.benchTrend.length)} 次）</span>
                     <span className="font-mono text-[10px]">db/bench-history.jsonl</span>
                   </div>
-                  <div className="overflow-x-auto rounded-md border border-border bg-background/85">
+                  <div className="te-card overflow-x-auto rounded-lg">
                     <table className="w-full text-left text-[11px]">
-                      <thead className="border-b border-border bg-muted/40 text-[10px] text-muted-foreground">
+                      <thead className="te-tray border-b text-[10px] text-muted-foreground">
                         <tr>
                           <th className="px-2 py-1.5 font-medium">模式 / 模型</th>
                           <th className="px-2 py-1.5 font-medium">通过率</th>
@@ -201,7 +201,7 @@ export function EvalOpsPanel() {
                           <th className="px-2 py-1.5 text-right font-medium">时间</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-border/60 font-mono">
+                      <tbody className="divide-y divide-black/[0.05] font-mono dark:divide-white/[0.05]">
                         {metrics.benchTrend
                           .slice(-6)
                           .reverse()
@@ -213,8 +213,8 @@ export function EvalOpsPanel() {
                                   <span
                                     className={
                                       b.mode === 'live'
-                                        ? 'mr-1.5 rounded bg-violet-500/15 px-1 py-0.5 text-[9.5px] text-violet-700 dark:text-violet-300'
-                                        : 'mr-1.5 rounded bg-muted px-1 py-0.5 text-[9.5px] text-muted-foreground'
+                                        ? 'te-badge-cobalt mr-1.5 rounded px-1 py-0.5 text-[9.5px]'
+                                        : 'mr-1.5 rounded bg-black/[0.05] px-1 py-0.5 text-[9.5px] text-muted-foreground dark:bg-white/[0.07]'
                                     }
                                   >
                                     {b.mode}

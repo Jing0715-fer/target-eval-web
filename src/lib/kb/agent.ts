@@ -10,7 +10,7 @@
  */
 import { z } from 'zod'
 import { db } from '@/lib/db'
-import { unifiedLlmChat, getEngineSummary } from '@/lib/eval/llm-provider'
+import { unifiedLlmChat, unifiedLlmChatStream, getEngineSummary } from '@/lib/eval/llm-provider'
 import { stripReasoning } from '@/lib/eval/llm'
 import { generateStructured } from '@/lib/agent/runtime'
 import { createExternalEvidenceTools } from '@/lib/agent/tools/external-evidence-tools'
@@ -22,6 +22,7 @@ import {
   resolveBatchReportKbContext,
   resolveJobKbContext,
 } from './job-context'
+import { compressChatHistory } from './chat-history'
 import { resolveProjectKbContext } from '@/lib/projects/service'
 import { CONSTRUCT_STATUS_MAP, STAGE_MAP } from '@/lib/projects/constants'
 
@@ -54,6 +55,7 @@ export interface KbToolTrace {
 export type KbStreamEvent =
   | { type: 'status'; phase: 'planning' | 'retrieving' | 'synthesizing'; message: string }
   | { type: 'tool'; trace: KbToolTrace }
+  | { type: 'delta'; text: string }
   | { type: 'done'; result: KbChatResult }
   | { type: 'error'; message: string }
 
@@ -113,11 +115,29 @@ const PLANNER_SYSTEM = `你是结构生物学知识库的检索规划器。根�
 只返回 JSON 数组，例如：
 [{"tool":"query_structures","args":{"targetId":"P00533","maxResolution":2.5}},{"tool":"search_lab_retrospectives","args":{"targetId":"P00533"}}]`
 
-const ANSWER_SYSTEM = `你是 TargetEval 知识库的资深结构生物学与药物研发专家助手。请严格基于【检索到的知识库证据】针对性回答用户问题：
-1. 结论先行、结构清晰，使用简体中文（专业术语、基因名、配体名、宿主学名保留英文）。
-2. 每条具体事实、数据、实验条件、突变位点或文献结论后，必须紧跟证据中给出的引用锚点（例如 [PDB:8KFX]、[PMC:PMC10123456]、[PMID:38123456]、[UniProt:P00533]、[评估任务:xxxxxxxx]、[报告:xxxxxxxx]、[合并报告:xxxxxxxx]、[内部记录:xxxxxx]、[评估表:xxxx]），并明确区分「公共数据库/文献报道」与「本实验室内部实测记录/评估任务」，严禁编造不存在的 PDB ID、PMID、分辨率、宿主或突变。
-3. **内部实测优先与外部文献对照**：若检索证据中同时包含本实验室 Genius 实测报告（[Genius:...] / [Genius报告:...]）或项目复盘卡（[复盘:...]）与外部公共库先例（[PDB:...] / [PMC:...]），请优先给出内部实测结论（去垢剂、载网、Blot 参数、表达宿主与实测分辨率），再与外部 PDB/文献报道做并排 Markdown 表格对照，明确指出差异与避坑建议。
-4. 若知识库证据未覆盖用户问及的某项信息，必须如实说明「当前知识库中暂未收录该项数据」，不要凭记忆猜测填补。`
+const ANSWER_SYSTEM = `你是 TargetEval 知识库的资深结构生物学与药物研发专家助手。请严格基于【检索到的知识库证据】针对性回答用户问题，并遵守以下输出规范以确保结果完整、稳定、可直接用于实验决策：
+
+1. **结论先行与完整性底线**：
+   - 先用 2–3 句给出核心结论，再使用规范的 Markdown 表格或编号分节展开详情（简体中文，专业术语、基因名、配体名、宿主学名保留英文）。
+   - **严禁省略敷衍**：不得使用“略”“同上”“其余参见上文”“等等”跳过关键条目；证据中命中 ≤15 条结构/文献时尽量逐条完整列出，超过时注明“共检索到 N 条，下表列出代表性前 M 条”。
+   - **缺失值统一占位**：证据中未披露的字段统一填 \`未披露\` 或 \`—\`，不得缺列、错列，更严禁凭记忆编造不存在的 PDB ID、PMID、分辨率、宿主或突变。
+
+2. **标准 Markdown 表格规范**（所有表格单元格禁止内嵌换行，多项用 \`；\` 分隔，列数必须严格对齐）：
+   - 涉及**结构与实验条件汇总**时，优先采用固定 7 列：
+     \`| PDB ID | 方法 | 分辨率(Å) | 表达宿主 | 构体/截断与突变 | 配体/去垢剂/缓冲液 | 文献来源 |\`
+   - 涉及**多靶点/多方案对比**时，优先采用固定 4 列：
+     \`| 对比维度 | 方案/靶点 A | 方案/靶点 B | 差异与推荐建议 |\`
+   - 涉及**文献 Methods 梳理**时，优先采用固定 5 列：
+     \`| 文献来源 | 关联 PDB | 表达宿主与载体 | 关键纯化/去垢剂/缓冲液条件 | 核心结论 |\`
+   - 涉及**表达纯化/制样 SOP** 时，按固定 5 节输出：\`1. 构体与标签设计\` → \`2. 表达系统与培养\` → \`3. 裂解/增溶与缓冲液配方\` → \`4. 纯化/结晶/Cryo-EM 制样参数\` → \`5. 风险点与排坑建议\`。
+
+3. **强制可点击引用锚点**：
+   - 每条具体事实、数据、实验条件、突变位点或文献结论后，必须紧跟证据中的标准锚点（如 \`[PDB:8KFX]\`、\`[PMID:38123456]\`、\`[PMC:PMC10123456]\`、\`[UniProt:P00533]\`、\`[Genius:...]\`、\`[复盘:...]\`、\`[内部记录:...]\`、\`[评估任务:...]\`），系统会自动将 PDB / PMID / PMC 渲染为可直达 RCSB / PubMed / PMC 的外链。
+   - 必须明确区分「公共数据库/文献报道」与「本实验室内部实测记录/评估任务」。
+
+4. **内部实测优先与外部文献对照**：
+   - 若检索证据同时包含本实验室 Genius 实测报告（\`[Genius:...]\` / \`[Genius报告:...]\`）或项目复盘卡（\`[复盘:...]\`）与外部公共库先例（\`[PDB:...]\` / \`[PMC:...]\`），优先给出内部实测结论（去垢剂、载网、Blot 参数、表达宿主与实测分辨率），再与外部先例做并排 Markdown 表格对照，明确指出差异与避坑建议。
+   - 若知识库证据未覆盖用户问及的某项信息，必须如实说明「当前知识库中暂未收录该项数据」。`
 
 export function parsePlannerCalls(raw: string): PlannedToolCall[] {
   const cleaned = stripReasoning(raw)
@@ -215,6 +235,51 @@ export function extractExternalCitationsFromText(text: string): KbCitation[] {
   }
 
   return out
+}
+
+const VERIFIED_ANCHOR_RE = /\[(PDB|PMID|PMC|UniProt|EMDB|ChEMBL|Ligand|AlphaFold|PDBe-KB|STRING|OpenTargets|项目|Genius|Genius报告|复盘):([^\]]+)\]/gi
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * 引用防幻觉核验：
+ * 只要锚点存在于 citationMap，或对应 ID 确切出现在本次检索送入模型的 evidenceText 原文中
+ * （例如评估报告正文、BLAST 同源结构表、PMC 文献段落中提及的 PDB/PMID），即视为已核实；
+ * 仅对完全未在证据中出现过的凭空编造 ID 标注「未在本次检索证据中核实」。
+ */
+export function verifyAnswerCitations(
+  answer: string,
+  citationMap: Map<string, KbCitation>,
+  evidenceText?: string,
+): string {
+  const knownAnchorsLower = new Set([...citationMap.keys()].map(k => k.toLowerCase()))
+  const knownEntityIdsUpper = new Set([...citationMap.values()].map(c => c.entityId.trim().toUpperCase()))
+  const evidenceCache = new Map<string, boolean>()
+
+  const appearsInEvidence = (id: string): boolean => {
+    if (!evidenceText || id.length < 3) return false
+    const key = id.toUpperCase()
+    const cached = evidenceCache.get(key)
+    if (cached !== undefined) return cached
+    const re = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(id)}(?![A-Za-z0-9_-])`, 'i')
+    const hit = re.test(evidenceText)
+    evidenceCache.set(key, hit)
+    return hit
+  }
+
+  return answer.replace(VERIFIED_ANCHOR_RE, (full, _kind, rawId: string) => {
+    const cleanId = rawId.trim()
+    if (
+      knownAnchorsLower.has(full.toLowerCase()) ||
+      knownEntityIdsUpper.has(cleanId.toUpperCase()) ||
+      appearsInEvidence(cleanId)
+    ) {
+      return full
+    }
+    return `${cleanId}（未在本次检索证据中核实）`
+  })
 }
 
 function externalUrlFor(entityType: KbCitation['entityType'], entityId: string, anchor?: string): string | undefined {
@@ -643,7 +708,8 @@ export async function askKnowledgeBase(params: {
   const externalToolMap = allowExternal
     ? new Map(createExternalEvidenceTools({ maxCallsPerRun: 2 }).map(t => [t.name, t]))
     : undefined
-  const history = (params.history ?? []).slice(-6)
+  const compressedHistory = compressChatHistory((params.history ?? []).slice(-24), { keepRecent: 6, maxChars: 5500 })
+  const history = compressedHistory.recent
 
   const citationMap = new Map<string, KbCitation>()
   const scopeConstraint: ActiveScopeConstraint = {}
@@ -843,7 +909,8 @@ ${relevantMd}` : ''}`,
         : sourceScope === 'public_db'
           ? '知识来源限定：仅检索公共数据库与公开文献（UniProt / PDB / PubMed / PMC Methods）'
           : '知识来源：内部 Genius 实测与项目复盘优先，结合公共数据库（UniProt / PDB / PMC Methods）做并排对照检索',
-    history.length ? `近期对话：\n${history.map(h => `${h.role === 'user' ? '用户' : '助手'}: ${h.content.slice(0, 200)}`).join('\n')}` : '',
+    compressedHistory.summary ? `早期对话摘要（已压缩 ${compressedHistory.compressedCount} 条）：\n${compressedHistory.summary.slice(0, 900)}` : '',
+    history.length ? `近期对话：\n${history.map(h => `${h.role === 'user' ? '用户' : '助手'}: ${h.content.slice(0, 400)}`).join('\n')}` : '',
     `当前用户问题：${question}`,
   ].filter(Boolean).join('\n\n')
 
@@ -994,30 +1061,33 @@ ${relevantMd}` : ''}`,
 
   // Step 3：基于检索证据生成带强制引用锚点的回答
   params.onEvent?.({ type: 'status', phase: 'synthesizing', message: `已召回 ${citationMap.size} 条证据，正在生成带引用的专业回答…` })
-  const historyText = history.length
-    ? `【近期对话上下文】\n${history.map(h => `${h.role === 'user' ? '用户' : '助手'}：${h.content.slice(0, 500)}`).join('\n')}\n\n`
+  const summaryBlock = compressedHistory.summary
+    ? `【早期对话摘要（已自动压缩 ${compressedHistory.compressedCount} 条历史消息）】\n${compressedHistory.summary}\n\n`
     : ''
-  const synthesisUserPrompt = `${historyText}【检索到的知识库证据】\n${evidenceBundle}\n\n【用户问题】\n${question}\n\n请严格依据上述证据作答，并在具体事实后标注对应引用锚点。`
+  const recentBlock = history.length
+    ? `【近期对话上下文（请结合上下文指代连续作答）】\n${history.map(h => `${h.role === 'user' ? '用户' : '助手'}：${h.content.slice(0, 1200)}`).join('\n')}\n\n`
+    : ''
+  const historyText = `${summaryBlock}${recentBlock}`
+  const synthesisUserPrompt = `${historyText}【检索到的知识库证据】\n${evidenceBundle}\n\n【用户问题】\n${question}\n\n请严格依据上述证据并结合近期对话上下文连续作答，在具体事实后标注对应引用锚点。`
 
-  const synthResp = await unifiedLlmChat(
-    { system: ANSWER_SYSTEM, user: synthesisUserPrompt, temperature: 0.2, maxTokens: 4096 },
-    params.signal,
-  )
+  const synthResp = params.onEvent
+    ? await unifiedLlmChatStream(
+        { system: ANSWER_SYSTEM, user: synthesisUserPrompt, temperature: 0.2, maxTokens: 4096 },
+        chunk => params.onEvent?.({ type: 'delta', text: chunk }),
+        params.signal,
+      )
+    : await unifiedLlmChat(
+        { system: ANSWER_SYSTEM, user: synthesisUserPrompt, temperature: 0.2, maxTokens: 4096 },
+        params.signal,
+      )
   const engine = await getEngineSummary()
   if (!synthResp.ok) {
     throw new Error(synthResp.error || 'LLM 问答生成失败')
   }
 
   let answer = stripReasoning(synthResp.text)
-  // 轻量引用防幻觉核验：检测回答中出现但不在本次检索 citationMap 中的外部 ID 锚点并移除孤立伪造标记
-  const knownAnchors = new Set(citationMap.keys())
-  const knownEntityIds = new Set([...citationMap.values()].map(c => c.entityId.toUpperCase()))
-  answer = answer.replace(/\[(PDB|PMID|PMC|UniProt):([^\]]+)\]/g, (full, _kind, rawId: string) => {
-    if (knownAnchors.has(full) || knownEntityIds.has(rawId.trim().toUpperCase())) {
-      return full
-    }
-    return `${rawId.trim()}（未在本次检索证据中核实）`
-  })
+  // 引用防幻觉核验：同时校验 citationMap 与本次送入模型的 evidenceBundle 原文，避免报告/文献内提及的真实 PDB/PMID 误报
+  answer = verifyAnswerCitations(answer, citationMap, evidenceBundle)
 
   // 优先返回正文实际引用到的 citations，若正文未显式命中则附带召回的 top 6 证据供溯源
   const allCitations = [...citationMap.values()]

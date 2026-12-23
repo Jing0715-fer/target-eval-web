@@ -5,6 +5,7 @@
  *      将用户勾选（或默认全部未重复）的推荐构建体批量写入 ProjectConstruct 并同步知识库
  */
 import { NextResponse } from 'next/server'
+import { getOwner } from '@/lib/eval/request-guard'
 import {
   applyEvalConstructMatrix,
   buildEvalConstructMatrix,
@@ -22,13 +23,12 @@ export async function GET(
     const { id: projectId } = await context.params
     const { searchParams } = new URL(req.url)
     const jobId = searchParams.get('jobId')?.trim() || undefined
-    const preview = await buildEvalConstructMatrix(projectId, jobId)
+    const preview = await buildEvalConstructMatrix(projectId, jobId, getOwner(req))
     return NextResponse.json({ ok: true, preview })
   } catch (e) {
-    return NextResponse.json(
-      { ok: false, error: e instanceof Error ? e.message : '生成评估构建体预览失败' },
-      { status: 400 },
-    )
+    const msg = e instanceof Error ? e.message : '生成评估构建体预览失败'
+    const status = msg.includes('不存在或无权访问') ? 404 : 400
+    return NextResponse.json({ ok: false, error: msg }, { status })
   }
 }
 
@@ -64,7 +64,7 @@ export async function POST(
       // 用户在前端勾选并在文献/自动设计方案基础上进行了人工微调
       chosen = body.customItems.filter(it => it && typeof it.name === 'string' && it.name.trim().length > 0)
     } else {
-      const preview = await buildEvalConstructMatrix(projectId, body.jobId)
+      const preview = await buildEvalConstructMatrix(projectId, body.jobId, getOwner(req))
       const keySet = Array.isArray(body.selectedKeys) && body.selectedKeys.length > 0
         ? new Set(body.selectedKeys)
         : null
@@ -76,7 +76,7 @@ export async function POST(
     const result = await applyEvalConstructMatrix(projectId, chosen, {
       savePurificationPlan: body.savePurificationPlan !== false,
     })
-    const project = await getProjectDetail(projectId)
+    const project = await getProjectDetail(projectId, getOwner(req))
     return NextResponse.json({
       ok: true,
       ...result,

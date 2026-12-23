@@ -17,12 +17,14 @@ import { enrichPdbeKbForKb } from '@/lib/kb/pdbe-kb'
 import { enrichStringPpiForKb } from '@/lib/kb/string-ppi'
 import { enrichEuropePmcForKb } from '@/lib/kb/europe-pmc'
 import { enrichOpenTargetsForKb } from '@/lib/kb/open-targets'
+import { enrichHomologPdbsForKb } from '@/lib/kb/pdb-enrich'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
 type EnrichMode =
   | 'all'
+  | 'homolog_pdb'
   | 'chembl'
   | 'alphafold'
   | 'emdb'
@@ -36,15 +38,69 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => ({})) as {
       mode?: EnrichMode
       targetId?: string
+      targetIds?: string[]
       limit?: number
+      force?: boolean
     }
     const mode: EnrichMode = body.mode ?? 'all'
     const targetId = typeof body.targetId === 'string' && body.targetId.trim() ? body.targetId.trim() : undefined
+    const targetIds = Array.isArray(body.targetIds)
+      ? [...new Set(body.targetIds.map(x => (typeof x === 'string' ? x.trim() : '')).filter(Boolean))].slice(0, 20)
+      : []
     const limit = typeof body.limit === 'number' ? Math.min(20, Math.max(1, body.limit)) : 8
+    const force = Boolean(body.force)
 
     const run = (k: Exclude<EnrichMode, 'all'>) => mode === 'all' || mode === k
 
-    const [chembl, alphafold, emdb, pdbeKb, stringPpi, europePmc, openTargets] = await Promise.all([
+    // 批量指定多个 targetIds 时逐个补全并汇总结果（单次最多 20 个，避免接口超时）
+    if (targetIds.length > 0) {
+      const results: Array<{
+        targetId: string
+        homologPdb: Awaited<ReturnType<typeof enrichHomologPdbsForKb>> | null
+        chembl: Awaited<ReturnType<typeof enrichChemblLigandsForKb>> | null
+        alphafold: Awaited<ReturnType<typeof enrichAlphafoldDomainsForKb>> | null
+        emdb: Awaited<ReturnType<typeof enrichEmdbForKb>> | null
+        pdbeKb: Awaited<ReturnType<typeof enrichPdbeKbForKb>> | null
+        stringPpi: Awaited<ReturnType<typeof enrichStringPpiForKb>> | null
+        europePmc: Awaited<ReturnType<typeof enrichEuropePmcForKb>> | null
+        openTargets: Awaited<ReturnType<typeof enrichOpenTargetsForKb>> | null
+      }> = []
+      let homologEnriched = 0
+      let homologLigandsLinked = 0
+      for (const tid of targetIds) {
+        const [homologPdb, chembl, alphafold, emdb, pdbeKb, stringPpi, europePmc, openTargets] = await Promise.all([
+          run('homolog_pdb')
+            ? enrichHomologPdbsForKb({ targetId: tid, maxStructures: 150, force }).catch(() => null)
+            : Promise.resolve(null),
+          run('chembl') ? enrichChemblLigandsForKb({ targetId: tid, maxTargets: 1 }).catch(() => null) : Promise.resolve(null),
+          run('alphafold') ? enrichAlphafoldDomainsForKb({ targetId: tid, maxTargets: 1 }).catch(() => null) : Promise.resolve(null),
+          run('emdb') ? enrichEmdbForKb({ targetId: tid, maxEntries: 6 }).catch(() => null) : Promise.resolve(null),
+          run('pdbe_kb') ? enrichPdbeKbForKb({ targetId: tid, maxTargets: 1 }).catch(() => null) : Promise.resolve(null),
+          run('string_ppi') ? enrichStringPpiForKb({ targetId: tid, maxTargets: 1 }).catch(() => null) : Promise.resolve(null),
+          run('europe_pmc') ? enrichEuropePmcForKb({ targetId: tid, maxItems: 4 }).catch(() => null) : Promise.resolve(null),
+          run('open_targets') ? enrichOpenTargetsForKb({ targetId: tid, maxTargets: 1 }).catch(() => null) : Promise.resolve(null),
+        ])
+        homologEnriched += homologPdb?.enriched ?? 0
+        homologLigandsLinked += homologPdb?.ligandsLinked ?? 0
+        results.push({ targetId: tid, homologPdb, chembl, alphafold, emdb, pdbeKb, stringPpi, europePmc, openTargets })
+      }
+      return NextResponse.json({
+        ok: true,
+        mode,
+        batchCount: results.length,
+        homologPdb: { enriched: homologEnriched, ligandsLinked: homologLigandsLinked },
+        results,
+      })
+    }
+
+    const [homologPdb, chembl, alphafold, emdb, pdbeKb, stringPpi, europePmc, openTargets] = await Promise.all([
+      run('homolog_pdb')
+        ? enrichHomologPdbsForKb({
+            targetId,
+            maxStructures: targetId ? 150 : Math.max(100, limit * 20),
+            force,
+          }).catch(() => null)
+        : Promise.resolve(null),
       run('chembl') ? enrichChemblLigandsForKb({ targetId, maxTargets: limit }).catch(() => null) : Promise.resolve(null),
       run('alphafold') ? enrichAlphafoldDomainsForKb({ targetId, maxTargets: limit }).catch(() => null) : Promise.resolve(null),
       run('emdb') ? enrichEmdbForKb({ targetId, maxEntries: limit + 4 }).catch(() => null) : Promise.resolve(null),
@@ -57,6 +113,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       ok: true,
       mode,
+      homologPdb,
       chembl,
       alphafold,
       emdb,

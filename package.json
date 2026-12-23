@@ -13,6 +13,7 @@
     "db:migrate": "prisma migrate dev",
     "db:reset": "prisma migrate reset",
     "test": "bun test tests/unit",
+    "test:integration": "node scripts/run-integration-tests.mjs",
     "check:routes": "node scripts/check-api-routes.mjs",
     "typecheck": "bun x tsc -p tsconfig.src.json --noEmit",
     "typecheck:all": "bun x tsc --noEmit",

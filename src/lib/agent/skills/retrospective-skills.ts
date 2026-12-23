@@ -49,6 +49,7 @@ export interface RetrospectiveSkillOverride {
   disabled?: boolean
   pinned?: boolean
   editedLesson?: string
+  updatedBy?: string
   updatedAt: string
 }
 
@@ -114,6 +115,7 @@ export async function saveSkillGovernanceOverride(
       patch.editedLesson !== undefined
         ? patch.editedLesson.trim() || undefined
         : prev?.editedLesson,
+    updatedBy: patch.updatedBy !== undefined ? patch.updatedBy : prev?.updatedBy,
     updatedAt: new Date().toISOString(),
   }
   current[patch.milestoneId] = next

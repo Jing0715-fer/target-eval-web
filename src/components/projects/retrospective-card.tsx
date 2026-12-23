@@ -84,8 +84,8 @@ export function RetrospectiveCard({
 
   if (loading) {
     return (
-      <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
-        <LoaderCircle className="size-3.5 animate-spin text-primary" />
+      <div className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5 text-xs text-muted-foreground dark:border-white/[0.08] dark:bg-white/[0.02]">
+        <LoaderCircle className="size-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
         正在计算项目预测偏差与复盘权重…
       </div>
     )
@@ -93,12 +93,12 @@ export function RetrospectiveCard({
 
   if (loadError && !card) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-600 dark:text-rose-300">
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-rose-50/60 p-3.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
         <span>复盘卡片加载失败：{loadError}</span>
         <button
           type="button"
           onClick={() => void loadSnapshot()}
-          className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-rose-500/30 px-2 text-[11px] hover:bg-rose-500/10"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-rose-300/70 bg-white px-2.5 text-[11px] font-medium transition hover:bg-rose-50 dark:border-rose-500/35 dark:bg-transparent dark:hover:bg-rose-500/15"
         >
           <RefreshCw className="size-3" />
           重试
@@ -112,11 +112,13 @@ export function RetrospectiveCard({
   const badge = OUTCOME_STYLE[card.outcome] ?? OUTCOME_STYLE.partial
 
   return (
-    <div className="space-y-3 rounded-xl border border-border bg-card p-3.5">
+    <div className="space-y-3 rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-white/[0.08] dark:bg-white/[0.02]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Scale className="size-4 text-primary" />
-          <span className="text-xs font-semibold">执行复盘闭环与经验权重校准</span>
+          <span className="inline-flex size-6 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300">
+            <Scale className="size-3.5" />
+          </span>
+          <span className="text-xs font-semibold text-foreground">执行复盘闭环与经验权重校准</span>
           <span className={cn('rounded-full border px-2 py-0.5 text-[10px] font-medium', badge.cls)}>
             {badge.label}
           </span>
@@ -125,7 +127,7 @@ export function RetrospectiveCard({
           type="button"
           disabled={syncing}
           onClick={() => void handleRunRetrospective()}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-primary/35 bg-primary/5 px-2.5 text-[11px] font-medium text-primary hover:bg-primary/15 disabled:opacity-50"
+          className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-indigo-200/80 bg-indigo-50/80 px-2.5 text-[11px] font-medium text-indigo-700 transition hover:bg-indigo-100/80 disabled:opacity-50 dark:border-indigo-400/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
         >
           <RefreshCw className={cn('size-3', syncing && 'animate-spin')} />
           {syncing ? '回写中…' : '刷新复盘并回写权重'}
@@ -133,48 +135,51 @@ export function RetrospectiveCard({
       </div>
 
       {feedback && (
-        <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+        <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
           <CheckCircle2 className="size-3.5 shrink-0" />
           <span>{feedback}</span>
         </div>
       )}
 
-      <div className="rounded-lg border border-primary/20 bg-primary/[0.04] px-3 py-2 text-[11.5px] leading-relaxed text-foreground">
-        <span className="font-semibold text-primary">校准建议：</span>
+      <div className="rounded-xl border border-indigo-200/75 bg-indigo-500/[0.03] px-3 py-2.5 text-[11.5px] leading-relaxed text-foreground dark:border-indigo-400/20 dark:bg-indigo-500/[0.05]">
+        <span className="font-semibold text-indigo-700 dark:text-indigo-300">校准建议：</span>
         {card.recommendedCalibration}
       </div>
 
       {/* 预测 vs 实测偏差列表 */}
       {card.deviations.length > 0 && (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-2.5 sm:grid-cols-2">
           {card.deviations.map(dev => (
-            <div key={dev.dimension} className="rounded-lg border border-border/80 bg-muted/20 p-2.5 text-[11px]">
+            <div
+              key={dev.dimension}
+              className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-2.5 text-[11px] dark:border-white/[0.08] dark:bg-white/[0.02]"
+            >
               <div className="flex items-center justify-between gap-1.5">
                 <span className="font-semibold text-foreground">{dev.label}</span>
                 <span
                   className={cn(
-                    'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
+                    'rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums',
                     dev.delta > 0
                       ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                       : dev.delta < 0
                         ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                        : 'bg-muted text-muted-foreground',
+                        : 'bg-slate-200/70 text-slate-600 dark:bg-white/10 dark:text-slate-300',
                   )}
                 >
                   {dev.delta > 0 ? `+${dev.delta}` : dev.delta}
                 </span>
               </div>
-              <div className="mt-1 grid grid-cols-2 gap-1.5 text-[10.5px]">
-                <div className="rounded bg-background/80 px-1.5 py-1">
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5 text-[10.5px]">
+                <div className="rounded-lg border border-slate-200/70 bg-white px-2 py-1 dark:border-white/[0.06] dark:bg-white/[0.03]">
                   <span className="text-muted-foreground">预测：</span>
-                  <span className="font-medium">{dev.predicted}</span>
+                  <span className="font-medium text-foreground">{dev.predicted}</span>
                 </div>
-                <div className="rounded bg-background/80 px-1.5 py-1">
+                <div className="rounded-lg border border-slate-200/70 bg-white px-2 py-1 dark:border-white/[0.06] dark:bg-white/[0.03]">
                   <span className="text-muted-foreground">实测：</span>
-                  <span className="font-medium">{dev.actual}</span>
+                  <span className="font-medium text-foreground">{dev.actual}</span>
                 </div>
               </div>
-              <p className="mt-1 text-[10.5px] text-muted-foreground">{dev.note}</p>
+              <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted-foreground">{dev.note}</p>
             </div>
           ))}
         </div>
@@ -182,40 +187,43 @@ export function RetrospectiveCard({
 
       {/* 阻塞与避坑要点 */}
       {card.pitfalls.length > 0 && (
-        <div className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/[0.05] px-3 py-2 text-[11px]">
-          <div className="flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300">
+        <div className="space-y-1 rounded-xl border border-amber-200/80 bg-amber-50/55 px-3 py-2.5 text-[11px] dark:border-amber-500/25 dark:bg-amber-500/[0.06]">
+          <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
             <AlertTriangle className="size-3.5" />
             关键阻塞与失败复盘（已沉淀至知识库）
           </div>
           {card.pitfalls.map((p, idx) => (
-            <div key={idx} className="text-muted-foreground">• {p}</div>
+            <div key={idx} className="leading-relaxed text-amber-900/80 dark:text-amber-200/85">• {p}</div>
           ))}
         </div>
       )}
 
       {/* 已回写的 KbTarget 经验权重 */}
       {calibrations.length > 0 && (
-        <div className="space-y-1.5 border-t border-border/70 pt-2">
-          <div className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
-            <Sparkles className="size-3 text-primary" />
+        <div className="space-y-2 border-t border-slate-200/70 pt-2.5 dark:border-white/[0.08]">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+            <Sparkles className="size-3 text-indigo-600 dark:text-indigo-400" />
             已生效的 KbTarget 历史经验权重
           </div>
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             {calibrations.map(({ targetId, weights }) => (
-              <div key={targetId} className="flex flex-wrap items-center gap-1.5 rounded-md border border-border/70 bg-muted/20 px-2.5 py-1.5 text-[11px]">
-                <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
+              <div
+                key={targetId}
+                className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/50 px-2.5 py-2 text-[11px] dark:border-white/[0.08] dark:bg-white/[0.02]"
+              >
+                <span className="rounded-full border border-indigo-200/80 bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-700 dark:border-indigo-400/30 dark:bg-indigo-500/15 dark:text-indigo-200">
                   {targetId}
                 </span>
-                <span className="font-mono text-[10px] text-muted-foreground">
+                <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
                   累计复盘 {weights.retrospectiveCount} 次
                 </span>
                 {weights.recommendedHostOverride && (
-                  <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
+                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                     优先宿主: {weights.recommendedHostOverride}
                   </span>
                 )}
                 {weights.avgResolutionA !== null && (
-                  <span className="rounded bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-700 dark:text-cyan-300">
+                  <span className="rounded-full bg-teal-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-teal-700 dark:text-teal-300">
                     均分辨: {weights.avgResolutionA} Å
                   </span>
                 )}

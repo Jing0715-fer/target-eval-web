@@ -17,11 +17,11 @@ export interface SharedPdbTableProps {
 export function SharedPdbTable({ shared }: SharedPdbTableProps) {
   if (shared.length === 0) return null
   return (
-    <div className="studio-card overflow-hidden rounded-xl border border-border bg-card">
+    <div className="te-card overflow-hidden">
       <div className="eval-scroll overflow-auto">
         <Table>
-          <TableHeader className="sticky top-0 z-10 bg-muted/70">
-            <TableRow className="border-input hover:bg-transparent dark:hover:bg-transparent">
+          <TableHeader className="te-table-head">
+            <TableRow className="border-black/[0.06] hover:bg-transparent dark:border-white/[0.06] dark:hover:bg-transparent">
               <TableHead className="eval-eyebrow h-9 pl-4 text-muted-foreground">PDB ID</TableHead>
               <TableHead className="eval-eyebrow h-9 text-muted-foreground">方法</TableHead>
               <TableHead className="eval-eyebrow h-9 text-muted-foreground">分辨率</TableHead>
@@ -37,14 +37,14 @@ export function SharedPdbTable({ shared }: SharedPdbTableProps) {
             {shared.map((s, i) => (
               <TableRow
                 key={`${s.pdbId}-${i}`}
-                className="border-border/60 hover:bg-muted/50"
+                className="border-black/[0.05] transition-colors hover:bg-black/[0.02] dark:border-white/[0.05] dark:hover:bg-white/[0.025]"
               >
                 <TableCell className="pl-4">
                   <a
                     href={`https://www.rcsb.org/structure/${s.pdbId}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="font-mono text-xs font-semibold text-primary underline-offset-2 hover:underline"
+                    className="te-link font-mono text-xs font-semibold underline-offset-2 hover:underline"
                   >
                     {s.pdbId}
                   </a>
@@ -57,7 +57,7 @@ export function SharedPdbTable({ shared }: SharedPdbTableProps) {
                     isNmr={s.isNmr}
                   />
                 </TableCell>
-                <TableCell className="font-mono text-xs tabular-nums text-foreground/80">
+                <TableCell className="font-mono text-xs tabular-nums text-foreground/85">
                   {formatResolution(s.resolution)}
                 </TableCell>
                 <TableCell>
@@ -66,11 +66,11 @@ export function SharedPdbTable({ shared }: SharedPdbTableProps) {
                       <span
                         key={`${c.uniprotId}-${j}`}
                         title={`${c.proteinName}${c.chainRanges ? ` · ${c.chainRanges}（UniProt 残基编号范围）` : ''}`}
-                        className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-primary"
+                        className="te-badge-cobalt inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[11px]"
                       >
                         {c.uniprotId}
                         {c.chainRanges && (
-                          <span className="rounded-sm bg-primary/10 px-1 text-[10px] text-primary">
+                          <span className="rounded-sm bg-[#3b5bdb]/10 px-1 text-[10px] tabular-nums dark:bg-[#5c7cfa]/20">
                             {c.chainRanges}
                           </span>
                         )}
@@ -79,7 +79,7 @@ export function SharedPdbTable({ shared }: SharedPdbTableProps) {
                   </div>
                 </TableCell>
                 <TableCell
-                  className="max-w-56 truncate text-xs text-foreground/80"
+                  className="max-w-56 truncate text-xs text-foreground/85"
                   title={s.title}
                 >
                   {s.title || '—'}
@@ -94,7 +94,7 @@ export function SharedPdbTable({ shared }: SharedPdbTableProps) {
                       target="_blank"
                       rel="noreferrer"
                       title={`PubMed ${s.pubmedId}`}
-                      className="inline-flex items-center gap-1 font-mono text-xs text-foreground/80 underline-offset-2 hover:text-primary hover:underline"
+                      className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-foreground/80 underline-offset-2 transition-colors hover:text-[#3b5bdb] hover:underline dark:hover:text-[#748ffc]"
                     >
                       {s.pubmedId}
                       <ExternalLink className="size-3" />
@@ -116,8 +116,8 @@ export function SharedPdbTable({ shared }: SharedPdbTableProps) {
 export function SharedStructuresHeader({ count, total }: { count: number; total: number }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Layers className="size-3.5 text-primary" />
-      <span className="eval-eyebrow text-muted-foreground">
+      <Layers className="size-3.5 text-[#3b5bdb] dark:text-[#748ffc]" />
+      <span className="eval-eyebrow tabular-nums text-muted-foreground">
         Shared Structures · 共有结构（{count} 个 · 覆盖 {total} 个靶点中的多个）
       </span>
     </div>

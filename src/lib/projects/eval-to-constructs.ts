@@ -9,6 +9,7 @@
  * - 基于历史 PDB 表达宿主频次与跨膜特征推导的优先表达宿主 + 推荐载体/标签组合
  */
 import { db } from '@/lib/db'
+import { isOwnedBy, type RequestOwner } from '@/lib/eval/request-guard'
 import type { AfDomainRange, UniprotFeature } from '@/lib/eval/types'
 import {
   extractLiteratureProtocols,
@@ -140,13 +141,15 @@ export function parsePdbChainRange(raw: string | null | undefined): { start: num
 export async function buildEvalConstructMatrix(
   projectId: string,
   jobId?: string,
+  owner?: RequestOwner,
 ): Promise<EvalConstructMatrixPreview> {
-  const project = await getProjectDetail(projectId)
+  const project = await getProjectDetail(projectId, owner)
   if (!project) throw new Error('项目不存在')
 
-  // 1) 选择来源 EvaluationJob（显式 jobId > 项目已关联的已完成评估 > 任意关联评估）
-  const candidateJobIds = jobId?.trim() ? [jobId.trim()] : project.jobIds
-  const jobs = candidateJobIds.length > 0
+  // 1) 选择来源 EvaluationJob（显式 jobId > 项目已关联的已完成评估 > 任意关联评估），严格过滤属主
+  const explicitJobId = jobId?.trim() || ''
+  const candidateJobIds = explicitJobId ? [explicitJobId] : project.jobIds
+  const rawJobs = candidateJobIds.length > 0
     ? await db.evaluationJob.findMany({
         where: { id: { in: candidateJobIds } },
         orderBy: { createdAt: 'desc' },
@@ -157,9 +160,15 @@ export async function buildEvalConstructMatrix(
           uniprotId: true,
           summary: true,
           pdbs: true,
+          ownerKey: true,
+          ownerMask: true,
         },
       })
     : []
+  const jobs = owner ? rawJobs.filter(j => isOwnedBy(j, owner)) : rawJobs
+  if (explicitJobId && owner && jobs.length === 0) {
+    throw new Error('指定的评估任务不存在或无权访问')
+  }
   const bestJob = jobs.find(j => j.status === 'done') ?? jobs[0] ?? null
 
   const summary = safeJson<Record<string, unknown>>(bestJob?.summary, {})

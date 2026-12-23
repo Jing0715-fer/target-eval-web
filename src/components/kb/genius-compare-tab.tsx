@@ -96,23 +96,23 @@ export function GeniusCompareTab({
   return (
     <section className="space-y-5">
       {/* 1. sourceType = genius_report 专属混合检索条 */}
-      <div className="rounded-xl border border-border bg-card p-4">
+      <div className="rounded-xl border-0 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Sparkles className="size-4 text-primary" />
+            <Sparkles className="size-4 text-[#3b5bdb] dark:text-[#748ffc]" />
             <h3 className="text-sm font-semibold">跨项目 Genius 实测与复盘检索</h3>
             <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10.5px] font-medium text-emerald-700 dark:text-emerald-300">
               sourceType = genius_report
             </span>
           </div>
-          <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-[11px]">
+          <div className="inline-flex gap-0.5 rounded-lg bg-[#f2f3f6] p-0.5 text-[11px] ring-1 ring-black/[0.05] dark:bg-[#0d0f15] dark:ring-white/[0.06]">
             <button
               type="button"
               onClick={() => setSearchMode('genius_only')}
               className={cn(
                 'rounded-md px-2.5 py-1 font-medium transition',
                 searchMode === 'genius_only'
-                  ? 'bg-background text-primary shadow-xs'
+                  ? 'bg-white font-semibold text-foreground shadow-[0_1px_2px_rgba(16,24,40,0.08),0_0_0_1px_rgba(16,24,40,0.06)] dark:bg-[#1a1e29] dark:text-[#f4f5f7] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.4)]'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -124,7 +124,7 @@ export function GeniusCompareTab({
               className={cn(
                 'rounded-md px-2.5 py-1 font-medium transition',
                 searchMode === 'all_kb'
-                  ? 'bg-background text-primary shadow-xs'
+                  ? 'bg-white font-semibold text-foreground shadow-[0_1px_2px_rgba(16,24,40,0.08),0_0_0_1px_rgba(16,24,40,0.06)] dark:bg-[#1a1e29] dark:text-[#f4f5f7] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.4)]'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -146,7 +146,7 @@ export function GeniusCompareTab({
           <button
             type="submit"
             disabled={searching || !searchQuery.trim()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#18181b] px-3 text-xs font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-[#27272a] disabled:opacity-40 dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa] dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]"
           >
             {searching ? <LoaderCircle className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}
             检索切块
@@ -154,7 +154,7 @@ export function GeniusCompareTab({
           <button
             type="button"
             onClick={() => onAskCompare(null)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-primary/35 bg-primary/5 px-3 text-xs font-medium text-primary hover:bg-primary/15"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3b5bdb]/25 bg-[#3b5bdb]/[0.06] px-3 text-xs font-medium text-[#3b5bdb] transition hover:bg-[#3b5bdb]/12 dark:border-[#5c7cfa]/30 dark:bg-[#5c7cfa]/12 dark:text-[#91a7ff] dark:hover:bg-[#5c7cfa]/20"
           >
             <MessageSquare className="size-3.5" />
             AI 对比内部实测与外部 PDB
@@ -210,11 +210,11 @@ export function GeniusCompareTab({
       </div>
 
       {/* 2. 历史制样条件横向对比表 */}
-      <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+      <div className="space-y-3 rounded-xl border-0 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-2">
-              <FlaskConical className="size-4 text-primary" />
+              <FlaskConical className="size-4 text-[#3b5bdb] dark:text-[#748ffc]" />
               <h3 className="text-sm font-semibold">历史制样条件横向对比表（跨项目 Genius 实测）</h3>
               <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground">
                 {data?.items.length ?? 0} / {data?.totalChunks ?? 0} 条记录

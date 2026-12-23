@@ -75,20 +75,26 @@ export async function getKbCompletenessMatrix(opts: { targetId?: string; limit?:
       id: true,
       uniprotId: true,
       proteinName: true,
-      functionText: true,
-      featuresJson: true,
       _count: { select: { structures: true, literatures: true } },
     },
   })
 
   const targetIds = targets.map(t => t.id)
-  const chunkGroups = targetIds.length > 0
-    ? await db.kbChunk.groupBy({
-        by: ['targetId', 'sourceType'],
-        where: { targetId: { in: targetIds } },
-        _count: { id: true },
-      })
-    : []
+  const [chunkGroups, profileFlags] = targetIds.length > 0
+    ? await Promise.all([
+        db.kbChunk.groupBy({
+          by: ['targetId', 'sourceType'],
+          where: { targetId: { in: targetIds } },
+          _count: { id: true },
+        }),
+        db.$queryRawUnsafe<Array<{ id: string; hasProfile: number }>>(
+          `SELECT id, (CASE WHEN (functionText IS NOT NULL AND functionText != '') OR (featuresJson IS NOT NULL AND featuresJson != '') THEN 1 ELSE 0 END) AS hasProfile FROM "KbTarget" WHERE id IN (${targetIds.map(() => '?').join(',')})`,
+          ...targetIds,
+        ).catch(() => []),
+      ])
+    : [[], []]
+
+  const hasProfileSet = new Set<string>(profileFlags.filter(r => Number(r.hasProfile) === 1).map(r => r.id))
 
   const chunkTypesByTarget = new Map<string, Set<string>>()
   for (const g of chunkGroups) {
@@ -114,7 +120,7 @@ export async function getKbCompletenessMatrix(opts: { targetId?: string; limit?:
   const items: TargetCompletenessRow[] = targets.map(t => {
     const types = chunkTypesByTarget.get(t.id) ?? new Set<string>()
     const sources: Record<DataSourceKey, boolean> = {
-      uniprot: Boolean(t.uniprotId && (t.functionText || t.featuresJson || types.has('uniprot_profile'))),
+      uniprot: Boolean(t.uniprotId && (hasProfileSet.has(t.id) || types.has('uniprot_profile'))),
       pdb: t._count.structures > 0 || types.has('pdb_conditions'),
       emdb: types.has('emdb_map'),
       pdbe_kb: types.has('pdbe_kb_sites'),

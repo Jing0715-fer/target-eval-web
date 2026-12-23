@@ -10,12 +10,12 @@ import {
   Globe2,
   History,
   LoaderCircle,
+  MessageSquare,
   PenLine,
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react'
 import { StudioShell } from '@/components/layout/studio-shell'
-import { WorkspaceHero } from '@/components/eval/app-shell'
 import { AppFooter } from '@/components/eval/app-footer'
 import { Stepper } from '@/components/eval/stepper'
 import { InputPanel } from '@/components/eval/input-panel'
@@ -27,6 +27,7 @@ import { BatchBar } from '@/components/eval/batch-bar'
 import { HistoryDialog, RecentEvaluations } from '@/components/eval/history'
 import { LlmConfigPanel } from '@/components/eval/llm-config-panel'
 import { KbChatDrawer, type KbActiveJobScope } from '@/components/eval/kb-chat-drawer'
+import { EvalToProjectModal, type EvalToProjectTarget } from '@/components/eval/eval-to-project-modal'
 import type { BatchReportListItem, JobListItem } from '@/components/eval/types'
 import { useEvaluationFlow } from '@/components/eval/use-evaluation-flow'
 import { useHighThroughputFlow } from '@/components/eval/use-high-throughput-flow'
@@ -46,83 +47,68 @@ function isAnalysisStage(stage: string | null | undefined): boolean {
   return /score|rating|llm|report|generat|summary/i.test(stage ?? '')
 }
 
-function EvalStudioHero() {
-  return (
-    <WorkspaceHero
-      eyebrow="Evaluation Studio"
-      eyebrowRight="结构解析可行性 · 文献纯化 · 载体设计"
-      titlePrefix="靶点结构解析"
-      titleAccent="可行性评估"
-      description={
-        <>
-          输入 UniProt ID、蛋白序列或 Word 评估表，自动汇集 PDB/BLAST 结构先例、PMC 文献 Methods 纯化方案与
-          <span className="whitespace-nowrap font-medium text-foreground"> X-ray · Cryo-EM · NMR </span>
-          三方法评分，一键生成自动载体设计总结并直连立项。
-        </>
-      }
-      chips={['文献 Methods 纯化提取', '自动载体设计总结', 'Word 评估表导入', '高通量逐组', '一键转立项']}
-    />
-  )
-}
 
 function WorkflowGuide() {
   const steps = [
-    { no: '01', title: '靶点输入', desc: 'UniProt · 序列 · 评估表', icon: PenLine, color: '#4f46e5', tint: 'var(--accent-light)' },
-    { no: '02', title: '结构与文献收集', desc: 'PDB · BLAST · PMC Methods 纯化', icon: Globe2, color: '#0d9488', tint: 'var(--cryoem-bg)' },
-    { no: '03', title: '可行性与载体设计', desc: '三方法评分 · 自动载体总结', icon: Sparkles, color: '#7c3aed', tint: 'var(--xray-bg)' },
-    { no: '04', title: '报告与转立项', desc: '关联线索 · 方案选型微调', icon: FileCheck2, color: '#d97706', tint: 'var(--nmr-bg)' },
+    { no: '01', title: '靶点输入', desc: 'UniProt · 序列 · 评估表', icon: PenLine },
+    { no: '02', title: '结构与文献收集', desc: 'PDB · BLAST · PMC 纯化', icon: Globe2 },
+    { no: '03', title: '可行性与载体', desc: '三方法评分 · 载体总结', icon: Sparkles },
+    { no: '04', title: '报告与转立项', desc: '关联线索 · 方案微调', icon: FileCheck2 },
   ]
-  const sources = ['UniProt', 'RCSB PDB', 'PDBe', 'PubMed / PMC', 'NCBI BLAST', 'AlphaFold DB']
+  const sources = ['UniProt', 'RCSB PDB', 'PDBe', 'PubMed/PMC', 'BLAST', 'AlphaFold']
   return (
     <motion.section
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28, delay: 0.06, ease: 'easeOut' }}
       aria-label="评估工作流"
-      className="relative shrink-0 overflow-hidden rounded-xl border border-border bg-card shadow-2xs"
+      className="shrink-0 overflow-hidden rounded-xl bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]"
     >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/35 to-transparent"
-      />
-      <header className="flex items-center gap-2 px-4 pt-3.5 pb-2">
-        <span className="lin-eyebrow text-primary">Workflow</span>
-        <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-foreground">四步自动化管线</h2>
-        <span className="ml-auto font-mono text-[10px] text-muted-foreground/70">提交后自动执行</span>
+      <header className="flex items-center gap-2 px-4 pt-3.5 pb-2.5">
+        <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#3b5bdb] dark:text-[#748ffc]">
+          Pipeline
+        </span>
+        <h2 className="text-[12.5px] font-semibold tracking-[-0.01em] text-[#111318] dark:text-[#f3f4f6]">
+          四步自动化管线
+        </h2>
+        <span className="ml-auto font-mono text-[10px] text-[#8b92a2] dark:text-[#767f8f]">
+          提交后自动执行
+        </span>
       </header>
-      <ol className="flex flex-col px-4 pb-3">
-        {steps.map((s, i) => (
-          <li key={s.no} className="group flex gap-3">
-            <div className="flex flex-col items-center" aria-hidden>
-              <span
-                className="flex size-7 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105"
-                style={{ backgroundColor: s.tint }}
-              >
-                <s.icon className="size-3.5" style={{ color: s.color }} />
-              </span>
-              {i < steps.length - 1 && (
-                <span className="my-1 w-px flex-1 bg-gradient-to-b from-border to-border/40" />
-              )}
-            </div>
-            <div className={cn('flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2', i < steps.length - 1 && 'pb-3')}>
-              <span className="text-[12.5px] font-medium text-foreground">{s.title}</span>
-              <span className="truncate text-[10.5px] text-muted-foreground">{s.desc}</span>
+      <ol className="grid grid-cols-1 gap-2 px-4 pb-3.5 sm:grid-cols-2">
+        {steps.map((s) => (
+          <li
+            key={s.no}
+            className="group flex items-start gap-2.5 rounded-lg bg-[#f8f9fb] px-2.5 py-2 ring-1 ring-black/[0.045] transition-colors hover:bg-[#f2f4f8] dark:bg-[#0d0f15] dark:ring-white/[0.055] dark:hover:bg-[#12151f]"
+          >
+            <span
+              className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-white text-[#3b5bdb] ring-1 ring-black/[0.06] dark:bg-[#1a1e29] dark:text-[#748ffc] dark:ring-white/[0.07]"
+              aria-hidden
+            >
+              <s.icon className="size-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-[9.5px] font-semibold text-[#8b92a2] dark:text-[#6f7785]">{s.no}</span>
+                <span className="truncate text-[12px] font-medium text-[#111318] dark:text-[#f3f4f6]">{s.title}</span>
+              </div>
+              <div className="mt-0.5 truncate text-[10.5px] text-[#646b7a] dark:text-[#868e9c]">{s.desc}</div>
             </div>
           </li>
         ))}
       </ol>
-      <div className="border-t border-border/70 px-4 pt-2.5 pb-3.5">
-        <div className="lin-eyebrow mb-1.5 text-muted-foreground/70">数据源</div>
-        <div className="flex flex-wrap gap-1">
-          {sources.map((s) => (
-            <span
-              key={s}
-              className="rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
-            >
-              {s}
-            </span>
-          ))}
-        </div>
+      <div className="flex flex-wrap items-center gap-1.5 border-t border-black/[0.055] bg-[#f8f9fb]/70 px-4 py-2 dark:border-white/[0.06] dark:bg-[#11131a]">
+        <span className="font-mono text-[9.5px] font-semibold uppercase tracking-wider text-[#8b92a2] dark:text-[#6f7785]">
+          数据源
+        </span>
+        {sources.map((s) => (
+          <span
+            key={s}
+            className="rounded bg-white px-1.5 py-0.5 font-mono text-[9.5px] text-[#4b5563] ring-1 ring-black/[0.06] dark:bg-white/[0.05] dark:text-[#b4bcc9] dark:ring-white/[0.07]"
+          >
+            {s}
+          </span>
+        ))}
       </div>
     </motion.section>
   )
@@ -137,7 +123,9 @@ export default function EvalStudioPage() {
   const [llmConfigOpen, setLlmConfigOpen] = useState(false)
   const [kbOpen, setKbOpen] = useState(false)
   const [kbJobScope, setKbJobScope] = useState<KbActiveJobScope | null>(null)
+  const [kbManualGlobal, setKbManualGlobal] = useState(false)
   const [linkedProjectInfo, setLinkedProjectInfo] = useState<{ id: string; code: string; name: string } | null>(null)
+  const [projectTransferTarget, setProjectTransferTarget] = useState<EvalToProjectTarget | null>(null)
   const [engine, setEngine] = useState<{ summary: string; isBuiltin: boolean }>({
     summary: 'Z.ai GLM-4.6（内置）',
     isBuiltin: true,
@@ -242,8 +230,40 @@ export default function EvalStudioPage() {
     void flow.loadBatchReport(id)
   }
 
+  // P6-2：并列分屏展开时，左侧切换评估任务或合并报告自动同步右侧知识库问答范围（用户主动点「切回全库」则尊重全库）
+  useEffect(() => {
+    if (!kbOpen || kbManualGlobal || htActive) return
+    if (flow.phase !== 'done') return
+    if (flow.batch?.mergedReport && flow.batch.view === 'merged') {
+      const nextId = flow.batch.mergedReport.id
+      setKbJobScope(prev =>
+        prev?.kind === 'batch' && prev.id === nextId
+          ? prev
+          : {
+              id: nextId,
+              label: flow.batch?.mergedReport?.title || `合并报告 ${nextId.slice(0, 8)}`,
+              targetId: null,
+              kind: 'batch',
+            },
+      )
+    } else if (flow.job) {
+      const nextId = flow.job.id
+      setKbJobScope(prev =>
+        prev?.kind === 'job' && prev.id === nextId
+          ? prev
+          : {
+              id: nextId,
+              label: flow.job?.summary?.uniprot?.proteinName || flow.job?.uniprotId || flow.job?.goal || `任务 ${nextId.slice(0, 8)}`,
+              targetId: activeTargetId,
+              kind: 'job',
+            },
+      )
+    }
+  }, [kbOpen, kbManualGlobal, htActive, flow.phase, flow.job, flow.batch?.mergedReport, flow.batch?.view, activeTargetId])
+
   const openKbForJobItem = (job: JobListItem) => {
     setHistoryOpen(false)
+    setKbManualGlobal(false)
     setKbJobScope({
       id: job.id,
       label: job.proteinName || job.title || job.uniprotId || `任务 ${job.id.slice(0, 8)}`,
@@ -255,6 +275,7 @@ export default function EvalStudioPage() {
 
   const openKbForBatchItem = (report: BatchReportListItem) => {
     setHistoryOpen(false)
+    setKbManualGlobal(false)
     setKbJobScope({
       id: report.id,
       label: report.title || `合并报告 ${report.id.slice(0, 8)}`,
@@ -264,49 +285,17 @@ export default function EvalStudioPage() {
     setKbOpen(true)
   }
 
-  const createProjectFromEval = async (opts: { fromJobId?: string; fromBatchReportId?: string }) => {
-    try {
-      // 若是从某个线索/项目跳转而来，直接关联到该项目并推进至 evaluating
-      if (linkedProjectInfo && opts.fromJobId) {
-        const res = await fetch(`/api/projects/${encodeURIComponent(linkedProjectInfo.id)}/jobs`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jobId: opts.fromJobId }),
-        }).then(r => r.json()).catch(() => null)
-        if (res?.ok) {
-          toast({
-            title: `已关联至 ${linkedProjectInfo.code}`,
-            description: '评估报告已挂载到项目档案，正在返回项目工作台…',
-          })
-          if (typeof window !== 'undefined') {
-            window.location.href = `/?projectId=${encodeURIComponent(linkedProjectInfo.id)}`
-          }
-          return
-        }
-      }
-
-      const res = await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(opts),
-      }).then(r => r.json())
-      if (res?.ok && res.project) {
-        toast({
-          title: `已转立项 ${res.project.code}`,
-          description: `项目「${res.project.name}」已创建并同步知识库，正在跳转项目工作台…`,
-        })
-        if (typeof window !== 'undefined') {
-          window.location.href = `/?projectId=${encodeURIComponent(res.project.id)}`
-        }
-      } else {
-        toast({ title: '转立项失败', description: res?.error || '请稍后重试', variant: 'destructive' })
-      }
-    } catch {
-      toast({ title: '转立项失败', description: '网络请求异常', variant: 'destructive' })
-    }
+  const openProjectTransferModal = (opts: EvalToProjectTarget) => {
+    setHistoryOpen(false)
+    setProjectTransferTarget(opts)
   }
 
-  const openKbFromHeader = () => {
+  const toggleKbPanel = () => {
+    if (kbOpen) {
+      setKbOpen(false)
+      return
+    }
+    setKbManualGlobal(false)
     if (flow.phase === 'done' && !htActive) {
       if (flow.batch?.mergedReport && flow.batch.view === 'merged') {
         setKbJobScope({
@@ -337,26 +326,27 @@ export default function EvalStudioPage() {
         linkedProjectInfo ? (
           <Link
             href={`/?projectId=${encodeURIComponent(linkedProjectInfo.id)}`}
-            className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/8 px-2.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
+            className="inline-flex items-center gap-1 rounded-md bg-[#3b5bdb]/[0.09] px-2 py-0.5 text-[11px] font-medium text-[#3b5bdb] transition hover:bg-[#3b5bdb]/[0.15] dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff]"
           >
             <FolderKanban className="size-3" />
             关联项目 {linkedProjectInfo.code}
           </Link>
         ) : (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-            <span className="size-1.5 rounded-full bg-[#0d9488]" />
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/[0.09] px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+            <span className="size-1.5 rounded-full bg-emerald-500" />
             LLM 引擎就绪
           </span>
         )
       }
-      onOpenKbAssistant={openKbFromHeader}
+      forceCompact={kbOpen}
+      onOpenKbAssistant={toggleKbPanel}
       headerActions={
         <>
           {flow.phase !== 'idle' && !flow.loadingHistoryJob && (
             <button
               type="button"
               onClick={handleNewEvaluation}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium text-[#4b5563] transition hover:bg-black/[0.045] hover:text-[#111318] dark:text-[#98a0b0] dark:hover:bg-white/[0.06] dark:hover:text-white"
             >
               <ArrowLeft className="size-3.5" />
               新评估
@@ -364,8 +354,22 @@ export default function EvalStudioPage() {
           )}
           <button
             type="button"
+            onClick={toggleKbPanel}
+            className={cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition',
+              kbOpen
+                ? 'bg-[#3b5bdb]/[0.1] text-[#3b5bdb] dark:bg-[#5c7cfa]/18 dark:text-[#91a7ff]'
+                : 'text-[#4b5563] hover:bg-black/[0.045] hover:text-[#111318] dark:text-[#98a0b0] dark:hover:bg-white/[0.06] dark:hover:text-white',
+            )}
+            title={kbOpen ? '收起右侧知识库问答分屏' : '展开右侧知识库问答，边看报告边提问'}
+          >
+            <MessageSquare className="size-3.5" />
+            <span className="hidden sm:inline">{kbOpen ? '收起问答' : '知识库问答'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setLlmConfigOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-[#4b5563] transition hover:bg-black/[0.045] hover:text-[#111318] dark:text-[#98a0b0] dark:hover:bg-white/[0.06] dark:hover:text-white"
           >
             <SlidersHorizontal className="size-3.5" />
             <span className="hidden sm:inline">LLM 引擎</span>
@@ -374,7 +378,7 @@ export default function EvalStudioPage() {
           <button
             type="button"
             onClick={() => setHistoryOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-[#4b5563] transition hover:bg-black/[0.045] hover:text-[#111318] dark:text-[#98a0b0] dark:hover:bg-white/[0.06] dark:hover:text-white"
           >
             <History className="size-3.5" />
             <span className="hidden sm:inline">历史评估</span>
@@ -382,14 +386,21 @@ export default function EvalStudioPage() {
         </>
       }
     >
-      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col overflow-x-clip px-4 py-5 sm:px-6 lg:px-8">
-        {flow.phase !== 'idle' && !flow.loadingHistoryJob && !htActive && (
+      <div className="flex min-h-[calc(100dvh-3rem)] min-w-0 flex-1 items-stretch print:block print:min-h-0">
+        <div className="flex min-h-[calc(100dvh-3rem)] min-w-0 flex-1 flex-col @container print:block print:min-h-0">
+          <main
+            className={cn(
+              'mx-auto flex w-full flex-1 flex-col overflow-x-clip px-4 py-4 sm:px-5 print:max-w-none print:p-0',
+              kbOpen ? 'max-w-none lg:px-4 xl:px-5' : 'max-w-[1720px] lg:px-6 xl:px-7',
+            )}
+          >
+        {flow.phase !== 'idle' && flow.phase !== 'done' && !flow.loadingHistoryJob && !htActive && (
           <Stepper step={step} className="mb-5" />
         )}
 
         {flow.loadingHistoryJob ? (
           <div className="flex flex-1 items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
-            <LoaderCircle className="size-5 animate-spin text-primary" />
+            <LoaderCircle className="size-5 animate-spin text-[#3b5bdb] dark:text-[#748ffc]" />
             正在加载评估作业…
           </div>
         ) : (
@@ -412,11 +423,42 @@ export default function EvalStudioPage() {
             )}
 
             {flow.phase === 'idle' && !htActive && (
-              <motion.div key="idle" {...viewMotion} className="flex flex-1 flex-col">
-                <EvalStudioHero />
+              <motion.div key="idle" {...viewMotion} className="flex flex-1 flex-col gap-4">
+                {/* 精密摘要条（Linear × Benchling） */}
+                <section className="rounded-xl bg-white px-5 py-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[#3b5bdb]/[0.09] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#3b5bdb] dark:bg-[#5c7cfa]/15 dark:text-[#748ffc]">
+                          Evaluation Studio
+                        </span>
+                        <span className="text-[11px] text-[#7b8394] dark:text-[#868e9c]">
+                          结构解析可行性 · 文献纯化 · 载体设计
+                        </span>
+                      </div>
+                      <h2 className="text-[15.5px] font-semibold tracking-[-0.015em] text-[#111318] sm:text-[16.5px] dark:text-[#f8f9fb]">
+                        从 UniProt ID、序列或评估表出发，一站式生成{' '}
+                        <span className="font-mono text-[#3b5bdb] dark:text-[#748ffc]">
+                          X-ray · Cryo-EM · NMR
+                        </span>{' '}
+                        可行性结论
+                      </h2>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {['PDB / BLAST 先例', 'PMC Methods 纯化', '自动载体总结', '高通量批量'].map(tag => (
+                        <span
+                          key={tag}
+                          className="rounded-md bg-[#f6f7fa] px-2 py-1 text-[11px] font-medium text-[#4b5563] ring-1 ring-black/[0.055] dark:bg-white/[0.045] dark:text-[#c9cfd9] dark:ring-white/[0.07]"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </section>
 
-                <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-                  <div className="lg:col-span-8 xl:col-span-7">
+                <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
+                  <div className="flex min-w-0 flex-col lg:col-span-7">
                     <InputPanel
                       submitting={flow.submitting || ht.starting}
                       submitError={flow.submitError}
@@ -431,11 +473,10 @@ export default function EvalStudioPage() {
                     />
                   </div>
                   <aside
-                    className="flex min-w-0 flex-col gap-4 lg:col-span-4 xl:col-span-5"
-                    aria-label="评估管线与最近评估"
+                    className="flex min-h-0 min-w-0 flex-col gap-4 lg:col-span-5"
+                    aria-label="最近评估与评估管线"
                   >
-                    <WorkflowGuide />
-                    <div className="flex max-h-[460px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xs">
+                    <div className="flex min-h-[380px] flex-1 flex-col overflow-hidden rounded-xl bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]">
                       <RecentEvaluations
                         refreshKey={historyKey}
                         onOpenJob={openHistoryJob}
@@ -443,9 +484,11 @@ export default function EvalStudioPage() {
                         onOpenHistory={() => setHistoryOpen(true)}
                         onAskKbJob={openKbForJobItem}
                         onAskKbBatch={openKbForBatchItem}
-                        onCreateProjectFromJob={(job) => void createProjectFromEval({ fromJobId: job.id })}
+                        onCreateProjectFromJob={(job) => openProjectTransferModal({ fromJobId: job.id, sourceLabel: job.title || job.uniprotId || undefined })}
+                        onCreateProjectFromBatch={(report) => openProjectTransferModal({ fromBatchReportId: report.id, sourceLabel: report.title })}
                       />
                     </div>
+                    <WorkflowGuide />
                   </aside>
                 </div>
               </motion.div>
@@ -501,11 +544,15 @@ export default function EvalStudioPage() {
                     onRegenerated={flow.updateMergedReport}
                     onCreateProject={() => {
                       if (flow.batch?.mergedReport) {
-                        void createProjectFromEval({ fromBatchReportId: flow.batch.mergedReport.id })
+                        openProjectTransferModal({
+                          fromBatchReportId: flow.batch.mergedReport.id,
+                          sourceLabel: flow.batch.mergedReport.title || undefined,
+                        })
                       }
                     }}
                     onAskKb={() => {
                       if (!flow.batch?.mergedReport) return
+                      setKbManualGlobal(false)
                       setKbJobScope({
                         id: flow.batch.mergedReport.id,
                         label: flow.batch.mergedReport.title || `合并报告 ${flow.batch.mergedReport.id.slice(0, 8)}`,
@@ -520,10 +567,16 @@ export default function EvalStudioPage() {
                     job={flow.job}
                     onNewEvaluation={handleNewEvaluation}
                     onCreateProject={() => {
-                      if (flow.job) void createProjectFromEval({ fromJobId: flow.job.id })
+                      if (flow.job) {
+                        openProjectTransferModal({
+                          fromJobId: flow.job.id,
+                          sourceLabel: flow.job.summary?.uniprot?.proteinName || flow.job.title || flow.job.uniprotId || undefined,
+                        })
+                      }
                     }}
                     onAskKb={() => {
                       if (!flow.job) return
+                      setKbManualGlobal(false)
                       setKbJobScope({
                         id: flow.job.id,
                         label: flow.job.summary?.uniprot?.proteinName || flow.job.uniprotId || flow.job.goal || `任务 ${flow.job.id.slice(0, 8)}`,
@@ -538,9 +591,25 @@ export default function EvalStudioPage() {
             )}
           </AnimatePresence>
         )}
-      </main>
+          </main>
 
-      <AppFooter engineSummary={engine.summary} />
+          <div className="mt-auto print:hidden">
+            <AppFooter engineSummary={engine.summary} />
+          </div>
+        </div>
+
+        <KbChatDrawer
+          open={kbOpen}
+          onOpenChange={setKbOpen}
+          layout="docked"
+          activeTargetId={activeTargetId}
+          activeJob={kbJobScope}
+          onClearActiveJob={() => {
+            setKbManualGlobal(true)
+            setKbJobScope(null)
+          }}
+        />
+      </div>
 
       <HistoryDialog
         open={historyOpen}
@@ -556,21 +625,51 @@ export default function EvalStudioPage() {
         }}
         onAskKbJob={openKbForJobItem}
         onAskKbBatch={openKbForBatchItem}
-        onCreateProjectFromJob={(job) => void createProjectFromEval({ fromJobId: job.id })}
+        onCreateProjectFromJob={(job) => openProjectTransferModal({ fromJobId: job.id, sourceLabel: job.title || job.uniprotId || undefined })}
+        onCreateProjectFromBatch={(report) => openProjectTransferModal({ fromBatchReportId: report.id, sourceLabel: report.title })}
+        onLinkJobsToProject={(pickedJobs) =>
+          openProjectTransferModal({
+            fromJobIds: pickedJobs.map(j => j.id),
+            sourceLabel:
+              pickedJobs.length === 1
+                ? (pickedJobs[0].proteinName || pickedJobs[0].title || pickedJobs[0].uniprotId || undefined)
+                : `${pickedJobs.length} 个评估任务`,
+          })
+        }
+      />
+
+      <EvalToProjectModal
+        target={projectTransferTarget}
+        defaultLinkedProjectId={linkedProjectInfo?.id ?? null}
+        onClose={() => setProjectTransferTarget(null)}
+        onSuccess={({ mode, project, count, skippedCount }) => {
+          setProjectTransferTarget(null)
+          setHistoryKey(k => k + 1)
+          const batchSummary =
+            typeof count === 'number'
+              ? `本次新关联 ${count} 个任务${skippedCount ? `（跳过已关联 ${skippedCount} 个）` : ''}`
+              : null
+          toast({
+            title: mode === 'link' ? `已关联至 ${project.code}` : `已转立项 ${project.code}`,
+            description: mode === 'link'
+              ? `${batchSummary ? `${batchSummary}，` : ''}评估报告已挂载到项目「${project.name}」，可点击列表中的项目徽标直接跳转。`
+              : `项目「${project.name}」已创建并同步知识库，可点击列表中的项目徽标直接跳转。`,
+            action: (
+              <a
+                href={`/?projectId=${encodeURIComponent(project.id)}`}
+                className="inline-flex h-7 shrink-0 items-center rounded-md bg-[#18181b] px-2.5 text-[11px] font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa]"
+              >
+                打开项目
+              </a>
+            ),
+          })
+        }}
       />
 
       <LlmConfigPanel
         open={llmConfigOpen}
         onOpenChange={setLlmConfigOpen}
         onEngineChange={handleEngineChange}
-      />
-
-      <KbChatDrawer
-        open={kbOpen}
-        onOpenChange={setKbOpen}
-        activeTargetId={activeTargetId}
-        activeJob={kbJobScope}
-        onClearActiveJob={() => setKbJobScope(null)}
       />
     </StudioShell>
   )

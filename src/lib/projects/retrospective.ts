@@ -10,6 +10,7 @@
  *    成功/失败去垢剂记录、平均实测分辨率与校准建议），用于后续靶点评估与构建体预填自动校准。
  */
 import { db } from '@/lib/db'
+import { isOwnedBy, type RequestOwner } from '@/lib/eval/request-guard'
 import { upsertSingleKbChunk } from '@/lib/kb/chunk-utils'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
 import { STAGE_MAP, type MilestoneParams } from './constants'
@@ -486,6 +487,7 @@ export async function getTargetExperienceCalibration(targetId: string | null | u
 export async function runProjectRetrospective(
   projectId: string,
   trigger: RetrospectiveTrigger = 'manual',
+  owner?: RequestOwner,
 ): Promise<{
   card: ProjectRetrospectiveCard
   targetsUpdated: number
@@ -504,14 +506,15 @@ export async function runProjectRetrospective(
   const targetIds = safeJson<string[]>(p.targetIdsJson, [])
   const jobIds = safeJson<string[]>(p.jobIdsJson, [])
 
-  // 读取首个关联评估任务的评分作为预测基线
+  // 读取首个关联评估任务的评分作为预测基线（传入 owner 时做属主过滤）
   let predicted: RetrospectiveBuildInput['predicted'] = null
   if (jobIds.length > 0) {
-    const jobs = await db.evaluationJob.findMany({
+    const rawJobs = await db.evaluationJob.findMany({
       where: { id: { in: jobIds } },
-      select: { id: true, status: true, summary: true },
+      select: { id: true, status: true, summary: true, ownerKey: true, ownerMask: true },
       orderBy: { createdAt: 'desc' },
     })
+    const jobs = owner ? rawJobs.filter(j => isOwnedBy(j, owner)) : rawJobs
     const doneJob = jobs.find(j => j.status === 'done' && j.summary) ?? jobs[0]
     if (doneJob?.summary) {
       const sum = safeJson<Record<string, unknown>>(doneJob.summary, {})
@@ -607,7 +610,7 @@ export async function runProjectRetrospective(
 }
 
 /** 仅读取（不写入）项目的复盘预览与关联靶点经验权重 */
-export async function getProjectRetrospectiveSnapshot(projectId: string) {
+export async function getProjectRetrospectiveSnapshot(projectId: string, owner?: RequestOwner) {
   await ensureKbSchema()
   const p = await db.project.findUnique({
     where: { id: projectId },
@@ -623,11 +626,12 @@ export async function getProjectRetrospectiveSnapshot(projectId: string) {
 
   let predicted: RetrospectiveBuildInput['predicted'] = null
   if (jobIds.length > 0) {
-    const jobs = await db.evaluationJob.findMany({
+    const rawJobs = await db.evaluationJob.findMany({
       where: { id: { in: jobIds } },
-      select: { id: true, status: true, summary: true },
+      select: { id: true, status: true, summary: true, ownerKey: true, ownerMask: true },
       orderBy: { createdAt: 'desc' },
     })
+    const jobs = owner ? rawJobs.filter(j => isOwnedBy(j, owner)) : rawJobs
     const doneJob = jobs.find(j => j.status === 'done' && j.summary) ?? jobs[0]
     if (doneJob?.summary) {
       const sum = safeJson<Record<string, unknown>>(doneJob.summary, {})

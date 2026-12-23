@@ -1,10 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Check, ExternalLink, FolderPlus, Layers, LoaderCircle, Sparkles } from 'lucide-react'
+import { AlertTriangle, Check, ExternalLink, FolderPlus, Layers, Link2, LoaderCircle, Sparkles } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { toast } from '@/hooks/use-toast'
+import { formatProjectDisplayMeta } from '@/lib/projects/display'
 import { cn } from '@/lib/utils'
 import type { MultiTargetComparison } from '@/lib/agent/multi-target-agent'
 import { getLlmEngineOverride } from './api'
@@ -53,10 +54,13 @@ export function MultiTargetCompareDialog({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [data, setData] = useState<CompareApiResponse | null>(null)
-  // P5-3：一键批量立项选择与结果跟踪
+  // P5-3：一键批量立项（支持新建项目或关联已有项目）
   const [selectedJobIds, setSelectedJobIds] = useState<Record<string, boolean>>({})
   const [creatingProjects, setCreatingProjects] = useState(false)
-  const [createdProjects, setCreatedProjects] = useState<Record<string, { id: string; code: string }>>({})
+  const [createdProjects, setCreatedProjects] = useState<Record<string, { id: string; code: string; linked?: boolean }>>({})
+  const [targetMode, setTargetMode] = useState<'create' | 'link'>('create')
+  const [existingProjects, setExistingProjects] = useState<Array<{ id: string; code: string; name: string; geniusCode?: string | null; clientOrg?: string | null; owner?: string | null }>>([])
+  const [targetProjectId, setTargetProjectId] = useState('')
 
   const idsKey = jobIds.join(',')
 
@@ -66,7 +70,17 @@ export function MultiTargetCompareDialog({
     setError(null)
     setSelectedJobIds({})
     setCreatedProjects({})
+    setTargetMode('create')
     void runCompare()
+    fetch('/api/projects')
+      .then(r => r.json())
+      .then((json: { ok?: boolean; items?: Array<{ id: string; code: string; name: string; geniusCode?: string | null; clientOrg?: string | null; owner?: string | null }> }) => {
+        if (json?.ok && Array.isArray(json.items)) {
+          setExistingProjects(json.items)
+          if (json.items.length > 0) setTargetProjectId(prev => prev || json.items![0].id)
+        }
+      })
+      .catch(() => undefined)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, idsKey])
 
@@ -117,21 +131,30 @@ export function MultiTargetCompareDialog({
       item => selectedJobIds[item.jobId] && !createdProjects[item.jobId],
     )
     if (targets.length === 0) return
+    if (targetMode === 'link' && !targetProjectId) {
+      toast({ title: '请选择已有项目', variant: 'destructive' })
+      return
+    }
     setCreatingProjects(true)
     let okCount = 0
     try {
       for (const item of targets) {
-        const priority = item.tier === 'P0' ? 'high' : item.tier === 'P1' ? 'medium' : 'low'
-        const res = await fetch('/api/projects', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fromJobId: item.jobId,
-            priority,
-            methodGoal: item.recommendedMethod,
-            summary: `[多靶点组合立项 · ${item.tier} #${item.rank}] ${item.rationale}`,
-          }),
-        })
+        const res = targetMode === 'link'
+          ? await fetch(`/api/projects/${encodeURIComponent(targetProjectId)}/links`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ jobId: item.jobId }),
+            })
+          : await fetch('/api/projects', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                fromJobId: item.jobId,
+                priority: item.tier === 'P0' ? 'high' : item.tier === 'P1' ? 'medium' : 'low',
+                methodGoal: item.recommendedMethod,
+                summary: `[多靶点组合立项 · ${item.tier} #${item.rank}] ${item.rationale}`,
+              }),
+            })
         const json = (await res.json().catch(() => ({}))) as {
           ok?: boolean
           project?: { id: string; code: string }
@@ -140,17 +163,17 @@ export function MultiTargetCompareDialog({
           okCount += 1
           setCreatedProjects(prev => ({
             ...prev,
-            [item.jobId]: { id: json.project!.id, code: json.project!.code },
+            [item.jobId]: { id: json.project!.id, code: json.project!.code, linked: targetMode === 'link' },
           }))
         }
       }
       if (okCount > 0) {
         toast({
-          title: `已一键立项 ${okCount} 个项目`,
-          description: '已自动带入评估快照与默认构建体，可前往「项目管理」继续跟进。',
+          title: targetMode === 'link' ? `已将 ${okCount} 项评估关联到已有项目` : `已一键立项 ${okCount} 个项目`,
+          description: '评估报告已同步挂载至项目档案，可前往「项目管理」继续跟进。',
         })
       } else {
-        toast({ title: '立项未成功', description: '请检查所选评估作业是否仍在服务端保留期内', variant: 'destructive' })
+        toast({ title: '操作未成功', description: '请检查所选评估作业是否仍在服务端保留期内', variant: 'destructive' })
       }
     } finally {
       setCreatingProjects(false)
@@ -161,14 +184,14 @@ export function MultiTargetCompareDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] w-full flex-col gap-3 overflow-hidden rounded-xl sm:max-w-3xl">
+      <DialogContent className="te-card flex max-h-[86vh] w-full flex-col gap-3 overflow-hidden sm:max-w-3xl dark:bg-[#141720]">
         <DialogHeader className="text-left">
-          <p className="lin-eyebrow text-primary">Multi-Target Comparison · 多靶点横向对比 Agent</p>
-          <DialogTitle className="mt-1 flex items-center gap-2 text-lg font-semibold">
-            <Layers className="size-4 text-primary" />
+          <p className="lin-eyebrow text-[#3b5bdb] dark:text-[#748ffc]">Multi-Target Comparison · 多靶点横向对比 Agent</p>
+          <DialogTitle className="mt-1 flex items-center gap-2 text-base font-semibold tracking-tight">
+            <Layers className="size-4 text-[#3b5bdb] dark:text-[#748ffc]" />
             立项优先级排序与风险矩阵（{jobIds.length} 个靶点）
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-xs">
             基于评分基线、PDB 分辨率、结构覆盖率与内部经验库，输出 P0/P1/P2 立项优先级与跨靶点风险矩阵
           </DialogDescription>
         </DialogHeader>
@@ -213,21 +236,21 @@ export function MultiTargetCompareDialog({
           {cmp && (
             <>
               {/* 执行决策建议 */}
-              <div className="rounded-lg border border-primary/25 bg-primary/[0.04] p-3 text-xs leading-relaxed">
-                <div className="mb-1 flex flex-wrap items-center gap-2">
+              <div className="te-tray rounded-xl border border-[#3b5bdb]/20 bg-[#3b5bdb]/[0.04] p-3.5 text-xs leading-relaxed dark:border-[#748ffc]/25 dark:bg-[#4c6ef5]/[0.08]">
+                <div className="mb-1.5 flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-foreground">CRO 立项资源分配建议</span>
                   {cmp.internalExperienceApplied && (
-                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                    <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                       已结合内部经验
                     </span>
                   )}
                   {data?.usedFallback && (
-                    <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                    <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
                       确定性排序兜底
                     </span>
                   )}
                   {data?.agentMeta && (
-                    <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+                    <span className="ml-auto font-mono text-[10px] tabular-nums text-muted-foreground">
                       {(data.agentMeta.durationMs / 1000).toFixed(1)}s
                     </span>
                   )}
@@ -239,90 +262,136 @@ export function MultiTargetCompareDialog({
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="lin-eyebrow text-muted-foreground">立项优先级排序 · Priority Ranking</span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={
-                      creatingProjects ||
-                      cmp.priorityRanking.every(r => !selectedJobIds[r.jobId] || Boolean(createdProjects[r.jobId]))
-                    }
-                    onClick={() => void handleBatchCreateProjects()}
-                    className="h-7 gap-1.5 border-emerald-500/40 bg-emerald-500/[0.06] px-2.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
-                  >
-                    {creatingProjects ? (
-                      <LoaderCircle className="size-3 animate-spin" />
-                    ) : (
-                      <FolderPlus className="size-3" />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-[10.5px]">
+                      <button
+                        type="button"
+                        onClick={() => setTargetMode('create')}
+                        className={cn(
+                          'rounded px-2 py-0.5 font-medium transition',
+                          targetMode === 'create' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        新建项目
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTargetMode('link')}
+                        disabled={existingProjects.length === 0}
+                        className={cn(
+                          'rounded px-2 py-0.5 font-medium transition disabled:opacity-40',
+                          targetMode === 'link' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        关联已有项目
+                      </button>
+                    </div>
+                    {targetMode === 'link' && existingProjects.length > 0 && (
+                      <select
+                        value={targetProjectId}
+                        onChange={e => setTargetProjectId(e.target.value)}
+                        className="h-7 max-w-[200px] rounded-md border border-border bg-background px-2 text-[11px] outline-none focus:border-primary"
+                      >
+                        {existingProjects.map(p => {
+                          const meta = formatProjectDisplayMeta(p, 0)
+                          return (
+                            <option key={p.id} value={p.id}>
+                              {meta.displayCode} · {meta.displayName}
+                            </option>
+                          )
+                        })}
+                      </select>
                     )}
-                    一键批量立项（已选{' '}
-                    {cmp.priorityRanking.filter(r => selectedJobIds[r.jobId] && !createdProjects[r.jobId]).length} 个）
-                  </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        creatingProjects ||
+                        (targetMode === 'link' && !targetProjectId) ||
+                        cmp.priorityRanking.every(r => !selectedJobIds[r.jobId] || Boolean(createdProjects[r.jobId]))
+                      }
+                      onClick={() => void handleBatchCreateProjects()}
+                      className="h-7 gap-1.5 border-emerald-500/40 bg-emerald-500/[0.06] px-2.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
+                    >
+                      {creatingProjects ? (
+                        <LoaderCircle className="size-3 animate-spin" />
+                      ) : targetMode === 'link' ? (
+                        <Link2 className="size-3" />
+                      ) : (
+                        <FolderPlus className="size-3" />
+                      )}
+                      {targetMode === 'link' ? '批量关联项目' : '一键批量立项'}（已选{' '}
+                      {cmp.priorityRanking.filter(r => selectedJobIds[r.jobId] && !createdProjects[r.jobId]).length} 个）
+                    </Button>
+                  </div>
                 </div>
-                <div className="overflow-x-auto rounded-lg border border-border">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
-                      <tr>
-                        <th className="w-8 px-2 py-2 text-center font-medium">选</th>
-                        <th className="px-3 py-2 font-medium">顺位 / 分级</th>
-                        <th className="px-3 py-2 font-medium">靶点</th>
-                        <th className="px-3 py-2 font-medium">主力路线</th>
-                        <th className="px-3 py-2 font-medium">排序依据</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/70">
-                      {cmp.priorityRanking.map(item => {
-                        const created = createdProjects[item.jobId]
-                        return (
-                          <tr key={item.jobId} className="align-top">
-                            <td className="px-2 py-2 text-center">
-                              {created ? (
-                                <Check className="mx-auto size-3.5 text-emerald-600 dark:text-emerald-400" />
-                              ) : (
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(selectedJobIds[item.jobId])}
-                                  onChange={e =>
-                                    setSelectedJobIds(prev => ({ ...prev, [item.jobId]: e.target.checked }))
-                                  }
-                                  className="size-3.5 rounded border-border accent-emerald-600"
-                                />
-                              )}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2">
-                              <span className="mr-1.5 font-mono font-semibold text-foreground">#{item.rank}</span>
-                              <span
-                                className={cn(
-                                  'inline-flex rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold',
-                                  TIER_CLS[item.tier],
+                <div className="te-card overflow-hidden">
+                  <div className="eval-scroll overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="te-table-head border-b border-black/[0.06] text-[10.5px] text-muted-foreground dark:border-white/[0.06]">
+                        <tr>
+                          <th className="eval-eyebrow w-8 px-2 py-2.5 text-center font-medium">选</th>
+                          <th className="eval-eyebrow px-3 py-2.5 font-medium">顺位 / 分级</th>
+                          <th className="eval-eyebrow px-3 py-2.5 font-medium">靶点</th>
+                          <th className="eval-eyebrow px-3 py-2.5 font-medium">主力路线</th>
+                          <th className="eval-eyebrow px-3 py-2.5 font-medium">排序依据</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+                        {cmp.priorityRanking.map(item => {
+                          const created = createdProjects[item.jobId]
+                          return (
+                            <tr key={item.jobId} className="align-top transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.025]">
+                              <td className="px-2 py-2.5 text-center">
+                                {created ? (
+                                  <Check className="mx-auto size-3.5 text-emerald-600 dark:text-emerald-400" />
+                                ) : (
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(selectedJobIds[item.jobId])}
+                                    onChange={e =>
+                                      setSelectedJobIds(prev => ({ ...prev, [item.jobId]: e.target.checked }))
+                                    }
+                                    className="size-3.5 rounded border-border accent-[#3b5bdb]"
+                                  />
                                 )}
-                              >
-                                {item.tier}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2 font-medium text-foreground">
-                              <div>{item.label || jobLabels[item.jobId] || item.jobId}</div>
-                              {created && (
-                                <a
-                                  href={`/projects?id=${encodeURIComponent(created.id)}`}
-                                  className="mt-0.5 inline-flex items-center gap-1 font-mono text-[10px] text-emerald-700 hover:underline dark:text-emerald-400"
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5">
+                                <span className="mr-1.5 font-mono font-semibold tabular-nums text-foreground">#{item.rank}</span>
+                                <span
+                                  className={cn(
+                                    'inline-flex rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold',
+                                    TIER_CLS[item.tier],
+                                  )}
                                 >
-                                  已立项 {created.code}
-                                  <ExternalLink className="size-2.5" />
-                                </a>
-                              )}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-primary">
-                              {item.recommendedMethod}
-                            </td>
-                            <td className="px-3 py-2 text-[11px] leading-relaxed text-foreground/85">
-                              {item.rationale}
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
+                                  {item.tier}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2.5 font-medium text-foreground">
+                                <div>{item.label || jobLabels[item.jobId] || item.jobId}</div>
+                                {created && (
+                                  <a
+                                    href={`/?projectId=${encodeURIComponent(created.id)}`}
+                                    className="mt-0.5 inline-flex items-center gap-1 font-mono text-[10px] text-emerald-700 hover:underline dark:text-emerald-400"
+                                  >
+                                    {created.linked ? `已关联 ${created.code}` : `已立项 ${created.code}`}
+                                    <ExternalLink className="size-2.5" />
+                                  </a>
+                                )}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] font-medium text-[#3b5bdb] dark:text-[#748ffc]">
+                                {item.recommendedMethod}
+                              </td>
+                              <td className="px-3 py-2.5 text-[11px] leading-relaxed text-foreground/85">
+                                {item.rationale}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
 
@@ -330,40 +399,42 @@ export function MultiTargetCompareDialog({
               {cmp.riskMatrix.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="lin-eyebrow text-muted-foreground">跨靶点风险矩阵 · Risk Matrix</div>
-                  <div className="overflow-x-auto rounded-lg border border-border">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
-                        <tr>
-                          <th className="px-3 py-2 font-medium">风险维度</th>
-                          <th className="px-3 py-2 font-medium">严重度</th>
-                          <th className="px-3 py-2 font-medium">涉及靶点</th>
-                          <th className="px-3 py-2 font-medium">缓解策略</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/70">
-                        {cmp.riskMatrix.map((row, i) => (
-                          <tr key={`${row.dimension}-${i}`} className="align-top">
-                            <td className="px-3 py-2 font-medium text-foreground">{row.dimension}</td>
-                            <td className="whitespace-nowrap px-3 py-2">
-                              <span
-                                className={cn(
-                                  'rounded px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase',
-                                  SEVERITY_CLS[row.severity],
-                                )}
-                              >
-                                {row.severity}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2 text-[11px] text-muted-foreground">
-                              {row.affectedTargets.join('、')}
-                            </td>
-                            <td className="px-3 py-2 text-[11px] leading-relaxed text-foreground/85">
-                              {row.mitigation}
-                            </td>
+                  <div className="te-card overflow-hidden">
+                    <div className="eval-scroll overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="te-table-head border-b border-black/[0.06] text-[10.5px] text-muted-foreground dark:border-white/[0.06]">
+                          <tr>
+                            <th className="eval-eyebrow px-3 py-2.5 font-medium">风险维度</th>
+                            <th className="eval-eyebrow px-3 py-2.5 font-medium">严重度</th>
+                            <th className="eval-eyebrow px-3 py-2.5 font-medium">涉及靶点</th>
+                            <th className="eval-eyebrow px-3 py-2.5 font-medium">缓解策略</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+                          {cmp.riskMatrix.map((row, i) => (
+                            <tr key={`${row.dimension}-${i}`} className="align-top transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.025]">
+                              <td className="px-3 py-2.5 font-medium text-foreground">{row.dimension}</td>
+                              <td className="whitespace-nowrap px-3 py-2.5">
+                                <span
+                                  className={cn(
+                                    'rounded px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase',
+                                    SEVERITY_CLS[row.severity],
+                                  )}
+                                >
+                                  {row.severity}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2.5 text-[11px] text-muted-foreground">
+                                {row.affectedTargets.join('、')}
+                              </td>
+                              <td className="px-3 py-2.5 text-[11px] leading-relaxed text-foreground/85">
+                                {row.mitigation}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </div>
               )}

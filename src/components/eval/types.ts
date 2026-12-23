@@ -274,6 +274,14 @@ export interface BatchReportInfo {
   fromCache?: boolean
 }
 
+/** 评估记录反向关联的项目徽标（P6-3 双向联动） */
+export interface LinkedProjectBadge {
+  id: string
+  code: string
+  name: string
+  stage: string
+}
+
 /** 合并报告历史列表项（v1.13：批量评估历史记录） */
 export interface BatchReportListItem {
   id: string
@@ -282,6 +290,8 @@ export interface BatchReportListItem {
   status: 'running' | 'done' | 'error'
   hasContent: boolean
   createdAt: string
+  /** P6-3：已挂载/转立项的项目列表 */
+  linkedProjects?: LinkedProjectBadge[]
 }
 
 // ─── 评估表 LLM 智能解析 ──────────────────────────────────────
@@ -999,6 +1009,8 @@ export interface JobListItem {
   overallScore: number | null
   /** v2.36：本地缓存回退条目（服务端实例已回收） */
   fromCache?: boolean
+  /** P6-3：已挂载/转立项的项目列表 */
+  linkedProjects?: LinkedProjectBadge[]
 }
 
 // ─── v2.22 高通量评估 ───────────────────────────────────────────────────────

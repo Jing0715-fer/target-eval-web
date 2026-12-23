@@ -49,14 +49,32 @@ export function RetrospectiveSkillsPanel() {
     patch: { disabled?: boolean; pinned?: boolean; editedLesson?: string },
   ) {
     setBusyId(milestoneId)
+    setError(null)
     try {
+      let role = 'admin'
+      let actor = '管理员'
+      try {
+        const savedRole = window.localStorage.getItem('targeteval.projectRole')
+        if (savedRole === 'admin' || savedRole === 'pm' || savedRole === 'researcher') {
+          role = savedRole
+        }
+        const savedActor = window.localStorage.getItem('targeteval.projectActor')
+        if (savedActor?.trim()) actor = savedActor.trim()
+      } catch {
+        // 忽略隐私模式 localStorage 异常
+      }
       const res = await fetch('/api/agent/skills', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-project-role': role,
+          'x-project-actor': encodeURIComponent(actor),
+        },
         body: JSON.stringify({ milestoneId, ...patch }),
       })
       const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean
+        error?: string
         override?: { disabled?: boolean; pinned?: boolean; editedLesson?: string }
       }
       if (res.ok && json.ok && json.override) {
@@ -73,6 +91,8 @@ export function RetrospectiveSkillsPanel() {
           ),
         )
         if (patch.editedLesson !== undefined) setEditingId(null)
+      } else if (json.error) {
+        setError(json.error)
       }
     } finally {
       setBusyId(null)
@@ -80,11 +100,11 @@ export function RetrospectiveSkillsPanel() {
   }
 
   return (
-    <div className="space-y-2 border-t border-border/70 pt-3">
+    <div className="space-y-2.5 border-t border-black/[0.06] pt-3 dark:border-white/[0.06]">
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
           <ShieldCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-          复盘技能审核台（{records.filter(r => !r.disabled).length}/{records.length} 条生效）
+          复盘技能审核台（<span className="font-mono tabular-nums">{records.filter(r => !r.disabled).length}/{records.length}</span> 条生效）
         </span>
         <Button
           type="button"
@@ -106,7 +126,7 @@ export function RetrospectiveSkillsPanel() {
           暂无可沉淀的项目复盘里程碑；在「项目管理」中记录实验教训或参数后会自动出现在此供审核。
         </p>
       ) : (
-        <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+        <div className="eval-scroll max-h-56 space-y-1.5 overflow-y-auto pr-1">
           {records.slice(0, 12).map(r => {
             const id = r.milestoneId ?? `${r.projectCode}-${r.title}`
             const isEditing = editingId === id
@@ -115,25 +135,25 @@ export function RetrospectiveSkillsPanel() {
               <div
                 key={id}
                 className={cn(
-                  'rounded-md border px-2.5 py-2 text-[11px] transition',
+                  'rounded-lg px-3 py-2 text-[11px] transition',
                   r.disabled
-                    ? 'border-border/60 bg-muted/30 opacity-60'
+                    ? 'border border-black/[0.05] bg-black/[0.02] opacity-60 dark:border-white/[0.05] dark:bg-white/[0.02]'
                     : r.pinned
-                      ? 'border-emerald-500/40 bg-emerald-500/[0.05]'
-                      : 'border-border/80 bg-background/85',
+                      ? 'border border-emerald-500/35 bg-emerald-500/[0.05]'
+                      : 'te-card rounded-lg',
                 )}
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                    <span className="font-semibold text-primary">[{r.projectCode}]</span>
+                    <span className="font-semibold text-[#3b5bdb] dark:text-[#748ffc]">[{r.projectCode}]</span>
                     <span className="text-muted-foreground">{r.stage}</span>
                     {r.pinned && (
-                      <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-emerald-700 dark:text-emerald-300">
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300">
                         置顶金标准
                       </span>
                     )}
                     {r.disabled && (
-                      <span className="rounded bg-muted px-1 py-0.5 text-muted-foreground">已屏蔽</span>
+                      <span className="rounded bg-black/[0.05] px-1.5 py-0.5 text-muted-foreground dark:bg-white/[0.07]">已屏蔽</span>
                     )}
                   </div>
                   {r.milestoneId && (

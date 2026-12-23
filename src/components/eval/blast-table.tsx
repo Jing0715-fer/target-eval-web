@@ -21,11 +21,11 @@ export function BlastTable({ hits, outsideHits, rangeLabel }: { hits: BlastHit[]
   const visible = collapsed ? hits.slice(0, COLLAPSED_COUNT) : hits
 
   return (
-    <div className="studio-card overflow-hidden rounded-xl border border-border bg-card">
+    <div className="te-card overflow-hidden">
       <div className="eval-scroll overflow-auto">
         <Table>
-          <TableHeader className="sticky top-0 z-10 bg-muted/70">
-            <TableRow className="border-input hover:bg-transparent dark:hover:bg-transparent">
+          <TableHeader className="te-table-head">
+            <TableRow className="border-black/[0.06] hover:bg-transparent dark:border-white/[0.06] dark:hover:bg-transparent">
               <TableHead className="eval-eyebrow h-9 pl-4 text-muted-foreground">PDB ID</TableHead>
               <TableHead className="eval-eyebrow h-9 min-w-44 text-muted-foreground">描述</TableHead>
               <TableHead className="eval-eyebrow h-9 text-muted-foreground">Identity</TableHead>
@@ -42,14 +42,14 @@ export function BlastTable({ hits, outsideHits, rangeLabel }: { hits: BlastHit[]
             {visible.map((h, i) => (
               <TableRow
                 key={`${h.pdbId}-${i}`}
-                className="border-border/60 hover:bg-muted/50"
+                className="border-black/[0.05] transition-colors hover:bg-black/[0.02] dark:border-white/[0.05] dark:hover:bg-white/[0.025]"
               >
                 <TableCell className="pl-4">
                   <a
                     href={`https://www.rcsb.org/structure/${h.pdbId}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="font-mono text-xs font-semibold text-primary underline-offset-2 hover:underline"
+                    className="te-link font-mono text-xs font-semibold underline-offset-2 hover:underline"
                   >
                     {h.pdbId}
                   </a>
@@ -86,7 +86,7 @@ export function BlastTable({ hits, outsideHits, rangeLabel }: { hits: BlastHit[]
                       target="_blank"
                       rel="noreferrer"
                       title={`跳转 PubMed 文献 ${h.pubmedId}`}
-                      className="font-mono text-[11px] font-semibold text-primary underline-offset-2 hover:underline"
+                      className="te-link font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
                     >
                       PMID {h.pubmedId}
                     </a>
@@ -102,11 +102,11 @@ export function BlastTable({ hits, outsideHits, rangeLabel }: { hits: BlastHit[]
 
       {/* v2.29 范围外命中折叠区：查询覆盖区间与评估区间无重叠（灰色行 + chip；不计入评分） */}
       {outsideHits && outsideHits.length > 0 && (
-        <div className="border-t border-border/70 bg-muted/30">
+        <div className="border-t border-black/[0.06] bg-[#f8f9fb]/75 dark:border-white/[0.06] dark:bg-[#0d0f15]/75">
           <Button
             variant="ghost"
             onClick={() => setOutsideExpanded((v) => !v)}
-            className="h-10 w-full gap-1.5 rounded-none font-mono text-[11px] text-muted-foreground hover:bg-accent/60"
+            className="h-9 w-full gap-1.5 rounded-none font-mono text-[11px] text-muted-foreground hover:bg-black/[0.03] hover:text-foreground dark:hover:bg-white/[0.04]"
             aria-expanded={outsideExpanded}
           >
             {outsideExpanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
@@ -117,8 +117,8 @@ export function BlastTable({ hits, outsideHits, rangeLabel }: { hits: BlastHit[]
           {outsideExpanded && (
             <div className="eval-scroll overflow-auto">
               <Table>
-                <TableHeader className="sticky top-0 z-10 bg-muted/70">
-                  <TableRow className="border-input hover:bg-transparent dark:hover:bg-transparent">
+                <TableHeader className="sticky top-0 z-10 bg-[#f2f3f6]/95 backdrop-blur-sm dark:bg-[#0a0c10]/95">
+                  <TableRow className="border-black/[0.06] hover:bg-transparent dark:border-white/[0.06] dark:hover:bg-transparent">
                     <TableHead className="eval-eyebrow h-9 pl-4 text-muted-foreground">PDB ID</TableHead>
                     <TableHead className="eval-eyebrow h-9 min-w-44 text-muted-foreground">描述</TableHead>
                     <TableHead className="eval-eyebrow h-9 text-muted-foreground">Identity</TableHead>
@@ -131,7 +131,7 @@ export function BlastTable({ hits, outsideHits, rangeLabel }: { hits: BlastHit[]
                 </TableHeader>
                 <TableBody>
                   {outsideHits.slice(0, 100).map((h, i) => (
-                    <TableRow key={`outside-${h.pdbId}-${i}`} className="border-border/60 bg-muted/25 hover:bg-muted/40">
+                    <TableRow key={`outside-${h.pdbId}-${i}`} className="border-black/[0.05] bg-black/[0.015] hover:bg-black/[0.03] dark:border-white/[0.05] dark:bg-white/[0.015] dark:hover:bg-white/[0.03]">
                       <TableCell className="pl-4">
                         <a
                           href={`https://www.rcsb.org/structure/${h.pdbId}`}
@@ -186,7 +186,7 @@ export function BlastTable({ hits, outsideHits, rangeLabel }: { hits: BlastHit[]
                   ))}
                 </TableBody>
               </Table>
-              <p className="border-t border-border/60 px-4 py-2 text-[11px] leading-relaxed text-muted-foreground/80">
+              <p className="border-t border-black/[0.05] px-4 py-2 text-[11px] leading-relaxed text-muted-foreground/80 dark:border-white/[0.05]">
                 以上同源命中的查询覆盖区间与评估区间无重叠（对应其他片段/其他结构域的同源参考）；折叠保留可查，行颜色区别于上表，不计入评分与「已有同源先例」统计。
               </p>
             </div>
@@ -195,11 +195,11 @@ export function BlastTable({ hits, outsideHits, rangeLabel }: { hits: BlastHit[]
       )}
 
       {hits.length > COLLAPSED_COUNT && (
-        <div className="border-t border-border/70">
+        <div className="border-t border-black/[0.06] dark:border-white/[0.06]">
           <Button
             variant="ghost"
             onClick={() => setExpanded((v) => !v)}
-            className="h-10 w-full gap-1.5 rounded-none font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-primary"
+            className="h-9 w-full gap-1.5 rounded-none font-mono text-[11px] text-muted-foreground hover:bg-black/[0.025] hover:text-[#3b5bdb] dark:hover:bg-white/[0.035] dark:hover:text-[#748ffc]"
             aria-expanded={expanded}
           >
             {expanded ? (
@@ -233,7 +233,7 @@ export function BlastNrTable({ hits, variant = 'nr', provider = 'ncbi' }: { hits
   const rows = (list: BlastNrHit[]) => list.map((h, i) => {
     const isUniprot = h.db !== 'other' && /^[A-Z0-9]{6,10}$/.test(h.accession)
     return (
-      <TableRow key={`${h.accession}-${i}`} className="border-border/60 hover:bg-muted/50">
+      <TableRow key={`${h.accession}-${i}`} className="border-black/[0.05] transition-colors hover:bg-black/[0.02] dark:border-white/[0.05] dark:hover:bg-white/[0.025]">
         <TableCell className="pl-4 align-top">
           {isUniprot ? (
             <a
@@ -241,7 +241,7 @@ export function BlastNrTable({ hits, variant = 'nr', provider = 'ncbi' }: { hits
               target="_blank"
               rel="noreferrer"
               title={`跳转 UniProt ${h.accession}`}
-              className="font-mono text-xs font-semibold text-primary underline-offset-2 hover:underline"
+              className="te-link font-mono text-xs font-semibold underline-offset-2 hover:underline"
             >
               {h.accession}
             </a>
@@ -296,15 +296,15 @@ export function BlastNrTable({ hits, variant = 'nr', provider = 'ncbi' }: { hits
   })
 
   return (
-    <div className="studio-card overflow-hidden rounded-xl border border-border bg-card">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-border/70 bg-muted/40 px-4 py-2.5">
+    <div className="te-card overflow-hidden">
+      <div className="te-tray flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b px-4 py-2.5">
         <p className="text-xs font-semibold text-foreground">{isUni ? 'UniProt 库序列匹配' : isEbi ? 'UniProtKB 全库检索' : 'BLAST nr 全库检索'}</p>
         <p className="font-mono text-[10px] tracking-wide text-muted-foreground/85">{isUni ? `EBI BLAST · Swiss-Prot · ${hits.length} hits · 靶点身份识别` : isEbi ? `EBI BLAST · UniProtKB 全库（NCBI 拥堵日兜底） · ${hits.length} hits · 靶点身份识别` : `NCBI nr · ${hits.length} hits · 靶点身份识别`}</p>
       </div>
       <div className="eval-scroll overflow-auto">
         <Table>
-          <TableHeader className="sticky top-0 z-10 bg-muted/70">
-            <TableRow className="border-input hover:bg-transparent dark:hover:bg-transparent">
+          <TableHeader className="te-table-head">
+            <TableRow className="border-black/[0.06] hover:bg-transparent dark:border-white/[0.06] dark:hover:bg-transparent">
               <TableHead className="eval-eyebrow h-9 pl-4 text-muted-foreground">UniProt / 编号</TableHead>
               <TableHead className="eval-eyebrow h-9 min-w-44 text-muted-foreground">描述</TableHead>
               <TableHead className="eval-eyebrow h-9 text-muted-foreground">Identity</TableHead>
@@ -316,7 +316,7 @@ export function BlastNrTable({ hits, variant = 'nr', provider = 'ncbi' }: { hits
           <TableBody>{rows(hits)}</TableBody>
         </Table>
       </div>
-      <p className="border-t border-border/60 px-4 py-2.5 text-[11px] leading-relaxed text-muted-foreground/85">
+      <p className="border-t border-black/[0.05] bg-[#f8f9fb]/50 px-4 py-2.5 text-[11px] leading-relaxed text-muted-foreground/85 dark:border-white/[0.05] dark:bg-[#0d0f15]/40">
         {isUni
           ? '靶点身份尚未确定时，提交序列自动经 EBI BLAST 直查 UniProtKB（Swiss-Prot 人工审校库）定位真实蛋白身份（v2.94 起为身份识别的第一检索通道 — 秒级；NCBI nr 全库为其后的补充通道）— 最佳命中达「一致性 ≥85% 且覆盖 ≥40%」即回填 UniProt 元数据。Swiss-Prot = 人工审校条目；TrEMBL = 自动注释条目。'
           : isEbi

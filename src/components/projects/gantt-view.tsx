@@ -84,7 +84,7 @@ export function GanttView({
 
   if (rows.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-border py-14 text-center text-xs text-muted-foreground">
+      <div className="rounded-xl border border-dashed border-black/[0.1] bg-white/70 py-14 text-center text-xs text-[#8b92a2] dark:border-white/[0.08] dark:bg-[#151821]/60 dark:text-zinc-500">
         暂无项目可绘制排期甘特图
       </div>
     )
@@ -125,19 +125,24 @@ export function GanttView({
   }
 
   return (
-    <div className="rounded-xl border border-border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-        <div className="flex items-center gap-2 text-xs font-semibold">
-          <CalendarRange className="size-4 text-primary" />
-          项目排期时间线 / 甘特视图（{rows.length} 个项目）
+    <div className="relative overflow-hidden rounded-xl bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[0_1px_3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] dark:ring-1 dark:ring-white/[0.08]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-4 py-3 dark:border-white/[0.065]">
+        <div className="flex items-center gap-2 text-[13px] font-semibold tracking-[-0.015em] text-[#09090b] dark:text-zinc-100">
+          <span className="flex size-6 items-center justify-center rounded-md bg-[#eef2ff] text-[#3b5bdb] ring-1 ring-inset ring-[#3b5bdb]/15 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:ring-[#5c7cfa]/25">
+            <CalendarRange className="size-3.5" />
+          </span>
+          <span>项目排期时间线 / 甘特视图</span>
+          <span className="rounded-md bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-[#52525b] dark:bg-white/[0.07] dark:text-zinc-300">
+            {rows.length} 项
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-muted-foreground">
-          <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+          <label className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-[#f4f5f7] px-2.5 text-[#3f3f46] ring-1 ring-inset ring-black/[0.05] transition hover:bg-[#eceef2] dark:bg-white/[0.05] dark:text-zinc-300 dark:ring-white/[0.08] dark:hover:bg-white/[0.08]">
             <input
               type="checkbox"
               checked={includeProgress}
               onChange={e => setIncludeProgress(e.target.checked)}
-              className="size-3 accent-primary"
+              className="size-3 accent-[#3b5bdb]"
             />
             导出含交付进度
           </label>
@@ -145,7 +150,7 @@ export function GanttView({
             type="button"
             disabled={exporting}
             onClick={() => void handleExport('png')}
-            className="inline-flex h-6 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1 rounded-md bg-[#18181b] px-2.5 font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.2),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-[#27272a] disabled:opacity-50 dark:bg-[#4c6ef5] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.2)] dark:hover:bg-[#5c7cfa]"
           >
             <Download className="size-3" />
             导出高清 PNG
@@ -154,7 +159,7 @@ export function GanttView({
             type="button"
             disabled={exporting}
             onClick={() => void handleExport('svg')}
-            className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 hover:bg-accent hover:text-foreground disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1 rounded-md bg-white px-2.5 font-medium text-[#3f3f46] shadow-[0_1px_2px_rgba(16,24,40,0.04),0_0_0_1px_rgba(16,24,40,0.08)] transition hover:bg-[#fafafa] disabled:opacity-50 dark:bg-[#1a1e2a] dark:text-zinc-200 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:ring-1 dark:ring-white/[0.09] dark:hover:bg-[#202535]"
           >
             SVG
           </button>
@@ -162,14 +167,14 @@ export function GanttView({
       </div>
 
       {/* 时间轴表头 */}
-      <div className="grid grid-cols-[240px_1fr] border-b border-border bg-muted/30 px-4 py-2 text-[10px] text-muted-foreground">
+      <div className="grid grid-cols-[260px_1fr] border-b border-black/[0.06] bg-[#f8f9fb] px-4 py-2 text-[11px] font-medium text-[#71717a] dark:border-white/[0.065] dark:bg-[#11131a] dark:text-zinc-400">
         <div>项目 / 负责人</div>
         <div className="relative h-4">
           {ticks.map((t, idx) => (
             <span
               key={idx}
               style={{ left: `${t.pct}%` }}
-              className="absolute -translate-x-1/2 font-mono"
+              className="absolute -translate-x-1/2 font-mono tabular-nums"
             >
               {t.label}
             </span>
@@ -178,7 +183,7 @@ export function GanttView({
       </div>
 
       {/* 项目甘特行 */}
-      <div className="max-h-[65vh] divide-y divide-border overflow-y-auto">
+      <div className="max-h-[65vh] divide-y divide-black/[0.05] overflow-y-auto dark:divide-white/[0.055]">
         {rows.map(({ project: p, startMs, endMs, hasExplicitDue, risks }) => {
           const leftPct = Math.max(0, Math.min(98, ((startMs - minMs) / totalMs) * 100))
           const widthPct = Math.max(2, Math.min(100 - leftPct, ((endMs - startMs) / totalMs) * 100))
@@ -191,24 +196,28 @@ export function GanttView({
               key={p.id}
               onClick={() => onSelect(p.id)}
               className={cn(
-                'grid cursor-pointer grid-cols-[240px_1fr] items-center px-4 py-2.5 transition-colors hover:bg-accent/40',
-                activeId === p.id && 'bg-primary/5',
+                'group grid cursor-pointer grid-cols-[260px_1fr] items-center px-4 py-2.5 transition-colors hover:bg-[#fafafa] dark:hover:bg-white/[0.025]',
+                activeId === p.id && 'bg-[#eef2ff]/60 dark:bg-[#5c7cfa]/10',
               )}
             >
               <div className="min-w-0 pr-3">
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate text-xs font-medium">{p.name}</span>
-                  {hasHighRisk && <AlertTriangle className="size-3 shrink-0 text-red-500" />}
+                  <span className="truncate text-[12.5px] font-semibold tracking-[-0.015em] text-[#09090b] transition-colors group-hover:text-[#3b5bdb] dark:text-zinc-100 dark:group-hover:text-[#91a7ff]">
+                    {p.name}
+                  </span>
+                  {hasHighRisk && <AlertTriangle className="size-3 shrink-0 text-rose-500" />}
                 </div>
-                <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
-                  <span className="font-mono">{p.geniusCode || p.code}</span>
-                  {p.owner && <span className="truncate">{p.owner}</span>}
+                <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#71717a] dark:text-zinc-400">
+                  <span className="rounded bg-[#f4f5f7] px-1.5 py-0.2 font-mono font-medium text-[#52525b] ring-1 ring-inset ring-black/[0.05] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.08]">
+                    {p.geniusCode || p.code}
+                  </span>
+                  {p.owner && <span className="truncate font-medium text-[#52525b] dark:text-zinc-300">{p.owner}</span>}
                   {risks[0] && (
                     <span className={cn(
-                      'rounded px-1 py-0.2 text-[9px] font-medium',
+                      'rounded-md px-1.5 py-0.2 text-[9.5px] font-medium ring-1 ring-inset',
                       risks[0].severity === 'high'
-                        ? 'bg-red-500/15 text-red-600 dark:text-red-400'
-                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
+                        ? 'bg-rose-50 text-rose-600 ring-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-400/25'
+                        : 'bg-amber-50 text-amber-700 ring-amber-500/15 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25',
                     )}>
                       {risks[0].label}
                     </span>
@@ -217,10 +226,18 @@ export function GanttView({
               </div>
 
               <div className="relative h-7">
+                {/* 纵向参考网格线 */}
+                {ticks.map((t, idx) => (
+                  <div
+                    key={idx}
+                    style={{ left: `${t.pct}%` }}
+                    className="pointer-events-none absolute inset-y-0 w-px bg-black/[0.04] dark:bg-white/[0.045]"
+                  />
+                ))}
                 {/* 今日红线（置于进度条底层，不遮挡文字） */}
                 <div
                   style={{ left: `${todayPct}%` }}
-                  className="pointer-events-none absolute inset-y-0 z-0 w-px bg-red-500/55"
+                  className="pointer-events-none absolute inset-y-0 z-0 w-px bg-rose-500/60"
                 />
                 {/* 甘特进度条 */}
                 {(() => {
@@ -233,15 +250,15 @@ export function GanttView({
                         style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                         title={`${p.name}\n阶段：${barLabel}\n周期：${p.startDate || '自动'} ~ ${p.dueDate || '未设'}`}
                         className={cn(
-                          'absolute top-1/2 z-10 flex h-5 -translate-y-1/2 items-center overflow-hidden rounded px-1.5 text-[10px] font-medium transition-all',
-                          !hasExplicitDue && 'border border-dashed',
+                          'absolute top-1/2 z-10 flex h-5.5 -translate-y-1/2 items-center overflow-hidden rounded-md border px-2 text-[10px] font-medium transition-all',
+                          !hasExplicitDue && 'border-dashed',
                           isOverdue
-                            ? 'border-red-400 bg-rose-50 text-red-700 dark:border-red-500/60 dark:bg-rose-950 dark:text-red-300'
+                            ? 'border-rose-300/80 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300'
                             : p.stage === 'delivered'
-                              ? 'border-emerald-400 bg-emerald-50 text-emerald-700 dark:border-emerald-500/60 dark:bg-emerald-950 dark:text-emerald-300'
+                              ? 'border-emerald-300/80 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
                               : p.stage === 'paused'
-                                ? 'border-muted-foreground/40 bg-muted text-muted-foreground'
-                                : 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/50 dark:bg-indigo-950 dark:text-indigo-200',
+                                ? 'border-black/[0.08] bg-[#f4f5f7] text-[#71717a] dark:border-white/[0.1] dark:bg-white/[0.06] dark:text-zinc-400'
+                                : 'border-[#3b5bdb]/30 bg-[#eef2ff] text-[#3b5bdb] dark:border-[#5c7cfa]/35 dark:bg-[#5c7cfa]/18 dark:text-[#bac8ff]',
                         )}
                       >
                         {!labelOutside && <span className="truncate">{barLabel}</span>}
@@ -254,12 +271,12 @@ export function GanttView({
                               : { right: `calc(${100 - leftPct}% + 6px)` }
                           }
                           className={cn(
-                            'pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 whitespace-nowrap rounded bg-card/90 px-1 text-[10px] font-medium',
+                            'pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 whitespace-nowrap rounded bg-white/95 px-1.5 py-0.2 text-[10px] font-medium shadow-2xs dark:bg-[#151821]/95',
                             isOverdue
-                              ? 'text-red-600 dark:text-red-300'
+                              ? 'text-rose-600 dark:text-rose-300'
                               : p.stage === 'delivered'
                                 ? 'text-emerald-700 dark:text-emerald-300'
-                                : 'text-foreground/85',
+                                : 'text-[#3f3f46] dark:text-zinc-200',
                           )}
                         >
                           {barLabel}

@@ -21,10 +21,48 @@ import { toast } from '@/hooks/use-toast'
 import { deleteJobById, downloadHtReportArchive, fetchBatchReportList, fetchJobList, isStatelessEnv } from './api'
 import { mergeBatchListWithCache, mergeJobListWithCache, removeCachedJob } from './job-cache'
 import { removeSessionJob, sessionJobToListItem, getSessionJobs } from './session-history'
+import { STAGE_MAP } from '@/lib/projects/constants'
 import { StatusBadge } from './badges'
 import { formatDateTime, formatPercent } from './format'
 import { MultiTargetCompareDialog } from './multi-target-compare-panel'
-import type { BatchReportListItem, JobListItem } from './types'
+import type { BatchReportListItem, JobListItem, LinkedProjectBadge } from './types'
+
+/* ---------------- 共享关联项目胶囊（P6-3 双向联动） ---------------- */
+
+function LinkedProjectPills({
+  projects,
+  dense = false,
+}: {
+  projects?: LinkedProjectBadge[]
+  dense?: boolean
+}) {
+  if (!projects || projects.length === 0) return null
+  const shown = dense ? projects.slice(0, 1) : projects.slice(0, 2)
+  const extra = projects.length - shown.length
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {shown.map(p => {
+        const stageShort = STAGE_MAP[p.stage]?.short ?? p.stage
+        return (
+          <a
+            key={p.id}
+            href={`/?projectId=${encodeURIComponent(p.id)}`}
+            onClick={(e) => e.stopPropagation()}
+            title={`查看关联项目：${p.code} ${p.name}（${stageShort}）`}
+            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.2 font-mono text-[9.5px] font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+          >
+            <span className="size-1 rounded-full bg-emerald-500" />
+            {p.code}
+            {!dense && <span className="font-sans font-medium opacity-80">· {stageShort}</span>}
+          </a>
+        )
+      })}
+      {extra > 0 && (
+        <span className="font-mono text-[9.5px] text-muted-foreground">+{extra}</span>
+      )}
+    </span>
+  )
+}
 
 /* ---------------- 共享行组件 ---------------- */
 
@@ -65,7 +103,7 @@ function JobRow({
         'group cursor-pointer items-center gap-2.5 outline-none transition-all duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/30',
         dense
           ? 'flex min-h-11 rounded-lg px-2.5 py-1.5 hover:-translate-y-px hover:bg-accent/80'
-          : 'flex min-h-14 rounded-lg border border-border bg-card px-4 py-3 studio-card studio-card-hover hover:bg-accent/50',
+          : 'flex min-h-14 rounded-xl border border-slate-200/85 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-indigo-300/60 hover:bg-indigo-500/[0.02] dark:border-white/[0.08] dark:bg-card',
       )}
     >
       {!dense && onToggleSelect && job.status === 'done' && (
@@ -75,7 +113,7 @@ function JobRow({
           aria-label={`选择 ${job.proteinName || job.title || job.uniprotId || job.id} 参与横向对比`}
           onClick={(e) => e.stopPropagation()}
           onChange={() => onToggleSelect(job.id)}
-          className="size-3.5 shrink-0 cursor-pointer accent-primary"
+          className="size-3.5 shrink-0 cursor-pointer accent-indigo-600"
         />
       )}
       <div className="min-w-0 flex-1">
@@ -85,11 +123,12 @@ function JobRow({
         )}>
           {job.proteinName || job.title || job.uniprotId || '未命名评估'}
         </div>
-        <div className="mt-px flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] tabular-nums text-muted-foreground">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] tabular-nums text-muted-foreground">
           {job.uniprotId && <span className="font-mono">{job.uniprotId}</span>}
           <span className="font-mono tabular-nums">{formatDateTime(job.createdAt)}</span>
           {job.pdbCount != null && <span>· {job.pdbCount} PDB</span>}
           {job.coverage != null && <span>· 覆盖 {formatPercent(job.coverage)}</span>}
+          <LinkedProjectPills projects={job.linkedProjects} dense={dense} />
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
@@ -211,11 +250,13 @@ function BatchReportRow({
   report,
   onOpen,
   onAskKb,
+  onCreateProject,
   dense = false,
 }: {
   report: BatchReportListItem
   onOpen: (id: string) => void
   onAskKb?: (report: BatchReportListItem) => void
+  onCreateProject?: (report: BatchReportListItem) => void
   /** 紧凑模式（侧栏列表） */
   dense?: boolean
 }) {
@@ -234,7 +275,7 @@ function BatchReportRow({
         'group cursor-pointer items-center gap-2.5 outline-none transition-all duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/30',
         dense
           ? 'flex min-h-11 rounded-lg px-2.5 py-1.5 hover:-translate-y-px hover:bg-accent/80'
-          : 'flex min-h-14 rounded-lg border border-border bg-card px-4 py-3 studio-card studio-card-hover hover:bg-accent/50',
+          : 'flex min-h-14 rounded-xl border border-slate-200/85 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-indigo-300/60 hover:bg-indigo-500/[0.02] dark:border-white/[0.08] dark:bg-card',
       )}
     >
       <div className={cn(
@@ -250,11 +291,12 @@ function BatchReportRow({
         )}>
           {report.title}
         </div>
-        <div className="mt-px flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] tabular-nums text-muted-foreground">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] tabular-nums text-muted-foreground">
           <span>{report.jobIds.length} 个靶点</span>
           <span className="font-mono tabular-nums">{formatDateTime(report.createdAt)}</span>
           {report.status === 'running' && <span className="text-amber-600">· 生成中</span>}
           {report.status === 'error' && <span className="text-red-500">· 生成失败</span>}
+          <LinkedProjectPills projects={report.linkedProjects} dense={dense} />
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1">
@@ -276,6 +318,24 @@ function BatchReportRow({
             <MessageSquareText className="size-3.5" />
           </Button>
         )}
+        {onCreateProject && report.status === 'done' && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="将合并报告转为立项项目"
+            title="一键转为立项项目或挂载已有项目"
+            className={cn(
+              'text-emerald-600/80 hover:bg-emerald-500/10 hover:text-emerald-600 dark:text-emerald-400',
+              dense ? 'size-7 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100' : 'size-8',
+            )}
+            onClick={(e) => {
+              e.stopPropagation()
+              onCreateProject(report)
+            }}
+          >
+            <FolderPlus className="size-3.5" />
+          </Button>
+        )}
         <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-violet-500" />
       </div>
     </div>
@@ -293,6 +353,8 @@ export function HistoryDialog({
   onAskKbJob,
   onAskKbBatch,
   onCreateProjectFromJob,
+  onCreateProjectFromBatch,
+  onLinkJobsToProject,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -302,6 +364,8 @@ export function HistoryDialog({
   onAskKbJob?: (job: JobListItem) => void
   onAskKbBatch?: (report: BatchReportListItem) => void
   onCreateProjectFromJob?: (job: JobListItem) => void
+  onCreateProjectFromBatch?: (report: BatchReportListItem) => void
+  onLinkJobsToProject?: (jobs: JobListItem[]) => void
 }) {
   const [jobs, setJobs] = useState<JobListItem[] | null>(null)
   const [batches, setBatches] = useState<BatchReportListItem[] | null>(null)
@@ -310,6 +374,7 @@ export function HistoryDialog({
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<JobListItem | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [linkFilter, setLinkFilter] = useState<'all' | 'unlinked' | 'linked'>('all')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [compareOpen, setCompareOpen] = useState(false)
 
@@ -383,39 +448,85 @@ export function HistoryDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="按蛋白名、UniProt ID 或报告标题筛选…"
-            className="h-8 w-full rounded-lg border border-border bg-background pr-3 pl-8 text-xs outline-none transition focus:border-primary/40 focus:ring-2 focus:ring-ring/20"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="按蛋白名、UniProt ID 或报告标题筛选…"
+              className="h-8 w-full rounded-lg border border-slate-200/85 bg-white pr-3 pl-8 text-xs outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/15 dark:border-white/10 dark:bg-white/[0.04]"
+            />
+          </div>
+          {(() => {
+            const allCount = (jobs?.length ?? 0) + (batches?.length ?? 0)
+            const linkedCount = (jobs ?? []).filter(j => (j.linkedProjects?.length ?? 0) > 0).length
+              + (batches ?? []).filter(b => (b.linkedProjects?.length ?? 0) > 0).length
+            const unlinkedCount = Math.max(0, allCount - linkedCount)
+            return (
+              <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200/80 bg-slate-100/75 p-0.5 text-[11px] dark:border-white/[0.08] dark:bg-white/[0.04]">
+                {([
+                  ['all', `全部 ${allCount}`],
+                  ['unlinked', `未转立项 ${unlinkedCount}`],
+                  ['linked', `已立项 ${linkedCount}`],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setLinkFilter(key)}
+                    className={cn(
+                      'rounded-md px-2 py-1 font-medium transition',
+                      linkFilter === key
+                        ? 'bg-white font-semibold text-indigo-700 shadow-2xs ring-1 ring-indigo-500/15 dark:bg-white/10 dark:text-indigo-300'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100',
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )
+          })()}
         </div>
 
         {selectedIds.length > 0 && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/[0.05] px-3 py-1.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3 py-2 text-xs dark:border-indigo-400/25 dark:bg-indigo-500/10">
             <span className="text-foreground/90">
-              已勾选 <b className="font-mono text-primary">{selectedIds.length}</b> 个靶点
-              {selectedIds.length < 2 ? '（至少勾选 2 个即可横向对比）' : ''}
+              已勾选 <b className="font-mono text-indigo-700 dark:text-indigo-300">{selectedIds.length}</b> 个任务
+              {selectedIds.length < 2 ? '（可关联至项目，勾选 2 个及以上支持横向对比）' : ''}
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={() => setSelectedIds([])}
-                className="h-7 px-2 text-[11px] text-muted-foreground"
+                className="h-7 rounded-lg px-2 text-[11px] text-muted-foreground hover:text-foreground"
               >
                 清空
               </Button>
+              {onLinkJobsToProject && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    const picked = (jobs ?? []).filter(j => selectedIds.includes(j.id))
+                    if (picked.length > 0) onLinkJobsToProject(picked)
+                  }}
+                  className="h-7 gap-1 rounded-md bg-[#18181b] px-2.5 text-[11px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_3px_rgba(0,0,0,0.5)] dark:hover:bg-[#3b5bdb]"
+                >
+                  <FolderPlus className="size-3" />
+                  批量关联到项目
+                </Button>
+              )}
               <Button
                 type="button"
+                variant="outline"
                 size="sm"
                 disabled={selectedIds.length < 2}
                 onClick={() => setCompareOpen(true)}
-                className="h-7 gap-1 px-2.5 text-[11px]"
+                className="h-7 gap-1 rounded-md border-0 bg-white px-2.5 text-[11px] font-medium text-[#3b5bdb] ring-1 ring-[#3b5bdb]/25 hover:bg-[#eef2ff] dark:bg-white/[0.04] dark:text-[#91a7ff] dark:ring-[#5c7cfa]/30 dark:hover:bg-[#5c7cfa]/15"
               >
                 <Layers className="size-3" />
                 横向对比
@@ -444,20 +555,26 @@ export function HistoryDialog({
             <>
               {(() => {
                 const kw = searchQuery.trim().toLowerCase()
+                const matchLink = (linkedCount: number) =>
+                  linkFilter === 'all' || (linkFilter === 'linked' ? linkedCount > 0 : linkedCount === 0)
                 const filteredBatches = (batches ?? []).filter((b) =>
-                  !kw || b.title.toLowerCase().includes(kw) || b.id.toLowerCase().includes(kw),
+                  matchLink(b.linkedProjects?.length ?? 0)
+                  && (!kw || b.title.toLowerCase().includes(kw) || b.id.toLowerCase().includes(kw)
+                    || (b.linkedProjects ?? []).some(p => p.code.toLowerCase().includes(kw) || p.name.toLowerCase().includes(kw))),
                 )
                 const filteredJobs = (jobs ?? []).filter((j) =>
-                  !kw
-                  || (j.proteinName ?? '').toLowerCase().includes(kw)
-                  || (j.title ?? '').toLowerCase().includes(kw)
-                  || (j.uniprotId ?? '').toLowerCase().includes(kw)
-                  || j.id.toLowerCase().includes(kw),
+                  matchLink(j.linkedProjects?.length ?? 0)
+                  && (!kw
+                    || (j.proteinName ?? '').toLowerCase().includes(kw)
+                    || (j.title ?? '').toLowerCase().includes(kw)
+                    || (j.uniprotId ?? '').toLowerCase().includes(kw)
+                    || j.id.toLowerCase().includes(kw)
+                    || (j.linkedProjects ?? []).some(p => p.code.toLowerCase().includes(kw) || p.name.toLowerCase().includes(kw))),
                 )
                 if (filteredBatches.length === 0 && filteredJobs.length === 0) {
-                  return kw ? (
+                  return kw || linkFilter !== 'all' ? (
                     <div className="py-10 text-center text-xs text-muted-foreground">
-                      未找到匹配「{searchQuery}」的评估记录
+                      {kw ? `未找到匹配「${searchQuery}」的评估记录` : '当前筛选条件下暂无评估记录'}
                     </div>
                   ) : (
                     <EmptyHistoryState />
@@ -478,6 +595,7 @@ export function HistoryDialog({
                               report={b}
                               onOpen={onOpenBatchReport}
                               onAskKb={onAskKbBatch}
+                              onCreateProject={onCreateProjectFromBatch}
                             />
                           ))}
                         </div>
@@ -560,6 +678,7 @@ export function RecentEvaluations({
   onAskKbJob,
   onAskKbBatch,
   onCreateProjectFromJob,
+  onCreateProjectFromBatch,
 }: {
   refreshKey: number
   onOpenJob: (id: string) => void
@@ -568,6 +687,7 @@ export function RecentEvaluations({
   onAskKbJob?: (job: JobListItem) => void
   onAskKbBatch?: (report: BatchReportListItem) => void
   onCreateProjectFromJob?: (job: JobListItem) => void
+  onCreateProjectFromBatch?: (report: BatchReportListItem) => void
 }) {
   /** v2.25 批量下载：本列表全部已完成报告打包 zip（合并报告 + 单靶点报告平铺根目录） */
   const [archivingAll, setArchivingAll] = useState(false)
@@ -711,6 +831,7 @@ export function RecentEvaluations({
               report={b}
               onOpen={onOpenBatchReport}
               onAskKb={onAskKbBatch}
+              onCreateProject={onCreateProjectFromBatch}
               dense
             />
           ))}

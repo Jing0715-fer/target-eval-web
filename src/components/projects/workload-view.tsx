@@ -78,38 +78,47 @@ export function WorkloadView({
   return (
     <div className="space-y-4">
       {/* 本周到期与逾期预警条 */}
-      <div className="rounded-xl border border-border bg-card p-4">
-        <div className="mb-2.5 flex items-center gap-2">
-          <CalendarClock className="size-4 text-rose-500" />
-          <h3 className="text-xs font-semibold">本周到期与已逾期项目（{urgent.length}）</h3>
+      <div className="overflow-hidden rounded-xl bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[0_1px_3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] dark:ring-1 dark:ring-white/[0.08]">
+        <div className="mb-3 flex items-center gap-2">
+          <span className="flex size-6 items-center justify-center rounded-md bg-rose-50 text-rose-600 ring-1 ring-inset ring-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-400/25">
+            <CalendarClock className="size-3.5" />
+          </span>
+          <h3 className="text-[13px] font-semibold tracking-[-0.015em] text-[#09090b] dark:text-zinc-100">本周到期与已逾期项目</h3>
+          <span className="rounded-md bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-[#52525b] dark:bg-white/[0.07] dark:text-zinc-300">
+            {urgent.length}
+          </span>
         </div>
         {urgent.length === 0 ? (
-          <p className="text-xs text-muted-foreground">当前没有逾期或 7 天内到期的在手项目。</p>
+          <p className="text-xs text-[#71717a] dark:text-zinc-400">当前没有逾期或 7 天内到期的在手项目。</p>
         ) : (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {urgent.map(u => (
               <button
                 key={u.id}
                 type="button"
                 onClick={() => onSelectProject(u.id)}
                 className={cn(
-                  'flex flex-col gap-1 rounded-lg border p-2.5 text-left text-xs transition hover:shadow-xs',
+                  'group flex flex-col gap-1.5 rounded-xl p-3 text-left text-xs ring-1 ring-inset transition-all hover:-translate-y-[1px]',
                   u.overdue
-                    ? 'border-rose-500/40 bg-rose-500/[0.05] hover:border-rose-500/70'
-                    : 'border-amber-500/40 bg-amber-500/[0.05] hover:border-amber-500/70',
+                    ? 'bg-rose-50/45 ring-rose-500/20 hover:bg-rose-50/70 dark:bg-rose-500/[0.07] dark:ring-rose-500/25 dark:hover:bg-rose-500/[0.11]'
+                    : 'bg-amber-50/45 ring-amber-500/20 hover:bg-amber-50/70 dark:bg-amber-500/[0.07] dark:ring-amber-500/25 dark:hover:bg-amber-500/[0.11]',
                 )}
               >
                 <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-[10.5px] text-muted-foreground">{u.code}</span>
+                  <span className="rounded-md bg-white/90 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#3f3f46] ring-1 ring-inset ring-black/[0.06] dark:bg-[#0d0f15]/80 dark:text-zinc-300 dark:ring-white/[0.08]">
+                    {u.code}
+                  </span>
                   <span className={cn(
-                    'ml-auto rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
-                    u.overdue ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+                    'ml-auto rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ring-1 ring-inset',
+                    u.overdue
+                      ? 'bg-rose-50 text-rose-600 ring-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-400/25'
+                      : 'bg-amber-50 text-amber-700 ring-amber-500/15 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25',
                   )}>
                     {u.overdue ? `已逾期 · ${u.dueDate}` : `即将到期 · ${u.dueDate}`}
                   </span>
                 </div>
-                <div className="truncate font-semibold">{u.name}</div>
-                <div className="text-[11px] text-muted-foreground">
+                <div className="truncate text-[13px] font-semibold tracking-[-0.015em] text-[#09090b] dark:text-zinc-100">{u.name}</div>
+                <div className="text-[11px] text-[#71717a] dark:text-zinc-400">
                   负责人：{u.owner} · {u.stageLabel}
                 </div>
               </button>
@@ -119,63 +128,88 @@ export function WorkloadView({
       </div>
 
       {/* 按负责人聚合工作负载卡片 */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {owners.map(o => (
-          <div key={o.owner} className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
-                  <Users className="size-3.5" />
-                </span>
-                <div>
-                  <div className="text-sm font-semibold">{o.owner}</div>
-                  <div className="text-[11px] text-muted-foreground">
-                    进行中 {o.activeCount} · 已交付 {o.deliveredCount} · 共 {o.totalCount} 项
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+        {owners.map(o => {
+          const initial = o.owner.trim().slice(0, 1) || '?'
+          const activeRatio = o.totalCount > 0 ? Math.round((o.activeCount / o.totalCount) * 100) : 0
+          return (
+            <div
+              key={o.owner}
+              className="flex flex-col gap-3.5 overflow-hidden rounded-xl bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#161922] dark:shadow-[0_1px_3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.065),0_0_0_1px_rgba(255,255,255,0.08)]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex size-8.5 items-center justify-center rounded-full bg-[#18181b]/[0.055] text-xs font-semibold text-[#27272a] ring-1 ring-black/[0.06] dark:bg-white/[0.08] dark:text-zinc-200 dark:ring-white/[0.12]">
+                    {o.owner === '未分配' ? <Users className="size-4" /> : initial}
+                  </span>
+                  <div>
+                    <div className="text-[13.5px] font-semibold tracking-[-0.015em] text-[#09090b] dark:text-zinc-100">{o.owner}</div>
+                    <div className="text-[11px] text-[#71717a] dark:text-zinc-400">
+                      进行中 <span className="font-mono font-semibold text-[#09090b] dark:text-zinc-200">{o.activeCount}</span> · 已交付 {o.deliveredCount} · 共 {o.totalCount} 项
+                    </div>
                   </div>
                 </div>
-              </div>
-              {o.unreadChanges > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-rose-600 dark:text-rose-300">
-                  <Bell className="size-3" />
-                  +{o.unreadChanges}
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5 text-center text-[11px]">
-              <div className={cn('rounded-lg border px-2 py-1.5', o.overdueCount > 0 ? 'border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-300' : 'border-border bg-muted/30 text-muted-foreground')}>
-                <div className="text-sm font-bold tabular-nums">{o.overdueCount}</div>
-                <div>逾期</div>
-              </div>
-              <div className="rounded-lg border border-border bg-muted/30 px-2 py-1.5 text-muted-foreground">
-                <div className="text-sm font-bold text-foreground tabular-nums">{o.highPriorityCount}</div>
-                <div>高优</div>
-              </div>
-              <div className={cn('rounded-lg border px-2 py-1.5', o.blockedMilestones > 0 ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'border-border bg-muted/30 text-muted-foreground')}>
-                <div className="text-sm font-bold tabular-nums">{o.blockedMilestones}</div>
-                <div>受阻节点</div>
-              </div>
-            </div>
-
-            <div className="divide-y divide-border/60 rounded-lg border border-border/70 bg-background">
-              {o.projects.slice(0, 6).map(p => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onSelectProject(p.id)}
-                  className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11.5px] hover:bg-accent/50"
-                >
-                  <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground">{p.code}</span>
-                  <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
-                  {p.overdue && <AlertTriangle className="size-3 shrink-0 text-rose-500" />}
-                  <span className="ml-auto shrink-0 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    {p.stageLabel}
+                {o.unreadChanges > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-600 ring-1 ring-inset ring-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-400/25">
+                    <Bell className="size-2.5" />
+                    +{o.unreadChanges}
                   </span>
-                </button>
-              ))}
+                )}
+              </div>
+
+              {/* 在研占比微条 */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] text-[#71717a] dark:text-zinc-400">
+                  <span>在研占比</span>
+                  <span className="font-mono font-medium tabular-nums text-[#3f3f46] dark:text-zinc-300">{activeRatio}%</span>
+                </div>
+                <div className="h-1 overflow-hidden rounded-full bg-[#eceef2] dark:bg-white/[0.08]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#3b5bdb] to-[#5c7cfa] transition-all dark:from-[#5c7cfa] dark:to-[#748ffc] dark:shadow-[0_0_8px_rgba(92,124,250,0.3)]"
+                    style={{ width: `${activeRatio}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 divide-x divide-black/[0.055] overflow-hidden rounded-lg bg-[#f8f9fb] text-center text-[11px] ring-1 ring-inset ring-black/[0.045] dark:divide-white/[0.06] dark:bg-[#0d0f15]/90 dark:ring-white/[0.06]">
+                <div className={cn('px-2 py-2', o.overdueCount > 0 ? 'bg-rose-50/70 text-rose-600 dark:bg-rose-500/[0.08] dark:text-rose-300' : 'text-[#71717a] dark:text-zinc-400')}>
+                  <div className="font-mono text-[15px] font-semibold tabular-nums">{o.overdueCount}</div>
+                  <div className="mt-0.5 text-[10px]">逾期</div>
+                </div>
+                <div className="px-2 py-2 text-[#71717a] dark:text-zinc-400">
+                  <div className="font-mono text-[15px] font-semibold text-[#09090b] tabular-nums dark:text-zinc-100">{o.highPriorityCount}</div>
+                  <div className="mt-0.5 text-[10px]">高优</div>
+                </div>
+                <div className={cn('px-2 py-2', o.blockedMilestones > 0 ? 'bg-amber-50/70 text-amber-700 dark:bg-amber-500/[0.08] dark:text-amber-300' : 'text-[#71717a] dark:text-zinc-400')}>
+                  <div className="font-mono text-[15px] font-semibold tabular-nums">{o.blockedMilestones}</div>
+                  <div className="mt-0.5 text-[10px]">受阻节点</div>
+                </div>
+              </div>
+
+              <div className="divide-y divide-black/[0.045] overflow-hidden rounded-lg bg-[#f8f9fb]/70 ring-1 ring-inset ring-black/[0.045] dark:divide-white/[0.05] dark:bg-[#0d0f15]/70 dark:ring-white/[0.06]">
+                {o.projects.slice(0, 6).map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onSelectProject(p.id)}
+                    className="group flex w-full items-center gap-2 px-3 py-2 text-left text-[11.5px] transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
+                  >
+                    <span className="shrink-0 whitespace-nowrap font-mono text-[10px] font-medium text-[#71717a] dark:text-zinc-400">
+                      {p.code}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium text-[#27272a] transition-colors group-hover:text-[#3b5bdb] dark:text-zinc-200 dark:group-hover:text-[#91a7ff]">
+                      {p.name}
+                    </span>
+                    {p.overdue && <AlertTriangle className="size-3 shrink-0 text-rose-500" />}
+                    <span className="ml-auto shrink-0 whitespace-nowrap rounded-md bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#52525b] ring-1 ring-inset ring-black/[0.05] dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.08]">
+                      {p.stageLabel}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )

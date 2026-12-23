@@ -202,8 +202,8 @@ export function DeliverablesTab({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <p className="text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11.5px] text-[#7b8394] dark:text-[#868e9c]">
           支持直接上传质检 PDF/胶图/SEC/PPT/PDB/CIF/ZIP 附件（最大 30 MB），或填写网盘与路径链接。
         </p>
         <button
@@ -212,7 +212,7 @@ export function DeliverablesTab({
             if (dFormOpen) { setDFormOpen(false); resetDeliverableForm() }
             else { resetDeliverableForm(); setDFormOpen(true) }
           }}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#18181b] px-3 text-[12px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_3px_rgba(0,0,0,0.5)] dark:hover:bg-[#3b5bdb]"
         >
           <Plus className="size-3.5" />
           {dFormOpen ? '收起表单' : '新增交付物'}
@@ -220,45 +220,47 @@ export function DeliverablesTab({
       </div>
 
       {dFormOpen && (
-        <form onSubmit={handleSaveDeliverable} className="space-y-2 rounded-xl border border-primary/25 bg-muted/20 p-3">
-          <div className="text-xs font-semibold">
+        <form onSubmit={handleSaveDeliverable} className="space-y-2.5 rounded-xl bg-[#f8f9fb] p-4 ring-1 ring-black/[0.06] dark:bg-[#0d0f15] dark:ring-white/[0.07]">
+          <div className="text-[12.5px] font-semibold tracking-[-0.01em] text-[#111318] dark:text-[#f3f4f6]">
             {editingDeliverableId ? '编辑交付物' : '新增项目交付物'}
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-            <select value={dKind} onChange={e => setDKind(e.target.value)} className="h-8 rounded-md border border-border bg-background px-2 text-xs">
+            <select value={dKind} onChange={e => setDKind(e.target.value)} className="h-8 rounded-lg bg-white px-2.5 text-[12px] text-[#111318] ring-1 ring-black/[0.08] outline-none focus:ring-2 focus:ring-[#3b5bdb]/35 dark:bg-[#151821] dark:text-[#f3f4f6] dark:ring-white/[0.09]">
               {DELIVERABLE_KINDS.map(k => <option key={k.key} value={k.key}>{k.label}</option>)}
             </select>
-            <input value={dTitle} onChange={e => setDTitle(e.target.value)} required placeholder="交付物名称*" className="h-8 rounded-md border border-border bg-background px-2 text-xs sm:col-span-2" />
-            <select value={dStatus} onChange={e => setDStatus(e.target.value)} className="h-8 rounded-md border border-border bg-background px-2 text-xs">
+            <input value={dTitle} onChange={e => setDTitle(e.target.value)} required placeholder="交付物名称*" className="h-8 rounded-lg bg-white px-2.5 text-[12px] text-[#111318] ring-1 ring-black/[0.08] outline-none focus:ring-2 focus:ring-[#3b5bdb]/35 dark:bg-[#151821] dark:text-[#f3f4f6] dark:ring-white/[0.09] sm:col-span-2" />
+            <select value={dStatus} onChange={e => setDStatus(e.target.value)} className="h-8 rounded-lg bg-white px-2.5 text-[12px] text-[#111318] ring-1 ring-black/[0.08] outline-none focus:ring-2 focus:ring-[#3b5bdb]/35 dark:bg-[#151821] dark:text-[#f3f4f6] dark:ring-white/[0.09]">
               {DELIVERABLE_STATUSES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-muted-foreground">文件来源：</span>
-            {([
-              ['upload', '上传附件'],
-              ['local_dir', '绑定本地文件夹'],
-              ['link', '外部链接 / 路径'],
-            ] as const).map(([mKey, mLbl]) => (
-              <button
-                key={mKey}
-                type="button"
-                onClick={() => { setDSourceMode(mKey); setDirVerifyMsg(null) }}
-                className={cn(
-                  'rounded border px-2 py-0.5 font-medium transition',
-                  dSourceMode === mKey
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-background text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {mLbl}
-              </button>
-            ))}
+            <span className="text-[#7b8394] dark:text-[#868e9c]">文件来源：</span>
+            <div className="inline-flex flex-wrap gap-0.5 rounded-lg bg-[#eceef2] p-0.5 ring-1 ring-black/[0.05] dark:bg-[#151821] dark:ring-white/[0.06]">
+              {([
+                ['upload', '上传附件'],
+                ['local_dir', '绑定本地文件夹'],
+                ['link', '外部链接 / 路径'],
+              ] as const).map(([mKey, mLbl]) => (
+                <button
+                  key={mKey}
+                  type="button"
+                  onClick={() => { setDSourceMode(mKey); setDirVerifyMsg(null) }}
+                  className={cn(
+                    'rounded-md px-2 py-0.5 font-medium transition',
+                    dSourceMode === mKey
+                      ? 'bg-white font-semibold text-[#111318] shadow-[0_1px_2px_rgba(16,24,40,0.06)] dark:bg-[#1f2433] dark:text-[#f8f9fb]'
+                      : 'text-[#646b7a] hover:text-[#111318] dark:text-[#868e9c] dark:hover:text-[#e5e7eb]',
+                  )}
+                >
+                  {mLbl}
+                </button>
+              ))}
+            </div>
           </div>
           {dSourceMode === 'local_dir' ? (
             <div className="space-y-1.5">
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-                <input value={dVersion} onChange={e => setDVersion(e.target.value)} placeholder="版本（如 v1.0）" className="h-7 rounded-md border border-border bg-background px-2 text-[11px]" />
+                <input value={dVersion} onChange={e => setDVersion(e.target.value)} placeholder="版本（如 v1.0）" className="h-8 rounded-lg bg-white px-2.5 text-[11.5px] text-[#111318] ring-1 ring-black/[0.08] outline-none focus:ring-2 focus:ring-[#3b5bdb]/35 dark:bg-[#151821] dark:text-[#f3f4f6] dark:ring-white/[0.09]" />
                 <input
                   value={dLocalDirInput}
                   onChange={e => {
@@ -266,13 +268,13 @@ export function DeliverablesTab({
                     setDFileRef(e.target.value.trim() ? `local-dir://${e.target.value.trim()}` : '')
                   }}
                   placeholder="输入服务器/本机绝对目录，如 /data/cryoem/PRJ-001 或 D:\Data\EGFR"
-                  className="h-7 rounded-md border border-border bg-background px-2 font-mono text-[11px] sm:col-span-2"
+                  className="h-8 rounded-lg bg-white px-2.5 font-mono text-[11.5px] text-[#111318] ring-1 ring-black/[0.08] outline-none focus:ring-2 focus:ring-[#3b5bdb]/35 dark:bg-[#151821] dark:text-[#f3f4f6] dark:ring-white/[0.09] sm:col-span-2"
                 />
                 <button
                   type="button"
                   disabled={verifyingDir || !dLocalDirInput.trim()}
                   onClick={() => void handleVerifyLocalDir()}
-                  className="inline-flex h-7 w-full items-center justify-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
+                  className="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg bg-amber-500/[0.1] px-2 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-500/25 transition hover:bg-amber-500/[0.16] disabled:opacity-50 dark:bg-amber-500/12 dark:text-amber-300 dark:ring-amber-400/25"
                 >
                   {verifyingDir ? <LoaderCircle className="size-3 animate-spin" /> : <FolderOpen className="size-3" />}
                   {verifyingDir ? '校验中…' : '校验文件夹'}
@@ -280,7 +282,7 @@ export function DeliverablesTab({
               </div>
               {dirVerifyMsg && (
                 <div className={cn(
-                  'text-[11px]',
+                  'text-[11px] font-medium',
                   dirVerifyMsg.startsWith('路径有效') ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400',
                 )}>
                   {dirVerifyMsg}
@@ -289,8 +291,8 @@ export function DeliverablesTab({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-              <input value={dVersion} onChange={e => setDVersion(e.target.value)} placeholder="版本（如 v1.0）" className="h-7 rounded-md border border-border bg-background px-2 text-[11px]" />
-              <input value={dFileRef} onChange={e => setDFileRef(e.target.value)} placeholder={dSourceMode === 'upload' ? '点击右侧上传文件（最大 30 MB）' : '填写网盘链接、NAS 路径或 PDB 链接'} className="h-7 rounded-md border border-border bg-background px-2 text-[11px] sm:col-span-2" />
+              <input value={dVersion} onChange={e => setDVersion(e.target.value)} placeholder="版本（如 v1.0）" className="h-8 rounded-lg bg-white px-2.5 text-[11.5px] text-[#111318] ring-1 ring-black/[0.08] outline-none focus:ring-2 focus:ring-[#3b5bdb]/35 dark:bg-[#151821] dark:text-[#f3f4f6] dark:ring-white/[0.09]" />
+              <input value={dFileRef} onChange={e => setDFileRef(e.target.value)} placeholder={dSourceMode === 'upload' ? '点击右侧上传文件（最大 30 MB）' : '填写网盘链接、NAS 路径或 PDB 链接'} className="h-8 rounded-lg bg-white px-2.5 text-[11.5px] text-[#111318] ring-1 ring-black/[0.08] outline-none focus:ring-2 focus:ring-[#3b5bdb]/35 dark:bg-[#151821] dark:text-[#f3f4f6] dark:ring-white/[0.09] sm:col-span-2" />
               {dSourceMode === 'upload' ? (
                 <div>
                   <input
@@ -306,30 +308,30 @@ export function DeliverablesTab({
                     type="button"
                     disabled={uploadingFile}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex h-7 w-full items-center justify-center gap-1 rounded-md border border-primary/40 bg-primary/5 px-2 text-[11px] font-medium text-primary hover:bg-primary/15 disabled:opacity-50"
+                    className="inline-flex h-8 w-full items-center justify-center gap-1 rounded-lg bg-[#3b5bdb]/[0.09] px-2 text-[11.5px] font-medium text-[#3b5bdb] ring-1 ring-[#3b5bdb]/20 transition hover:bg-[#3b5bdb]/[0.15] disabled:opacity-50 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:ring-[#5c7cfa]/25"
                   >
                     {uploadingFile ? <LoaderCircle className="size-3 animate-spin" /> : <Upload className="size-3" />}
                     {uploadingFile ? '上传中…' : '上传附件'}
                   </button>
                 </div>
               ) : (
-                <div className="flex items-center text-[10.5px] text-muted-foreground">支持 https:// 或内部路径</div>
+                <div className="flex items-center text-[10.5px] text-[#7b8394] dark:text-[#868e9c]">支持 https:// 或内部路径</div>
               )}
             </div>
           )}
           <div className="flex items-center gap-2">
-            <input value={dNotes} onChange={e => setDNotes(e.target.value)} placeholder="交付与验收说明（选填）" className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-[11px]" />
-            <button type="button" onClick={() => { setDFormOpen(false); resetDeliverableForm() }} className="h-7 rounded-md border border-border px-2.5 text-xs text-muted-foreground hover:bg-accent">
+            <input value={dNotes} onChange={e => setDNotes(e.target.value)} placeholder="交付与验收说明（选填）" className="h-8 flex-1 rounded-lg bg-white px-2.5 text-[11.5px] text-[#111318] ring-1 ring-black/[0.08] outline-none focus:ring-2 focus:ring-[#3b5bdb]/35 dark:bg-[#151821] dark:text-[#f3f4f6] dark:ring-white/[0.09]" />
+            <button type="button" onClick={() => { setDFormOpen(false); resetDeliverableForm() }} className="h-8 rounded-lg bg-white px-3 text-[12px] font-medium text-[#4b5563] ring-1 ring-black/[0.08] transition hover:bg-[#f2f3f6] dark:bg-white/[0.04] dark:text-[#b4bcc9] dark:ring-white/[0.08] dark:hover:bg-white/[0.08]">
               取消
             </button>
-            <button type="submit" disabled={submitting} className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
+            <button type="submit" disabled={submitting} className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#18181b] px-3 text-[12px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#27272a] disabled:opacity-50 dark:bg-[#4c6ef5] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_3px_rgba(0,0,0,0.5)] dark:hover:bg-[#3b5bdb]">
               {editingDeliverableId ? '保存修改' : '添加交付物'}
             </button>
           </div>
         </form>
       )}
 
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         {detail.deliverables.map(d => {
           const isLocalDir = Boolean(d.fileRef?.startsWith('local-dir://'))
           const localDirPath = isLocalDir ? d.fileRef!.slice('local-dir://'.length) : ''
@@ -350,31 +352,31 @@ export function DeliverablesTab({
             } catch { /* ignore */ }
           }
           return (
-            <div key={d.id} className="overflow-hidden rounded-lg border border-border bg-background p-3 text-xs">
+            <div key={d.id} className="overflow-hidden rounded-xl bg-white p-3.5 text-[12px] shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] transition dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.5),0_0_0_1px_rgba(255,255,255,0.075)]">
               <div className="flex flex-wrap items-start gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px]">
+                    <span className="rounded-md bg-[#f2f3f6] px-2 py-0.5 text-[10.5px] font-medium text-[#374151] ring-1 ring-black/[0.05] dark:bg-white/[0.06] dark:text-[#d5dae3] dark:ring-white/[0.07]">
                       {DELIVERABLE_KINDS.find(k => k.key === d.kind)?.label ?? d.kind}
                     </span>
                     {isLocalDir && (
-                      <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/[0.1] px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
                         <FolderOpen className="size-2.5" />
                         本地文件夹
                       </span>
                     )}
-                    <span className="font-semibold">{d.title}</span>
-                    {d.version && <span className="font-mono text-[10.5px] text-muted-foreground">{d.version}</span>}
-                    {d.deliveredAt && <span className="font-mono text-[10px] text-muted-foreground">· {d.deliveredAt}</span>}
+                    <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">{d.title}</span>
+                    {d.version && <span className="font-mono text-[10.5px] text-[#7b8394] dark:text-[#868e9c]">{d.version}</span>}
+                    {d.deliveredAt && <span className="font-mono text-[10px] tabular-nums text-[#8b92a2] dark:text-[#767f8f]">· {d.deliveredAt}</span>}
                   </div>
                   {(d.fileRef || d.notes) && (
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#646b7a] dark:text-[#98a0b0]">
                       {isLocalDir ? (
                         <>
                           <button
                             type="button"
                             onClick={() => setExpandedDirIds(prev => ({ ...prev, [d.id]: !prev[d.id] }))}
-                            className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                            className="inline-flex items-center gap-1 rounded-md bg-amber-500/[0.09] px-2 py-0.5 text-[10.5px] font-medium text-amber-800 ring-1 ring-amber-500/25 transition hover:bg-amber-500/[0.15] dark:bg-amber-500/12 dark:text-amber-300 dark:ring-amber-400/25"
                           >
                             <FolderOpen className="size-3" />
                             {dirExpanded ? '收起文件浏览' : '浏览文件夹内容'}
@@ -389,7 +391,7 @@ export function DeliverablesTab({
                               onNotice(`已复制本地文件夹路径：${localDirPath}`)
                             }}
                             title="复制本地路径"
-                            className="inline-flex items-center gap-0.5 rounded border border-border px-1.5 py-0.5 text-[10px] hover:bg-accent hover:text-foreground"
+                            className="inline-flex items-center gap-0.5 rounded-md bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#4b5563] ring-1 ring-black/[0.08] transition hover:bg-[#f2f3f6] hover:text-[#111318] dark:bg-white/[0.04] dark:text-[#b4bcc9] dark:ring-white/[0.08] dark:hover:bg-white/[0.08]"
                           >
                             <Copy className="size-2.5" />
                             复制
@@ -400,7 +402,7 @@ export function DeliverablesTab({
                           <button
                             type="button"
                             onClick={() => onPreviewFile(geniusFileTarget!)}
-                            className="inline-flex max-w-full items-center gap-1 rounded-md border border-primary/35 bg-primary/8 px-2 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary/15"
+                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-[#3b5bdb]/[0.09] px-2 py-0.5 text-[10.5px] font-medium text-[#3b5bdb] transition hover:bg-[#3b5bdb]/[0.15] dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:hover:bg-[#5c7cfa]/25"
                             title={`在线预览 ${geniusFileTarget.fileName}`}
                           >
                             <FileText className="size-3 shrink-0" />
@@ -410,7 +412,7 @@ export function DeliverablesTab({
                           <a
                             href={`/api/genius/file?path=${encodeURIComponent(geniusFileTarget.filePath)}&mode=download&name=${encodeURIComponent(geniusFileTarget.fileName)}`}
                             download={geniusFileTarget.fileName}
-                            className="inline-flex items-center gap-0.5 text-[10.5px] text-muted-foreground hover:text-foreground hover:underline"
+                            className="inline-flex items-center gap-0.5 text-[10.5px] text-[#646b7a] hover:text-[#3b5bdb] hover:underline dark:text-[#98a0b0] dark:hover:text-[#91a7ff]"
                           >
                             <Download className="size-3" />
                             下载
@@ -421,7 +423,7 @@ export function DeliverablesTab({
                           href={d.fileRef}
                           target={d.fileRef.startsWith('/?') ? '_self' : '_blank'}
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                          className="inline-flex items-center gap-1 font-medium text-[#3b5bdb] hover:underline dark:text-[#748ffc]"
                         >
                           {d.fileRef.startsWith('/api/projects/') ? <Download className="size-3" /> : <ExternalLink className="size-3" />}
                           {d.fileRef.startsWith('/api/projects/') ? '预览 / 下载附件' : d.fileRef.startsWith('/?') ? '打开关联评估报告' : '打开外链'}
@@ -436,14 +438,14 @@ export function DeliverablesTab({
                 <select
                   value={d.status}
                   onChange={e => void handleDeliverableStatus(d.id, e.target.value)}
-                  className="h-7 rounded-md border border-border bg-muted/40 px-2 text-[11px] font-medium outline-none"
+                  className="h-7 rounded-md bg-[#f6f7fa] px-2 text-[11px] font-medium text-[#374151] ring-1 ring-black/[0.07] outline-none dark:bg-white/[0.05] dark:text-[#d5dae3] dark:ring-white/[0.08]"
                 >
                   {DELIVERABLE_STATUSES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
                 </select>
-                <button type="button" onClick={() => startEditDeliverable(d)} title="编辑交付物" className="inline-flex size-7 items-center justify-center rounded border border-border text-muted-foreground hover:bg-accent hover:text-foreground">
+                <button type="button" onClick={() => startEditDeliverable(d)} title="编辑交付物" className="inline-flex size-7 items-center justify-center rounded-md bg-white text-[#7b8394] ring-1 ring-black/[0.08] transition hover:bg-[#f2f3f6] hover:text-[#111318] dark:bg-white/[0.04] dark:text-[#868e9c] dark:ring-white/[0.08] dark:hover:bg-white/[0.08] dark:hover:text-white">
                   <Pencil className="size-3" />
                 </button>
-                <button type="button" onClick={() => void handleDeleteDeliverable(d.id)} title="删除交付物" className="inline-flex size-7 items-center justify-center rounded border border-border text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600">
+                <button type="button" onClick={() => void handleDeleteDeliverable(d.id)} title="删除交付物" className="inline-flex size-7 items-center justify-center rounded-md bg-white text-[#7b8394] ring-1 ring-black/[0.08] transition hover:bg-rose-50 hover:text-rose-600 hover:ring-rose-500/25 dark:bg-white/[0.04] dark:text-[#868e9c] dark:ring-white/[0.08] dark:hover:bg-rose-500/15 dark:hover:text-rose-400">
                   <Trash2 className="size-3" />
                 </button>
               </div>
@@ -454,7 +456,7 @@ export function DeliverablesTab({
           )
         })}
         {detail.deliverables.length === 0 && (
-          <div className="rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
+          <div className="rounded-xl border border-dashed border-black/[0.1] bg-[#f8f9fb] py-10 text-center text-xs text-[#7b8394] dark:border-white/[0.1] dark:bg-[#0d0f15] dark:text-[#868e9c]">
             暂无交付物记录
           </div>
         )}

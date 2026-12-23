@@ -45,12 +45,12 @@ export function BatchBar({ batch, currentJobId, onSelect, onShowMerged, currentJ
 
   return (
     <div
-      className="flex flex-col gap-2.5 rounded-xl border border-border bg-card px-4 py-3.5 studio-card"
+      className="flex flex-col gap-2.5 rounded-xl border-0 bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)]"
       role="group"
       aria-label="批量评估靶点切换"
     >
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <Layers className="size-3.5 text-primary" aria-hidden />
+        <Layers className="size-3.5 text-[#3b5bdb] dark:text-[#748ffc]" aria-hidden />
         <span className="font-medium text-foreground">
           {running ? '批量评估进行中' : '批量评估完成'}
         </span>
@@ -60,9 +60,9 @@ export function BatchBar({ batch, currentJobId, onSelect, onShowMerged, currentJ
         </span>
         {/* 批量总进度条 */}
         <span className="ml-auto flex min-w-24 items-center gap-1.5" aria-hidden>
-          <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+          <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#e6e8ec] dark:bg-white/[0.08]">
             <span
-              className="block h-full rounded-full bg-gradient-to-r from-[#5e6ad2] to-[#8b5cf6] transition-all"
+              className="block h-full rounded-full bg-gradient-to-r from-[#3b5bdb] to-[#4c6ef5] transition-all dark:from-[#5c7cfa] dark:to-[#748ffc]"
               style={{ width: `${Math.round((batch.items.length / batch.total) * 100)}%` }}
             />
           </span>

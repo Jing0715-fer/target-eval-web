@@ -14,28 +14,41 @@ export const PROJECT_ROLES: Array<{ key: ProjectRole; label: string; desc: strin
   { key: 'researcher', label: '实验员', desc: '记录构建体/实验进展与上传附件（不可删项目）' },
 ]
 
-export function canDeleteProject(role: ProjectRole): boolean {
+export function canDeleteProject(role: ProjectRole | null | undefined): boolean {
   return role === 'admin'
 }
 
-export function canManageShareLinks(role: ProjectRole): boolean {
+export function canManageShareLinks(role: ProjectRole | null | undefined): boolean {
   return role === 'admin' || role === 'pm'
 }
 
-export function canManageGeniusCreds(role: ProjectRole): boolean {
+export function canManageGeniusCreds(role: ProjectRole | null | undefined): boolean {
   return role === 'admin'
 }
 
-export function parseRoleHeader(req: Request): ProjectRole {
+/**
+ * 解析角色请求头（fail-closed：缺失或非法一律返回 null，不再默认提权为 admin）。
+ */
+export function parseRoleHeader(req: Request): ProjectRole | null {
   const raw = req.headers.get('x-project-role')?.trim().toLowerCase()
   if (raw === 'admin' || raw === 'pm' || raw === 'researcher') return raw
-  return 'admin'
+  return null
 }
 
+/**
+ * 安全解析操作人请求头（捕获畸形 URI 编码异常，回退原始文本并截断长度）。
+ */
 export function parseActorHeader(req: Request, fallback = '成员'): string {
-  const actor = decodeURIComponent(req.headers.get('x-project-actor') || '').trim()
+  const raw = req.headers.get('x-project-actor') || ''
+  let decoded = raw
+  try {
+    decoded = decodeURIComponent(raw)
+  } catch {
+    decoded = raw
+  }
+  const actor = decoded.trim().slice(0, 64)
   const role = parseRoleHeader(req)
-  const rLabel = PROJECT_ROLES.find(r => r.key === role)?.label ?? ''
-  if (actor) return `${actor} (${rLabel})`
+  const rLabel = role ? PROJECT_ROLES.find(r => r.key === role)?.label ?? '' : ''
+  if (actor) return rLabel ? `${actor} (${rLabel})` : actor
   return fallback
 }

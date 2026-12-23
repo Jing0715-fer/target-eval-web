@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
+import { BgSyncProvider } from "@/components/providers/bg-sync-provider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -55,8 +56,10 @@ export default function RootLayout({
           enableSystem={false}
           disableTransitionOnChange
         >
-          {children}
-          <Toaster />
+          <BgSyncProvider>
+            {children}
+            <Toaster />
+          </BgSyncProvider>
         </ThemeProvider>
       </body>
     </html>

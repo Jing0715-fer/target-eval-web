@@ -208,10 +208,10 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
   const biophysicsList = result?.constructBiophysics ?? []
 
   return (
-    <div className="flex flex-col gap-3 border-t border-dashed border-border pt-4">
+    <div className="flex flex-col gap-3 border-t border-black/[0.06] pt-4 dark:border-white/[0.06]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/[0.07] px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+          <span className="te-badge-cobalt inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold">
             <FlaskConical className="size-3" />
             AI 构建体与纯化初筛方案
           </span>
@@ -224,7 +224,7 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
           variant="outline"
           size="sm"
           onClick={() => setOpen(v => !v)}
-          className="h-7 gap-1.5 rounded-md border-emerald-500/35 bg-emerald-500/[0.05] px-2.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+          className="h-7 gap-1.5 rounded-md px-2.5 text-[11px] font-medium"
         >
           {open ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
           {open ? '收起构建体设计' : plan ? '查看构建体方案' : '生成构建体方案'}
@@ -232,7 +232,7 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
       </div>
 
       {open && (
-        <div className="space-y-3 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.03] p-3.5">
+        <div className="te-tray space-y-3.5 rounded-xl border p-4">
           {/* 控制条 */}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="flex flex-wrap items-center gap-1">
@@ -242,10 +242,10 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
                   type="button"
                   onClick={() => setPreferredMethod(opt.value)}
                   className={cn(
-                    'rounded-md border px-2 py-1 text-[11px] font-medium transition',
+                    'h-7 rounded-md px-2.5 text-[11px] font-medium transition-all',
                     preferredMethod === opt.value
-                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                      ? 'te-btn-primary'
+                      : 'te-btn-secondary text-muted-foreground hover:text-foreground',
                   )}
                 >
                   {opt.label}
@@ -258,14 +258,14 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
               onChange={e => setConstraints(e.target.value)}
               placeholder={`可选约束（如：${targetLabel ? `${targetLabel} ` : ''}优先 HEK293F、避免高浓度 DDM、需保留配体口袋…）`}
               maxLength={500}
-              className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500/25"
+              className="h-8 min-w-0 flex-1 rounded-md border border-black/[0.09] bg-white px-2.5 text-xs outline-none transition focus:border-[#3b5bdb] focus:ring-2 focus:ring-[#3b5bdb]/20 dark:border-white/[0.1] dark:bg-[#151821] dark:focus:border-[#5c7cfa] dark:focus:ring-[#5c7cfa]/20"
             />
             <Button
               type="button"
               size="sm"
               disabled={loading}
               onClick={() => void handleGenerate()}
-              className="h-8 shrink-0 gap-1.5 bg-emerald-600 px-3 text-xs text-white hover:bg-emerald-700"
+              className="h-8 shrink-0 gap-1.5 px-3 text-xs font-medium"
             >
               {loading ? <LoaderCircle className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
               {loading ? 'Agent 设计中…' : plan ? '重新生成' : '生成构建体方案'}
@@ -282,22 +282,22 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
           {plan && (
             <div className="space-y-3">
               {/* 策略总览 */}
-              <div className="rounded-md border border-border/80 bg-background/85 p-3 text-xs leading-relaxed">
+              <div className="te-card p-3.5 text-xs leading-relaxed">
                 <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-foreground">总体策略</span>
-                  <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10.5px] text-emerald-700 dark:text-emerald-300">
+                  <span className="font-semibold tracking-tight text-foreground">总体策略</span>
+                  <span className="rounded-md border border-emerald-600/20 bg-emerald-500/[0.08] px-1.5 py-0.5 font-mono text-[10.5px] text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-500/[0.12] dark:text-emerald-300">
                     首选宿主：{plan.preferredHost}
                   </span>
-                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                  <span className="rounded-md bg-black/[0.04] px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground dark:bg-white/[0.06]">
                     备选：{plan.backupHost}
                   </span>
                   {result?.usedFallback && (
-                    <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10.5px] text-amber-700 dark:text-amber-300">
+                    <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10.5px] text-amber-700 dark:text-amber-300">
                       确定性基线兜底
                     </span>
                   )}
                   {result?.agentMeta && (
-                    <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+                    <span className="ml-auto font-mono text-[10px] tabular-nums text-muted-foreground">
                       {(result.agentMeta.durationMs / 1000).toFixed(1)}s · 内部经验 {result.agentMeta.internalHitCount} 条
                     </span>
                   )}
@@ -326,23 +326,23 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
               )}
 
               {/* 构建体清单表（含 P5-1 理化参数与边界预警） */}
-              <div className="overflow-x-auto rounded-md border border-border bg-background/90">
+              <div className="te-card overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
+                  <thead className="te-tray border-b text-[11px] text-muted-foreground">
                     <tr>
-                      <th className="px-2.5 py-2 font-medium">构建体名称</th>
-                      <th className="px-2.5 py-2 font-medium">残基与理化参数</th>
-                      <th className="px-2.5 py-2 font-medium">路线 / 宿主</th>
-                      <th className="px-2.5 py-2 font-medium">载体 / 标签</th>
-                      <th className="px-2.5 py-2 font-medium">设计依据与缓冲/风险预警</th>
+                      <th className="px-3 py-2.5 font-medium">构建体名称</th>
+                      <th className="px-3 py-2.5 font-medium">残基与理化参数</th>
+                      <th className="px-3 py-2.5 font-medium">路线 / 宿主</th>
+                      <th className="px-3 py-2.5 font-medium">载体 / 标签</th>
+                      <th className="px-3 py-2.5 font-medium">设计依据与缓冲/风险预警</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border/70">
+                  <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.05]">
                     {plan.constructs.map((c, idx) => {
                       const bio = biophysicsList[idx] ?? null
                       return (
-                        <tr key={`${c.name}-${idx}`} className="align-top">
-                          <td className="px-2.5 py-2 font-mono font-medium text-foreground">
+                        <tr key={`${c.name}-${idx}`} className="align-top transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+                          <td className="px-3 py-2.5 font-mono font-medium text-foreground">
                             <div className="flex items-center gap-1.5">
                               <span>{c.name}</span>
                               {result?.structure3d && (
@@ -353,7 +353,7 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
                                     setShow3d(true)
                                   }}
                                   title="在 3D 结构中定位该构建体区间"
-                                  className="inline-flex items-center gap-0.5 rounded border border-sky-500/35 bg-sky-500/10 px-1 py-0.5 text-[9.5px] font-normal text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
+                                  className="inline-flex items-center gap-0.5 rounded-md border border-[#3b5bdb]/25 bg-[#3b5bdb]/[0.07] px-1.5 py-0.5 text-[9.5px] font-medium text-[#3b5bdb] transition-colors hover:bg-[#3b5bdb]/[0.14] dark:border-[#748ffc]/30 dark:bg-[#4c6ef5]/[0.14] dark:text-[#91a7ff] dark:hover:bg-[#4c6ef5]/[0.24]"
                                 >
                                   <Box className="size-2.5" />
                                   3D
@@ -387,8 +387,8 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
                               <div className="text-[10px] text-amber-700 dark:text-amber-300">{c.mutation}</div>
                             )}
                           </td>
-                          <td className="whitespace-nowrap px-2.5 py-2 text-[11px]">
-                            <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary">
+                          <td className="whitespace-nowrap px-3 py-2.5 text-[11px]">
+                            <span className="rounded-md border border-[#3b5bdb]/20 bg-[#3b5bdb]/[0.07] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#3b5bdb] dark:border-[#748ffc]/25 dark:bg-[#4c6ef5]/[0.14] dark:text-[#91a7ff]">
                               {c.targetMethod}
                             </span>
                             <div className="mt-1 text-muted-foreground">{c.host}</div>
@@ -420,8 +420,8 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
 
               {/* 初筛矩阵与风险 */}
               <div className="grid gap-2.5 md:grid-cols-2">
-                <div className="rounded-md border border-border/80 bg-background/80 p-2.5 text-[11px]">
-                  <div className="mb-1 font-semibold text-foreground">纯化与去垢剂初筛矩阵</div>
+                <div className="te-card p-3 text-[11px]">
+                  <div className="mb-1.5 font-semibold text-foreground">纯化与去垢剂初筛矩阵</div>
                   <div className="space-y-1 text-muted-foreground">
                     <div>
                       <span className="font-medium text-foreground/80">体系：</span>
@@ -434,8 +434,8 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
                   </div>
                 </div>
                 {plan.keyRisks.length > 0 && (
-                  <div className="rounded-md border border-amber-500/25 bg-amber-500/[0.04] p-2.5 text-[11px]">
-                    <div className="mb-1 font-semibold text-amber-800 dark:text-amber-300">关键实验风险</div>
+                  <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.04] p-3 text-[11px] dark:bg-amber-500/[0.06]">
+                    <div className="mb-1.5 font-semibold text-amber-800 dark:text-amber-300">关键实验风险</div>
                     <ul className="list-disc space-y-0.5 pl-4 text-foreground/80">
                       {plan.keyRisks.map((r, i) => (
                         <li key={i}>{r}</li>
@@ -446,14 +446,14 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
               </div>
 
               {/* P5-1：湿实验交接导出、3D 联动与一键写入立项项目 */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-3 dark:border-white/[0.06]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
                     onClick={() => handleDownloadHandover('csv')}
-                    className="h-7 gap-1 px-2 text-[11px]"
+                    className="h-7 gap-1 border-black/[0.09] bg-white px-2.5 text-[11px] hover:bg-black/[0.025] dark:border-white/[0.1] dark:bg-white/[0.04] dark:hover:bg-white/[0.08]"
                   >
                     <FileSpreadsheet className="size-3 text-emerald-600 dark:text-emerald-400" />
                     导出交接表 (CSV)
@@ -463,7 +463,7 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
                     size="sm"
                     variant="outline"
                     onClick={() => handleDownloadHandover('md')}
-                    className="h-7 gap-1 px-2 text-[11px]"
+                    className="h-7 gap-1 border-black/[0.09] bg-white px-2.5 text-[11px] hover:bg-black/[0.025] dark:border-white/[0.1] dark:bg-white/[0.04] dark:hover:bg-white/[0.08]"
                   >
                     <Download className="size-3" />
                     交接单 (MD)
@@ -474,7 +474,7 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
                       size="sm"
                       variant="outline"
                       onClick={() => setShow3d(v => !v)}
-                      className="h-7 gap-1 border-sky-500/40 px-2 text-[11px] text-sky-700 hover:bg-sky-500/10 dark:text-sky-300"
+                      className="h-7 gap-1 border-[#3b5bdb]/25 bg-[#3b5bdb]/[0.06] px-2.5 text-[11px] font-medium text-[#3b5bdb] hover:bg-[#3b5bdb]/[0.12] dark:border-[#748ffc]/30 dark:bg-[#4c6ef5]/[0.12] dark:text-[#91a7ff] dark:hover:bg-[#4c6ef5]/[0.22]"
                     >
                       <Box className="size-3" />
                       {show3d ? '隐藏 3D 边界' : '3D 边界校验'}
@@ -488,7 +488,7 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
                     <select
                       value={selectedProjectId}
                       onChange={e => setSelectedProjectId(e.target.value)}
-                      className="h-7 max-w-56 rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                      className="h-7 max-w-56 rounded-md border border-black/[0.09] bg-white px-2 text-xs text-foreground dark:border-white/[0.1] dark:bg-[#151821]"
                     >
                       {projects.map(p => (
                         <option key={p.id} value={p.id}>
@@ -502,7 +502,7 @@ export function ConstructDesignPanel({ jobId, targetLabel }: ConstructDesignPane
                       variant="outline"
                       disabled={importing || !selectedProjectId}
                       onClick={() => void handleImportToProject()}
-                      className="h-7 gap-1.5 border-emerald-500/40 px-2.5 text-[11px] text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+                      className="h-7 gap-1.5 border-[#3b5bdb]/25 bg-[#3b5bdb]/[0.06] px-2.5 text-[11px] font-medium text-[#3b5bdb] hover:bg-[#3b5bdb]/[0.12] dark:border-[#748ffc]/30 dark:bg-[#4c6ef5]/[0.12] dark:text-[#91a7ff] dark:hover:bg-[#4c6ef5]/[0.22]"
                     >
                       {importing ? (
                         <LoaderCircle className="size-3 animate-spin" />

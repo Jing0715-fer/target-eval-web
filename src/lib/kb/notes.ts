@@ -17,6 +17,7 @@ import { db } from '@/lib/db'
 import { ensureKbSchema } from './schema-init'
 import { saveRawSnapshot } from './raw-lake'
 import { computeEmbeddingsIfConfigured } from './ingest'
+import { extractPdfTextPureJs } from './pdf-extract'
 
 const execFileAsync = promisify(execFile)
 
@@ -84,6 +85,7 @@ export async function extractTextFromUploadedFile(
     return { text: buffer.toString('utf-8').trim(), ext }
   }
   if (ext === '.pdf') {
+    // 优先尝试 pdftotext（若系统已安装 poppler-utils），不可用时自动无缝回退到纯 JS PDF 解析器
     const tmpPath = path.join(os.tmpdir(), `te_kb_${randomUUID()}.pdf`)
     try {
       await fs.writeFile(tmpPath, buffer)
@@ -91,12 +93,18 @@ export async function extractTextFromUploadedFile(
         timeout: 25_000,
         maxBuffer: 10 * 1024 * 1024,
       })
-      return { text: (stdout || '').trim(), ext }
+      const cliText = (stdout || '').trim()
+      if (cliText.length >= 10) return { text: cliText, ext }
     } catch {
-      throw new Error('当前环境未安装 pdftotext（poppler-utils），暂无法直接解析 PDF；请安装 poppler-utils，或先转为 Word/Markdown/文本粘贴导入。')
+      /* 环境无 pdftotext，自动走纯 JS 解析兜底 */
     } finally {
       await fs.rm(tmpPath, { force: true }).catch(() => undefined)
     }
+    const pureText = extractPdfTextPureJs(buffer)
+    if (pureText.length >= 10) {
+      return { text: pureText, ext }
+    }
+    throw new Error('该 PDF 未检测到可提取文本层（可能是扫描图片版或加密 PDF），建议 OCR 后或转为 Word/Markdown 导入。')
   }
   throw new Error(`暂不支持的文件格式 ${ext || '(无后缀)'}，支持 .docx / .xlsx / .csv / .md / .txt / .pdf`)
 }

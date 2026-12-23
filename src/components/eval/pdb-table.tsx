@@ -75,9 +75,9 @@ export function PdbTable({ pdbs, ligandCount, literature, outsidePdbs, rangeLabe
   const visible = collapsed ? filtered.slice(0, COLLAPSED_COUNT) : filtered
 
   return (
-    <div className="studio-card overflow-hidden rounded-xl border border-border bg-card">
+    <div className="te-card overflow-hidden">
       {/* 工具行：方法筛选 + 配体统计 */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 px-4 py-3">
+      <div className="te-tray flex flex-wrap items-center gap-1.5 border-b px-4 py-2.5">
         {FILTERS.map((f) => {
           const active = filter === f.key
           const count = counts[f.key]
@@ -88,21 +88,21 @@ export function PdbTable({ pdbs, ligandCount, literature, outsidePdbs, rangeLabe
               onClick={() => applyFilter(f.key)}
               disabled={count === 0 && f.key !== 'all'}
               className={cn(
-                'min-h-8 rounded-md border px-2.5 font-mono text-[11px] transition-all outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40',
+                'h-7 rounded-md border px-2.5 font-mono text-[11px] font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#3b5bdb]/30 disabled:cursor-not-allowed disabled:opacity-40',
                 active
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-border bg-muted text-muted-foreground hover:border-primary/40 hover:text-primary active:scale-[0.97]'
+                  ? 'te-btn-primary'
+                  : 'te-btn-secondary text-muted-foreground hover:text-foreground active:scale-[0.98]'
               )}
             >
               {f.label}
-              <span className={cn('ml-1.5 tabular-nums', active ? 'text-primary-foreground/70' : 'text-muted-foreground/80')}>
+              <span className={cn('ml-1.5 tabular-nums', active ? 'text-white/75' : 'text-muted-foreground/75')}>
                 {count}
               </span>
             </button>
           )
         })}
         {ligandCount != null && ligandCount > 0 && (
-          <span className="ml-auto font-mono text-[11px] text-muted-foreground/85">
+          <span className="ml-auto rounded-md bg-black/[0.04] px-2 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground dark:bg-white/[0.05]">
             涉及配体 {ligandCount} 个
           </span>
         )}
@@ -111,8 +111,8 @@ export function PdbTable({ pdbs, ligandCount, literature, outsidePdbs, rangeLabe
       {/* 表格 */}
       <div className="eval-scroll overflow-auto">
         <Table>
-          <TableHeader className="sticky top-0 z-10 bg-muted/70">
-            <TableRow className="border-input hover:bg-transparent dark:hover:bg-transparent">
+          <TableHeader className="te-table-head">
+            <TableRow className="border-black/[0.06] hover:bg-transparent dark:border-white/[0.06] dark:hover:bg-transparent">
               <TableHead className="eval-eyebrow h-9 pl-4 text-muted-foreground">PDB ID</TableHead>
               <TableHead className="eval-eyebrow h-9 text-muted-foreground">方法</TableHead>
               <TableHead className="eval-eyebrow h-9 text-muted-foreground">分辨率</TableHead>
@@ -152,14 +152,14 @@ export function PdbTable({ pdbs, ligandCount, literature, outsidePdbs, rangeLabe
                 return (
                   <TableRow
                     key={`${p.pdbId}-${i}`}
-                    className="border-border/60 hover:bg-muted/50"
+                    className="border-black/[0.05] transition-colors hover:bg-black/[0.02] dark:border-white/[0.05] dark:hover:bg-white/[0.025]"
                   >
                     <TableCell className="pl-4">
                       <a
                         href={`https://www.rcsb.org/structure/${p.pdbId}`}
                         target="_blank"
                         rel="noreferrer"
-                        className="font-mono text-xs font-semibold text-primary underline-offset-2 hover:underline"
+                        className="te-link font-mono text-xs font-semibold underline-offset-2 hover:underline"
                       >
                         {p.pdbId}
                       </a>
@@ -212,11 +212,11 @@ export function PdbTable({ pdbs, ligandCount, literature, outsidePdbs, rangeLabe
                           target="_blank"
                           rel="noreferrer"
                           title={lit ? `PMID ${p.pubmedId} — ${lit.title}` : `PubMed ${p.pubmedId}`}
-                          className="inline-flex items-center gap-1 font-mono text-xs text-foreground/80 underline-offset-2 hover:text-primary hover:underline"
+                          className="inline-flex items-center gap-1 font-mono text-xs text-foreground/80 underline-offset-2 transition-colors hover:text-[#3b5bdb] hover:underline dark:hover:text-[#748ffc]"
                         >
                           {p.pubmedId}
-                          {lit && <span className="size-1 rounded-full bg-primary" aria-label="已关联文献" />}
-                          <ExternalLink className="size-3" />
+                          {lit && <span className="size-1.5 rounded-full bg-[#3b5bdb] dark:bg-[#748ffc]" aria-label="已关联文献" />}
+                          <ExternalLink className="size-3 opacity-70" />
                         </a>
                       ) : (
                         <span className="text-xs text-muted-foreground/40">—</span>
@@ -232,11 +232,11 @@ export function PdbTable({ pdbs, ligandCount, literature, outsidePdbs, rangeLabe
 
       {/* v2.29 范围外结构折叠区：与评估区间无链范围重叠的结构（灰色行 + chip；不计入评分/覆盖率） */}
       {outsidePdbs && outsidePdbs.length > 0 && (
-        <div className="border-t border-border/70 bg-muted/30">
+        <div className="border-t border-black/[0.06] bg-[#f8f9fb]/75 dark:border-white/[0.06] dark:bg-[#0d0f15]/75">
           <Button
             variant="ghost"
             onClick={() => setOutsideExpanded((v) => !v)}
-            className="h-10 w-full gap-1.5 rounded-none font-mono text-[11px] text-muted-foreground hover:bg-accent/60"
+            className="h-9 w-full gap-1.5 rounded-none font-mono text-[11px] text-muted-foreground hover:bg-black/[0.03] hover:text-foreground dark:hover:bg-white/[0.04]"
             aria-expanded={outsideExpanded}
           >
             {outsideExpanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
@@ -247,8 +247,8 @@ export function PdbTable({ pdbs, ligandCount, literature, outsidePdbs, rangeLabe
           {outsideExpanded && (
             <div className="eval-scroll overflow-auto">
               <Table>
-                <TableHeader className="sticky top-0 z-10 bg-muted/70">
-                  <TableRow className="border-input hover:bg-transparent dark:hover:bg-transparent">
+                <TableHeader className="sticky top-0 z-10 bg-[#f2f3f6]/95 backdrop-blur-sm dark:bg-[#0a0c10]/95">
+                  <TableRow className="border-black/[0.06] hover:bg-transparent dark:border-white/[0.06] dark:hover:bg-transparent">
                     <TableHead className="eval-eyebrow h-9 pl-4 text-muted-foreground">PDB ID</TableHead>
                     <TableHead className="eval-eyebrow h-9 text-muted-foreground">方法</TableHead>
                     <TableHead className="eval-eyebrow h-9 text-muted-foreground">分辨率</TableHead>
@@ -265,7 +265,7 @@ export function PdbTable({ pdbs, ligandCount, literature, outsidePdbs, rangeLabe
                     const ligandList = p.ligands ?? []
                     const lit = p.pubmedId ? litByPmid.get(String(p.pubmedId)) : undefined
                     return (
-                      <TableRow key={`outside-${p.pdbId}-${i}`} className="border-border/60 bg-muted/25 hover:bg-muted/40">
+                      <TableRow key={`outside-${p.pdbId}-${i}`} className="border-black/[0.05] bg-black/[0.015] hover:bg-black/[0.03] dark:border-white/[0.05] dark:bg-white/[0.015] dark:hover:bg-white/[0.03]">
                         <TableCell className="pl-4">
                           <a
                             href={`https://www.rcsb.org/structure/${p.pdbId}`}
@@ -322,7 +322,7 @@ export function PdbTable({ pdbs, ligandCount, literature, outsidePdbs, rangeLabe
                   })}
                 </TableBody>
               </Table>
-              <p className="border-t border-border/60 px-4 py-2 text-[11px] leading-relaxed text-muted-foreground/80">
+              <p className="border-t border-black/[0.05] px-4 py-2 text-[11px] leading-relaxed text-muted-foreground/80 dark:border-white/[0.05]">
                 以上结构链覆盖区间与评估区间无重叠（多为该 UniProt 名下其他片段/其他结构域的结构）；折叠保留可查，行颜色区别于上表，不计入评分、覆盖率与「已有结构先例」统计。
               </p>
             </div>
@@ -332,11 +332,11 @@ export function PdbTable({ pdbs, ligandCount, literature, outsidePdbs, rangeLabe
 
       {/* 折叠/展开控制 */}
       {filtered.length > COLLAPSED_COUNT && (
-        <div className="border-t border-border/70">
+        <div className="border-t border-black/[0.06] dark:border-white/[0.06]">
           <Button
             variant="ghost"
             onClick={() => setExpanded((v) => !v)}
-            className="h-10 w-full gap-1.5 rounded-none font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-primary"
+            className="h-9 w-full gap-1.5 rounded-none font-mono text-[11px] text-muted-foreground hover:bg-black/[0.025] hover:text-[#3b5bdb] dark:hover:bg-white/[0.035] dark:hover:text-[#748ffc]"
             aria-expanded={expanded}
           >
             {expanded ? (

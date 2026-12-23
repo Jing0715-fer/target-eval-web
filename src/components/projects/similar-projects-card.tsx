@@ -46,45 +46,50 @@ export function SimilarProjectsCard({
   if (loading || items.length === 0) return null
 
   return (
-    <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.04] px-3.5 py-2.5">
+    <div className="rounded-xl border border-amber-200/80 bg-amber-50/45 px-3.5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.02)] dark:border-amber-500/25 dark:bg-amber-500/[0.04]">
       <button
         type="button"
         onClick={() => setExpanded(v => !v)}
         className="flex w-full items-center gap-2 text-left"
       >
-        <History className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+        <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:bg-amber-500/20 dark:text-amber-300">
+          <History className="size-3.5" />
+        </span>
         <span className="text-xs font-semibold text-foreground">
           跨项目经验复用 · 找到 {items.length} 个历史相似先例与避坑记录
         </span>
-        <span className="ml-auto text-muted-foreground">
+        <span className="ml-auto inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-amber-500/10">
           {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
         </span>
       </button>
 
       {expanded && (
-        <div className="mt-2.5 grid grid-cols-1 gap-2 md:grid-cols-2">
+        <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
           {items.map(it => (
             <div
               key={it.id}
-              className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-background/90 p-2.5 text-[11.5px]"
+              className="flex flex-col gap-2 rounded-xl border border-slate-200/80 bg-white p-3 text-[11.5px] shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition hover:border-indigo-300/60 dark:border-white/[0.08] dark:bg-white/[0.03] dark:hover:border-indigo-400/35"
             >
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => onSelectProject(it.id)}
-                  className="font-mono text-[10.5px] font-semibold text-primary hover:underline"
+                  className="rounded-full border border-indigo-200/80 bg-indigo-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-indigo-700 transition hover:bg-indigo-100/80 dark:border-indigo-400/30 dark:bg-indigo-500/15 dark:text-indigo-200"
                 >
                   {it.code}
                 </button>
                 <span className="truncate font-medium text-foreground">{it.name}</span>
-                <span className="ml-auto rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                <span className="ml-auto rounded-full border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300">
                   {it.stageLabel}
                 </span>
               </div>
 
               <div className="flex flex-wrap gap-1">
                 {it.matchReasons.map(r => (
-                  <span key={r} className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
+                  <span
+                    key={r}
+                    className="inline-flex items-center gap-0.5 rounded-full bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200"
+                  >
                     <Sparkles className="size-2.5" />
                     {r}
                   </span>
@@ -92,9 +97,9 @@ export function SimilarProjectsCard({
               </div>
 
               {it.winningConditions.length > 0 && (
-                <div className="space-y-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                <div className="space-y-1 rounded-lg border border-emerald-200/70 bg-emerald-50/50 px-2.5 py-1.5 text-[11px] text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/[0.06] dark:text-emerald-300">
                   {it.winningConditions.slice(0, 2).map((w, i) => (
-                    <div key={i} className="flex items-start gap-1">
+                    <div key={i} className="flex items-start gap-1.5">
                       <CheckCircle2 className="mt-0.5 size-3 shrink-0" />
                       <span className="line-clamp-2">{w}</span>
                     </div>
@@ -103,9 +108,9 @@ export function SimilarProjectsCard({
               )}
 
               {it.pitfalls.length > 0 && (
-                <div className="space-y-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                <div className="space-y-1 rounded-lg border border-amber-200/70 bg-amber-50/60 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/[0.06] dark:text-amber-300">
                   {it.pitfalls.slice(0, 2).map((pf, i) => (
-                    <div key={i} className="flex items-start gap-1">
+                    <div key={i} className="flex items-start gap-1.5">
                       <AlertTriangle className="mt-0.5 size-3 shrink-0" />
                       <span className="line-clamp-2">{pf}</span>
                     </div>

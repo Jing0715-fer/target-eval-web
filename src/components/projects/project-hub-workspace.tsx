@@ -1,22 +1,27 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   AlertTriangle,
   BarChart3,
+  Bell,
   CalendarRange,
   CheckCircle2,
+  ChevronDown,
   Clock,
   CloudDownload,
   Download,
+  FileText,
   FlaskConical,
   FolderKanban,
   LayoutGrid,
   List,
   LoaderCircle,
   Microscope,
+  MoreHorizontal,
   Plus,
+  Radar,
   RefreshCw,
   Search,
   Shield,
@@ -27,10 +32,16 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { StudioShell } from '@/components/layout/studio-shell'
+import { useBgSync } from '@/components/providers/bg-sync-provider'
 import { KbChatDrawer, type KbActiveJobScope } from '@/components/eval/kb-chat-drawer'
 import { AppFooter } from '@/components/eval/app-footer'
 import { ProjectFormModal, ProjectReportModal, type ProjectFormValues } from '@/components/projects/project-modals'
+import { PortfolioWeeklyModal } from '@/components/projects/portfolio-weekly-modal'
+import { RiskRadarModal } from '@/components/projects/risk-radar-modal'
+import { ProjectBatchBar } from '@/components/projects/project-batch-bar'
+import { useProjectBatchActions } from '@/components/projects/use-project-batch-actions'
 import { GeniusSyncModal } from '@/components/projects/genius-sync-modal'
+import { GeniusInboxDrawer } from '@/components/projects/genius-inbox-drawer'
 import { WorkloadView } from '@/components/projects/workload-view'
 import { GanttView } from '@/components/projects/gantt-view'
 import { AnalyticsView } from '@/components/projects/analytics-view'
@@ -54,7 +65,7 @@ import type {
 } from '@/components/projects/types'
 import { computeProjectRisks, type ProjectRiskKind } from '@/lib/projects/risk'
 import type { ProjectGeniusServiceMeta } from '@/lib/projects/service'
-import { PROJECT_ROLES, canDeleteProject, type ProjectRole } from '@/lib/projects/role'
+import { PROJECT_ROLES, canDeleteProject, canManageShareLinks, type ProjectRole } from '@/lib/projects/role'
 import { PRIORITY_OPTIONS, PROJECT_STAGES, STAGE_MAP } from '@/lib/projects/constants'
 
 type LifecycleScope = 'all' | 'lead' | 'evaluating' | 'active' | 'delivered'
@@ -76,6 +87,33 @@ export function ProjectHubWorkspace() {
   const [viewMode, setViewMode] = useState<ProjectViewMode>('kanban')
   const [lifecycleScope, setLifecycleScope] = useState<LifecycleScope>('all')
   const [riskFilter, setRiskFilter] = useState<'' | 'all' | ProjectRiskKind>('')
+  const [riskBarOpen, setRiskBarOpen] = useState(false)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const moreMenuRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!moreMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [moreMenuOpen])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable) return
+      e.preventDefault()
+      searchInputRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
   const [staleDaysThreshold, setStaleDaysThreshold] = useState(7)
   const [selectedServiceCode, setSelectedServiceCode] = useState<string | null>(null)
   const [refreshingServiceId, setRefreshingServiceId] = useState<string | null>(null)
@@ -84,6 +122,7 @@ export function ProjectHubWorkspace() {
   const [actorName, setActorName] = useState('管理员')
   const [shareModalOpen, setShareModalOpen] = useState(false)
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false)
+  const [inboxOpen, setInboxOpen] = useState(false)
   const [scheduleEnabled, setScheduleEnabled] = useState(false)
   const [workloadKey, setWorkloadKey] = useState(0)
   const [searchQ, setSearchQ] = useState('')
@@ -102,11 +141,10 @@ export function ProjectHubWorkspace() {
   const [formModalMode, setFormModalMode] = useState<'create' | 'create_lead' | 'edit' | null>(null)
   const [reportModalOpen, setReportModalOpen] = useState(false)
   const [geniusModalOpen, setGeniusModalOpen] = useState(false)
-  const [batchRefreshing, setBatchRefreshing] = useState(false)
-  const [batchMode, setBatchMode] = useState(false)
-  const [batchSelectedIds, setBatchSelectedIds] = useState<Set<string>>(() => new Set())
-  const [batchDeleting, setBatchDeleting] = useState(false)
-  const [deduping, setDeduping] = useState(false)
+  const { projectRevision, isTaskRunning, startSingleOp } = useBgSync()
+  const batchRefreshing = isTaskRunning('project_genius_refresh_all')
+  const [portfolioWeeklyOpen, setPortfolioWeeklyOpen] = useState(false)
+  const [riskRadarOpen, setRiskRadarOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
   const [availableJobs, setAvailableJobs] = useState<AvailableJobOption[]>([])
@@ -114,21 +152,29 @@ export function ProjectHubWorkspace() {
   const [chatOpen, setChatOpen] = useState(false)
   const [chatScope, setChatScope] = useState<KbActiveJobScope | null>(null)
 
-  const loadProjects = useCallback(async () => {
+  const [debouncedSearchQ, setDebouncedSearchQ] = useState('')
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearchQ(searchQ.trim()), 220)
+    return () => clearTimeout(t)
+  }, [searchQ])
+
+  const loadProjects = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
     try {
       const qs = new URLSearchParams()
-      if (searchQ.trim()) qs.set('q', searchQ.trim())
+      if (debouncedSearchQ) qs.set('q', debouncedSearchQ)
       if (stageFilter) qs.set('stage', stageFilter)
       if (priorityFilter) qs.set('priority', priorityFilter)
-      const res = await fetch(`/api/projects?${qs.toString()}`).then(r => r.json()).catch(() => null)
+      const res = await fetch(`/api/projects?${qs.toString()}`, { signal }).then(r => r.json()).catch(() => null)
+      if (signal?.aborted) return
       if (res?.ok && Array.isArray(res.items)) {
         setProjects(res.items)
       }
     } finally {
-      setLoading(false)
+      if (!signal?.aborted) setLoading(false)
     }
-  }, [searchQ, stageFilter, priorityFilter])
+  }, [debouncedSearchQ, stageFilter, priorityFilter])
 
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true)
@@ -169,9 +215,17 @@ export function ProjectHubWorkspace() {
   )
 
   useEffect(() => {
-    void loadProjects()
+    const ac = new AbortController()
+    void loadProjects(ac.signal)
     setWorkloadKey(k => k + 1)
+    return () => ac.abort()
   }, [loadProjects])
+
+  useEffect(() => {
+    if (projectRevision === 0) return
+    void loadProjects()
+    if (selectedId) void loadDetail(selectedId)
+  }, [projectRevision, selectedId, loadProjects, loadDetail])
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -295,29 +349,17 @@ export function ProjectHubWorkspace() {
     [projects],
   )
 
-  async function handleBatchRefreshGenius() {
+  function handleBatchRefreshGenius() {
     if (batchRefreshing) return
-    setBatchRefreshing(true)
-    try {
-      const res = await fetch('/api/genius/refresh', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ all: true }),
-      }).then(r => r.json())
-      if (res?.needConfig) {
-        setGeniusModalOpen(true)
-        return
-      }
-      if (res?.ok) {
-        setNotice(`已批量刷新 ${res.synced}/${res.totalBound} 个已绑定 Genius 项目：+${res.totalMilestones} 条动态、+${res.totalDeliverables} 份报告`)
-        void loadProjects()
-        if (detail?.id) void loadDetail(detail.id)
-      } else {
-        setNotice(res?.error || '批量刷新失败')
-      }
-    } finally {
-      setBatchRefreshing(false)
-    }
+    void startSingleOp({
+      id: 'project_genius_refresh_all',
+      label: `批量刷新 Genius 项目（${boundGeniusCount}）`,
+      domain: 'project',
+      endpoint: '/api/genius/refresh',
+      body: { all: true },
+      formatSummary: d =>
+        `已刷新 ${d.synced ?? 0}/${d.totalBound ?? boundGeniusCount} 个项目：+${d.totalMilestones ?? 0} 动态、+${d.totalDeliverables ?? 0} 份报告`,
+    })
   }
 
   async function handleProjectFormSubmit(values: ProjectFormValues) {
@@ -425,132 +467,40 @@ export function ProjectHubWorkspace() {
     }
   }
 
-  function toggleBatchMode() {
-    if (batchMode) {
-      setBatchMode(false)
-      setBatchSelectedIds(new Set())
-      return
-    }
-    if (!canDeleteProject(role)) {
-      setNotice('当前角色无权批量删除项目，请在顶栏切换为「管理员」角色')
-      return
-    }
-    if (!selectedId && viewMode !== 'list') {
-      setViewMode('list')
-    }
-    setBatchSelectedIds(new Set())
-    setBatchMode(true)
-  }
-
-  function handleToggleBatchSelect(projectId: string) {
-    setBatchSelectedIds(prev => {
-      const next = new Set(prev)
-      if (next.has(projectId)) next.delete(projectId)
-      else next.add(projectId)
-      return next
-    })
-  }
-
-  function handleToggleBatchSelectAll() {
-    const visibleIds = filteredProjects.map(p => p.id)
-    const allSelected = visibleIds.length > 0 && visibleIds.every(id => batchSelectedIds.has(id))
-    setBatchSelectedIds(allSelected ? new Set() : new Set(visibleIds))
-  }
-
-  async function handleBatchDeleteProjects() {
-    if (batchDeleting) return
-    if (!canDeleteProject(role)) {
-      setNotice('当前角色无权批量删除项目，请在顶栏切换为「管理员」角色')
-      return
-    }
-    const targetIds = filteredProjects.filter(p => batchSelectedIds.has(p.id)).map(p => p.id)
-    if (targetIds.length === 0) return
-    const previewNames = filteredProjects
-      .filter(p => batchSelectedIds.has(p.id))
-      .slice(0, 5)
-      .map(p => `${p.geniusCode || p.code} ${p.name}`)
-      .join('\n')
-    const extra = targetIds.length > 5 ? `\n…等共 ${targetIds.length} 个项目` : ''
-    if (
-      !confirm(
-        `确认永久删除选中的 ${targetIds.length} 个项目/线索及其全部构建体、实验记录与交付清单？\n\n${previewNames}${extra}`,
-      )
-    ) {
-      return
-    }
-    setBatchDeleting(true)
-    try {
-      const res = await fetch('/api/projects/batch-delete', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-project-role': role,
-          'x-project-actor': encodeURIComponent(actorName),
-        },
-        body: JSON.stringify({ ids: targetIds }),
-      })
-        .then(r => r.json())
-        .catch(() => null)
-      if (res?.ok) {
-        const deletedSet = new Set<string>(Array.isArray(res.deletedIds) ? res.deletedIds : targetIds)
-        if (selectedId && deletedSet.has(selectedId)) {
-          setSelectedId(null)
-          setDetail(null)
-        }
-        setBatchSelectedIds(new Set())
-        setBatchMode(false)
-        setNotice(`已批量删除 ${res.deletedCount ?? deletedSet.size} 个项目并同步清理对应知识库切片`)
-        void loadProjects()
-      } else if (res?.error) {
-        setNotice(res.error)
-      } else {
-        setNotice('批量删除请求失败，请稍后重试')
-      }
-    } finally {
-      setBatchDeleting(false)
-    }
-  }
-
-  const handleDedupeProjects = async () => {
-    if (deduping) return
-    if (!canDeleteProject(role)) {
-      setNotice('仅管理员角色可执行项目查重清理，请在顶栏切换为「管理员」角色')
-      return
-    }
-    setDeduping(true)
-    try {
-      const res = await fetch('/api/projects/dedupe', {
-        method: 'POST',
-        headers: {
-          'x-project-role': role,
-          'x-project-actor': encodeURIComponent(actorName),
-        },
-      })
-        .then(r => r.json())
-        .catch(() => null)
-      if (res?.ok) {
-        const removed = Number(res.removedCount ?? 0)
-        const groups = Number(res.duplicateGroups ?? 0)
-        if (removed > 0) {
-          const removedSet = new Set<string>(Array.isArray(res.removedIds) ? res.removedIds : [])
-          if (selectedId && removedSet.has(selectedId)) {
-            setSelectedId(null)
-            setDetail(null)
-          }
-          setNotice(`查重清理完成：合并 ${groups} 组重复项目，清理 ${removed} 条冗余记录并同步更新知识库`)
-          void loadProjects()
-        } else {
-          setNotice('查重完成：当前项目列表无重复记录')
-        }
-      } else if (res?.error) {
-        setNotice(res.error)
-      } else {
-        setNotice('查重清理请求失败，请稍后重试')
-      }
-    } finally {
-      setDeduping(false)
-    }
-  }
+  const {
+    batchMode,
+    batchSelectedIds,
+    setBatchSelectedIds,
+    batchDeleting,
+    batchUpdating,
+    batchStage,
+    setBatchStage,
+    batchOwner,
+    setBatchOwner,
+    batchPriority,
+    setBatchPriority,
+    deduping,
+    toggleBatchMode,
+    handleToggleBatchSelect,
+    handleToggleBatchSelectAll,
+    handleBatchUpdateProjects,
+    handleBatchDeleteProjects,
+    handleDedupeProjects,
+  } = useProjectBatchActions({
+    role,
+    actorName,
+    filteredProjects,
+    selectedId,
+    viewMode,
+    setViewMode,
+    onClearSelectedProject: () => {
+      setSelectedId(null)
+      setDetail(null)
+    },
+    onReloadProjects: () => void loadProjects(),
+    onReloadDetail: id => void loadDetail(id),
+    onNotice: setNotice,
+  })
 
   return (
     <StudioShell
@@ -560,14 +510,17 @@ export function ProjectHubWorkspace() {
       onQuickNewLead={() => setFormModalMode('create_lead')}
       onOpenKbAssistant={() => { setChatScope(null); setChatOpen(true) }}
       pageMeta={
-        <span className="rounded-full border border-border bg-muted/60 px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-          线索 {funnelStats.leads} · 评估 {funnelStats.evaluating} · 在研 {funnelStats.active} · 交付 {funnelStats.delivered}
+        <span className="inline-flex items-center rounded-md bg-black/[0.04] px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#71717a] dark:bg-white/[0.06] dark:text-slate-400">
+          {projects.length} 项
         </span>
       }
       headerActions={
-        <>
-          <div className="hidden items-center gap-1 rounded-lg border border-border bg-muted/40 px-2 py-1 lg:flex" title="切换操作角色">
-            <Shield className="size-3 text-primary" />
+        <div className="flex items-center gap-1">
+          <div
+            className="relative hidden h-7.5 items-center rounded-md text-[#52525b] transition-colors hover:bg-black/[0.045] hover:text-[#09090b] lg:flex dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-slate-200"
+            title="切换操作角色"
+          >
+            <Shield className="pointer-events-none absolute left-2 size-3.5 opacity-75" />
             <select
               value={role}
               onChange={e => {
@@ -580,26 +533,36 @@ export function ProjectHubWorkspace() {
                   window.localStorage.setItem('targeteval.projectActor', label)
                 }
               }}
-              className="bg-transparent text-[11px] font-medium outline-none"
+              className="h-full cursor-pointer appearance-none bg-transparent pr-6 pl-7 text-[12px] font-medium outline-none"
             >
               {PROJECT_ROLES.map(r => (
                 <option key={r.key} value={r.key}>{r.label}</option>
               ))}
             </select>
+            <ChevronDown className="pointer-events-none absolute right-1.5 size-3 opacity-60" />
           </div>
+          <button
+            type="button"
+            onClick={() => setInboxOpen(true)}
+            title="打开 Genius 未读动态收件箱与 AI 变更摘要"
+            className="relative inline-flex h-7.5 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-[#52525b] transition-colors hover:bg-black/[0.045] hover:text-[#09090b] dark:text-slate-300 dark:hover:bg-white/[0.06] dark:hover:text-white"
+          >
+            <Bell className={cn('size-3.5', totalUnreadChanges > 0 ? 'text-rose-500' : 'text-[#71717a]')} />
+            <span className="hidden xl:inline">动态</span>
+            {totalUnreadChanges > 0 && (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500/12 px-1.5 font-mono text-[10px] font-semibold text-rose-600 dark:bg-rose-500/20 dark:text-rose-300">
+                {totalUnreadChanges}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => setScheduleModalOpen(true)}
             title="配置 Genius LIMS 定时自动同步"
-            className="relative inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
+            className="relative inline-flex h-7.5 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-[#52525b] transition-colors hover:bg-black/[0.045] hover:text-[#09090b] dark:text-slate-300 dark:hover:bg-white/[0.06] dark:hover:text-white"
           >
-            <Clock className={cn('size-3.5', scheduleEnabled ? 'text-[#0d9488]' : 'text-muted-foreground')} />
-            <span className="hidden xl:inline">{scheduleEnabled ? '定时同步中' : '定时同步'}</span>
-            {totalUnreadChanges > 0 && (
-              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[10px] font-bold text-white">
-                {totalUnreadChanges}
-              </span>
-            )}
+            <Clock className={cn('size-3.5', scheduleEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#71717a]')} />
+            <span className="hidden 2xl:inline">{scheduleEnabled ? '定时同步中' : '定时同步'}</span>
           </button>
           {boundGeniusCount > 0 && (
             <button
@@ -607,34 +570,37 @@ export function ProjectHubWorkspace() {
               disabled={batchRefreshing}
               onClick={() => void handleBatchRefreshGenius()}
               title="批量刷新所有已绑定 Genius 项目"
-              className="hidden h-8 items-center gap-1.5 rounded-lg border border-[#0d9488]/30 bg-[#0d9488]/5 px-2.5 text-xs font-medium text-[#0d9488] transition hover:bg-[#0d9488]/15 disabled:opacity-50 md:inline-flex"
+              className="hidden h-7.5 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-[#52525b] transition-colors hover:bg-black/[0.045] hover:text-[#09090b] disabled:opacity-50 dark:text-slate-300 dark:hover:bg-white/[0.06] dark:hover:text-white md:inline-flex"
             >
-              <RefreshCw className={cn('size-3.5', batchRefreshing && 'animate-spin')} />
-              刷新 ({boundGeniusCount})
+              <RefreshCw className={cn('size-3.5 text-[#71717a]', batchRefreshing && 'animate-spin')} />
+              <span>刷新</span>
+              <span className="font-mono text-[11px] tabular-nums text-[#8b92a2]">{boundGeniusCount}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setGeniusModalOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground transition hover:bg-accent"
+            className="inline-flex h-7.5 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-[#52525b] transition-colors hover:bg-black/[0.045] hover:text-[#09090b] dark:text-slate-300 dark:hover:bg-white/[0.06] dark:hover:text-white"
           >
-            <CloudDownload className="size-3.5 text-primary" />
+            <CloudDownload className="size-3.5 text-[#71717a]" />
             <span className="hidden sm:inline">同步 Genius</span>
           </button>
+          <span aria-hidden className="mx-1 hidden h-4 w-px bg-black/[0.08] sm:block dark:bg-white/[0.1]" />
           <button
             type="button"
             onClick={() => setFormModalMode('create')}
-            className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90"
+            className="inline-flex h-7.5 items-center gap-1 rounded-md bg-[#18181b] px-3 text-[12px] font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.2),inset_0_1px_0_rgba(255,255,255,0.14)] transition-all hover:bg-[#27272a] active:translate-y-[0.5px] dark:bg-[#4c6ef5] dark:shadow-[0_1px_3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.22)] dark:hover:bg-[#5c7cfa]"
           >
             <Plus className="size-3.5" />
             新建项目
           </button>
-        </>
+        </div>
       }
     >
-      <main className="mx-auto w-full max-w-[1600px] flex-1 space-y-5 px-4 py-5 sm:px-6">
+      <div className="flex min-h-[calc(100dvh-3rem)] flex-col">
+      <main className="mx-auto w-full max-w-[1720px] flex-1 space-y-4 px-4 py-4 sm:px-6 lg:px-7">
         {notice && (
-          <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+          <div className="flex items-center justify-between rounded-lg border border-emerald-200/80 bg-emerald-50/75 px-3.5 py-2 text-xs text-emerald-800 shadow-[0_1px_2px_rgba(16,24,40,0.03)] dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
             <span>{notice}</span>
             <button type="button" onClick={() => setNotice(null)} className="ml-2 opacity-70 hover:opacity-100">
               <X className="size-3.5" />
@@ -642,166 +608,256 @@ export function ProjectHubWorkspace() {
           </div>
         )}
 
-        {/* 顶部 4 阶段 KPI 漏斗条（点击直接筛选对应阶段） */}
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {/* 顶部 4 阶段单行精密指标摘要条（Linear × Stripe Tactile Metric Strip） */}
+        <section className="grid grid-cols-2 divide-y divide-black/[0.06] overflow-hidden rounded-xl bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_0_0_1px_rgba(16,24,40,0.06)] lg:grid-cols-4 lg:divide-x lg:divide-y-0 dark:divide-white/[0.065] dark:bg-[#151821] dark:shadow-[0_1px_3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] dark:ring-1 dark:ring-white/[0.08]">
           <button
             type="button"
             onClick={() => setLifecycleScope(prev => (prev === 'lead' ? 'all' : 'lead'))}
             className={cn(
-              'group rounded-xl border p-4 text-left transition-all hover:shadow-sm',
+              'group relative flex flex-col justify-between gap-2.5 px-5 py-3.5 text-left transition-colors',
               lifecycleScope === 'lead'
-                ? 'border-amber-500/60 bg-amber-500/[0.06] ring-1 ring-amber-500/20'
-                : 'border-border bg-card hover:border-amber-500/40',
+                ? 'bg-[#f8f9fc] dark:bg-[#5c7cfa]/[0.08]'
+                : funnelStats.leads > 0
+                  ? 'hover:bg-[#fafafa] dark:bg-gradient-to-b dark:from-amber-400/[0.04] dark:to-transparent dark:hover:from-amber-400/[0.07]'
+                  : 'hover:bg-[#fafafa] dark:hover:bg-white/[0.025]',
             )}
           >
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="font-medium">意向线索</span>
-              <span className="flex size-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                <Sparkles className="size-3.5" />
-              </span>
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-bold tabular-nums text-foreground">{funnelStats.leads}</span>
+            {lifecycleScope === 'lead' && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px] bg-[#3b5bdb] dark:bg-[#5c7cfa]" />}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={cn(
+                  'flex size-5.5 shrink-0 items-center justify-center rounded-md ring-1 ring-inset transition-colors',
+                  lifecycleScope === 'lead' || funnelStats.leads > 0
+                    ? 'bg-amber-50 text-amber-600 ring-amber-500/15 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25'
+                    : 'bg-[#f4f5f7] text-[#8b92a2] ring-black/[0.04] group-hover:text-[#52525b] dark:bg-white/[0.05] dark:text-zinc-500 dark:ring-white/[0.06]',
+                )}>
+                  <Sparkles className="size-3" />
+                </span>
+                <span className="truncate text-[12px] font-medium text-[#3f3f46] dark:text-zinc-300">意向线索</span>
+              </div>
               {funnelStats.followUpDue > 0 && (
-                <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-inset ring-amber-600/15 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25">
                   {funnelStats.followUpDue} 待跟进
                 </span>
               )}
             </div>
-            <div className="mt-1 text-[11px] text-muted-foreground">点击筛选商机 · 支持一键发起评估</div>
+            <div className="flex items-baseline justify-between gap-3">
+              <span
+                className={cn(
+                  'shrink-0 font-mono text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums',
+                  funnelStats.leads > 0 ? 'text-[#09090b] dark:text-zinc-50' : 'text-[#c8ccd4] dark:text-zinc-700',
+                )}
+              >
+                {funnelStats.leads}
+              </span>
+              <span className="truncate text-[11px] text-[#9ca3af] dark:text-zinc-500">商机跟进 · 一键评估</span>
+            </div>
           </button>
 
           <button
             type="button"
             onClick={() => setLifecycleScope(prev => (prev === 'evaluating' ? 'all' : 'evaluating'))}
             className={cn(
-              'group rounded-xl border p-4 text-left transition-all hover:shadow-sm',
+              'group relative flex flex-col justify-between gap-2.5 px-5 py-3.5 text-left transition-colors',
               lifecycleScope === 'evaluating'
-                ? 'border-primary/60 bg-primary/[0.06] ring-1 ring-primary/20'
-                : 'border-border bg-card hover:border-primary/40',
+                ? 'bg-[#f8f9fc] dark:bg-[#5c7cfa]/[0.08]'
+                : funnelStats.evaluating > 0
+                  ? 'hover:bg-[#fafafa] dark:bg-gradient-to-b dark:from-violet-400/[0.05] dark:to-transparent dark:hover:from-violet-400/[0.08]'
+                  : 'hover:bg-[#fafafa] dark:hover:bg-white/[0.025]',
             )}
           >
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="font-medium">靶点评估中</span>
-              <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Microscope className="size-3.5" />
+            {lifecycleScope === 'evaluating' && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px] bg-[#3b5bdb] dark:bg-[#5c7cfa]" />}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={cn(
+                  'flex size-5.5 shrink-0 items-center justify-center rounded-md ring-1 ring-inset transition-colors',
+                  lifecycleScope === 'evaluating' || funnelStats.evaluating > 0
+                    ? 'bg-violet-50 text-violet-600 ring-violet-500/15 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-400/25'
+                    : 'bg-[#f4f5f7] text-[#8b92a2] ring-black/[0.04] group-hover:text-[#52525b] dark:bg-white/[0.05] dark:text-zinc-500 dark:ring-white/[0.06]',
+                )}>
+                  <Microscope className="size-3" />
+                </span>
+                <span className="truncate text-[12px] font-medium text-[#3f3f46] dark:text-zinc-300">靶点评估中</span>
+              </div>
+            </div>
+            <div className="flex items-baseline justify-between gap-3">
+              <span
+                className={cn(
+                  'shrink-0 font-mono text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums',
+                  funnelStats.evaluating > 0 ? 'text-[#09090b] dark:text-zinc-50' : 'text-[#c8ccd4] dark:text-zinc-700',
+                )}
+              >
+                {funnelStats.evaluating}
               </span>
+              <span className="truncate text-[11px] text-[#9ca3af] dark:text-zinc-500">可行性报告与方案确认</span>
             </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-bold tabular-nums text-foreground">{funnelStats.evaluating}</span>
-              <span className="text-[11px] text-muted-foreground">待可行性确认</span>
-            </div>
-            <div className="mt-1 text-[11px] text-muted-foreground">关联 TargetEval 报告与文献纯化方案</div>
           </button>
 
           <button
             type="button"
             onClick={() => setLifecycleScope(prev => (prev === 'active' ? 'all' : 'active'))}
             className={cn(
-              'group rounded-xl border p-4 text-left transition-all hover:shadow-sm',
+              'group relative flex flex-col justify-between gap-2.5 px-5 py-3.5 text-left transition-colors',
               lifecycleScope === 'active'
-                ? 'border-[#0d9488]/60 bg-[#0d9488]/[0.06] ring-1 ring-[#0d9488]/20'
-                : 'border-border bg-card hover:border-[#0d9488]/40',
+                ? 'bg-[#f8f9fc] dark:bg-[#5c7cfa]/[0.1]'
+                : funnelStats.active > 0
+                  ? 'hover:bg-[#fafafa] dark:bg-gradient-to-b dark:from-[#5c7cfa]/[0.06] dark:to-transparent dark:hover:from-[#5c7cfa]/[0.09]'
+                  : 'hover:bg-[#fafafa] dark:hover:bg-white/[0.025]',
             )}
           >
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="font-medium">在研执行中</span>
-              <span className="flex size-7 items-center justify-center rounded-lg bg-[#0d9488]/10 text-[#0d9488]">
-                <FlaskConical className="size-3.5" />
-              </span>
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-bold tabular-nums text-foreground">{funnelStats.active}</span>
+            {lifecycleScope === 'active' && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px] bg-[#3b5bdb] dark:bg-[#5c7cfa]" />}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={cn(
+                  'flex size-5.5 shrink-0 items-center justify-center rounded-md ring-1 ring-inset transition-colors',
+                  lifecycleScope === 'active' || funnelStats.active > 0
+                    ? 'bg-[#eef2ff] text-[#3b5bdb] ring-[#3b5bdb]/15 dark:bg-[#5c7cfa]/18 dark:text-[#91a7ff] dark:ring-[#5c7cfa]/30'
+                    : 'bg-[#f4f5f7] text-[#8b92a2] ring-black/[0.04] group-hover:text-[#52525b] dark:bg-white/[0.05] dark:text-zinc-500 dark:ring-white/[0.06]',
+                )}>
+                  <FlaskConical className="size-3" />
+                </span>
+                <span className="truncate text-[12px] font-medium text-[#3f3f46] dark:text-zinc-200">在研执行中</span>
+              </div>
               {riskCounts.overdue > 0 && (
-                <span className="rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-600 dark:text-rose-300">
-                  {riskCounts.overdue} 风险预警
+                <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-600 ring-1 ring-inset ring-rose-600/15 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-400/25">
+                  {riskCounts.overdue} 风险
                 </span>
               )}
             </div>
-            <div className="mt-1 text-[11px] text-muted-foreground">立项 · 构建 · 表达纯化 · 制样解析</div>
+            <div className="flex items-baseline justify-between gap-3">
+              <span
+                className={cn(
+                  'shrink-0 font-mono text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums',
+                  funnelStats.active > 0 ? 'text-[#09090b] dark:text-white' : 'text-[#c8ccd4] dark:text-zinc-700',
+                )}
+              >
+                {funnelStats.active}
+              </span>
+              <span className="truncate text-[11px] text-[#9ca3af] dark:text-zinc-500">构建 · 表达纯化 · 制样解析</span>
+            </div>
           </button>
 
           <button
             type="button"
             onClick={() => setLifecycleScope(prev => (prev === 'delivered' ? 'all' : 'delivered'))}
             className={cn(
-              'group rounded-xl border p-4 text-left transition-all hover:shadow-sm',
+              'group relative flex flex-col justify-between gap-2.5 px-5 py-3.5 text-left transition-colors',
               lifecycleScope === 'delivered'
-                ? 'border-emerald-500/60 bg-emerald-500/[0.06] ring-1 ring-emerald-500/20'
-                : 'border-border bg-card hover:border-emerald-500/40',
+                ? 'bg-[#f8f9fc] dark:bg-[#5c7cfa]/[0.08]'
+                : funnelStats.delivered > 0
+                  ? 'hover:bg-[#fafafa] dark:bg-gradient-to-b dark:from-emerald-400/[0.05] dark:to-transparent dark:hover:from-emerald-400/[0.08]'
+                  : 'hover:bg-[#fafafa] dark:hover:bg-white/[0.025]',
             )}
           >
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="font-medium">已交付结题</span>
-              <span className="flex size-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="size-3.5" />
+            {lifecycleScope === 'delivered' && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px] bg-[#3b5bdb] dark:bg-[#5c7cfa]" />}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={cn(
+                  'flex size-5.5 shrink-0 items-center justify-center rounded-md ring-1 ring-inset transition-colors',
+                  lifecycleScope === 'delivered' || funnelStats.delivered > 0
+                    ? 'bg-emerald-50 text-emerald-600 ring-emerald-500/15 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-400/25'
+                    : 'bg-[#f4f5f7] text-[#8b92a2] ring-black/[0.04] group-hover:text-[#52525b] dark:bg-white/[0.05] dark:text-zinc-500 dark:ring-white/[0.06]',
+                )}>
+                  <CheckCircle2 className="size-3" />
+                </span>
+                <span className="truncate text-[12px] font-medium text-[#3f3f46] dark:text-zinc-300">已交付结题</span>
+              </div>
+            </div>
+            <div className="flex items-baseline justify-between gap-3">
+              <span
+                className={cn(
+                  'shrink-0 font-mono text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums',
+                  funnelStats.delivered > 0 ? 'text-[#09090b] dark:text-zinc-50' : 'text-[#c8ccd4] dark:text-zinc-700',
+                )}
+              >
+                {funnelStats.delivered}
               </span>
+              <span className="truncate text-[11px] text-[#9ca3af] dark:text-zinc-500">客户门户 · 复盘回写知识库</span>
             </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-bold tabular-nums text-foreground">{funnelStats.delivered}</span>
-              <span className="text-[11px] text-muted-foreground">复盘回写知识库</span>
-            </div>
-            <div className="mt-1 text-[11px] text-muted-foreground">支持客户分享门户与结题周报导出</div>
           </button>
         </section>
 
-        {/* 智能筛选胶囊与多视图切换条 */}
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2.5 shadow-2xs">
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-muted/60 p-0.5">
-            {([
-              ['all', `全部 (${projects.length})`],
-              ['lead', `意向线索 (${funnelStats.leads})`],
-              ['evaluating', `评估中 (${funnelStats.evaluating})`],
-              ['active', `在研 (${funnelStats.active})`],
-              ['delivered', `已交付 (${funnelStats.delivered})`],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setLifecycleScope(key)}
-                className={cn(
-                  'rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition',
-                  lifecycleScope === key
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        {/* 扁平化筛选与视图切换工具栏（微阴影控件 + 精密分段切换器） */}
+        <div className="relative z-30 flex flex-wrap items-center gap-2">
+          {lifecycleScope !== 'all' && (
+            <button
+              type="button"
+              onClick={() => setLifecycleScope('all')}
+              title="点击恢复查看全部阶段"
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#eef2ff] px-2.5 text-xs font-medium text-[#3b5bdb] ring-1 ring-inset ring-[#3b5bdb]/20 transition hover:bg-[#e0e7ff] dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:ring-[#5c7cfa]/30"
+            >
+              <span>
+                {lifecycleScope === 'lead'
+                  ? '意向线索'
+                  : lifecycleScope === 'evaluating'
+                    ? '评估中'
+                    : lifecycleScope === 'active'
+                      ? '在研'
+                      : '已交付'}
+              </span>
+              <span className="text-[10px] opacity-75">✕</span>
+            </button>
+          )}
 
-          <div className="relative min-w-[200px] max-w-xs flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <div className="relative min-w-[210px] max-w-xs flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[#9ca3af] dark:text-zinc-500" />
             <input
+              ref={searchInputRef}
               value={searchQ}
               onChange={e => setSearchQ(e.target.value)}
               placeholder="搜编号、项目、客户、BD、靶点…"
-              className="h-8 w-full rounded-lg border border-border bg-background pr-3 pl-8 text-xs outline-none focus:ring-2 focus:ring-ring/25"
+              className="h-8 w-full rounded-lg bg-white pr-8 pl-8 text-xs text-[#09090b] shadow-[0_1px_2px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.08)] outline-none transition-shadow placeholder:text-[#9ca3af] focus:shadow-[0_0_0_2px_rgba(59,91,219,0.22),0_0_0_1px_#3b5bdb] dark:bg-[#151821] dark:text-zinc-100 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:ring-1 dark:ring-white/[0.08] dark:placeholder:text-zinc-500 dark:focus:ring-[#5c7cfa]"
             />
+            {!searchQ && (
+              <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded bg-black/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[#8b92a2] dark:bg-white/[0.07] dark:text-zinc-400">/</kbd>
+            )}
           </div>
 
-          <select
-            value={stageFilter}
-            onChange={e => setStageFilter(e.target.value)}
-            className="h-8 rounded-lg border border-border bg-background px-2 text-xs outline-none"
-          >
-            <option value="">细分阶段</option>
-            {PROJECT_STAGES.map(s => (
-              <option key={s.key} value={s.key}>{s.label}</option>
-            ))}
-          </select>
+          <div className="relative">
+            <select
+              value={stageFilter}
+              onChange={e => setStageFilter(e.target.value)}
+              className="h-8 cursor-pointer appearance-none rounded-lg bg-white pr-7 pl-2.5 text-xs font-medium text-[#3f3f46] shadow-[0_1px_2px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.08)] outline-none transition-colors hover:bg-[#fafafa] dark:bg-[#151821] dark:text-zinc-200 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:ring-1 dark:ring-white/[0.08] dark:hover:bg-[#1a1e2a]"
+            >
+              <option value="">细分阶段</option>
+              {PROJECT_STAGES.map(s => (
+                <option key={s.key} value={s.key}>{s.label}</option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-[#8b92a2] dark:text-zinc-500" />
+          </div>
 
-          <select
-            value={priorityFilter}
-            onChange={e => setPriorityFilter(e.target.value)}
-            className="h-8 rounded-lg border border-border bg-background px-2 text-xs outline-none"
-          >
-            <option value="">优先级</option>
-            {PRIORITY_OPTIONS.map(p => (
-              <option key={p.key} value={p.key}>{p.label}</option>
-            ))}
-          </select>
+          <div className="relative">
+            <select
+              value={priorityFilter}
+              onChange={e => setPriorityFilter(e.target.value)}
+              className="h-8 cursor-pointer appearance-none rounded-lg bg-white pr-7 pl-2.5 text-xs font-medium text-[#3f3f46] shadow-[0_1px_2px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.08)] outline-none transition-colors hover:bg-[#fafafa] dark:bg-[#151821] dark:text-zinc-200 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:ring-1 dark:ring-white/[0.08] dark:hover:bg-[#1a1e2a]"
+            >
+              <option value="">优先级</option>
+              {PRIORITY_OPTIONS.map(p => (
+                <option key={p.key} value={p.key}>{p.label}</option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-[#8b92a2] dark:text-zinc-500" />
+          </div>
+
+          {riskCounts.all > 0 && (
+            <button
+              type="button"
+              onClick={() => setRiskBarOpen(v => !v)}
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-all',
+                riskFilter || riskBarOpen
+                  ? 'bg-amber-50 text-amber-800 shadow-[0_1px_2px_rgba(217,119,6,0.08),0_0_0_1px_rgba(217,119,6,0.3)] dark:bg-amber-500/15 dark:text-amber-300 dark:shadow-none dark:ring-1 dark:ring-amber-500/40'
+                  : 'bg-white text-[#3f3f46] shadow-[0_1px_2px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.08)] hover:bg-[#fafafa] dark:bg-[#151821] dark:text-zinc-200 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:ring-1 dark:ring-white/[0.08] dark:hover:bg-[#1a1e2a]',
+              )}
+              title="展开或收起风险预警细分筛选"
+            >
+              <AlertTriangle className="size-3.5 shrink-0 text-amber-500" />
+              <span>风险预警</span>
+              <span className="rounded-full bg-amber-500/12 px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">{riskCounts.all}</span>
+            </button>
+          )}
 
           {(lifecycleScope !== 'all' || stageFilter || priorityFilter || alertOnly || searchQ || riskFilter) && (
             <button
@@ -813,50 +869,108 @@ export function ProjectHubWorkspace() {
                 setPriorityFilter('')
                 setAlertOnly(false)
                 setRiskFilter('')
+                setRiskBarOpen(false)
               }}
-              className="h-8 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="h-8 rounded-lg px-2.5 text-xs font-medium text-[#71717a] transition-colors hover:bg-black/[0.045] hover:text-[#09090b] dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-white"
             >
               重置
             </button>
           )}
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {canDeleteProject(role) && projects.length > 1 && (
-              <button
-                type="button"
-                onClick={handleDedupeProjects}
-                disabled={deduping}
-                title="扫描并合并重复项目（按 Genius 编号/服务单或同名同单位）"
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition hover:border-primary/40 hover:text-primary disabled:opacity-50"
-              >
-                {deduping ? <LoaderCircle className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
-                {deduping ? '查重中…' : '查重清理'}
-              </button>
-            )}
-            {canDeleteProject(role) && projects.length > 0 && (
+            {batchMode && (
               <button
                 type="button"
                 onClick={toggleBatchMode}
-                className={cn(
-                  'inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition',
-                  batchMode
-                    ? 'border-rose-500/50 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                    : 'border-border bg-background text-muted-foreground hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-300',
-                )}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#eef2ff] px-2.5 text-xs font-medium text-[#3b5bdb] ring-1 ring-inset ring-[#3b5bdb]/25 transition hover:bg-[#e0e7ff] dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff]"
               >
-                <Trash2 className="size-3.5" />
-                {batchMode ? '退出批量' : '批量删除'}
+                <X className="size-3.5" />
+                退出批量
               </button>
             )}
-            <a
-              href="/api/projects/export"
-              download
-              className="hidden h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground xl:inline-flex"
-            >
-              <Download className="size-3.5" />
-              导出
-            </a>
-            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5">
+            <div ref={moreMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen(v => !v)}
+                title="更多项目操作（跨项目周报、导出、查重、批量操作）"
+                className={cn(
+                  'inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-all',
+                  moreMenuOpen
+                    ? 'bg-[#eef2ff] text-[#3b5bdb] ring-1 ring-inset ring-[#3b5bdb]/30 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff]'
+                    : 'bg-white text-[#52525b] shadow-[0_1px_2px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.08)] hover:bg-[#fafafa] hover:text-[#09090b] dark:bg-[#151821] dark:text-zinc-300 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:ring-1 dark:ring-white/[0.08] dark:hover:bg-[#1a1e2a]',
+                )}
+              >
+                {deduping ? <LoaderCircle className="size-3.5 animate-spin text-primary" /> : <MoreHorizontal className="size-3.5" />}
+                <span className="hidden sm:inline">更多</span>
+              </button>
+              {moreMenuOpen && (
+                <div className="absolute top-full right-0 z-40 mt-1.5 w-48 rounded-xl bg-white p-1.5 shadow-[0_12px_32px_-8px_rgba(16,24,40,0.16),0_0_0_1px_rgba(16,24,40,0.07)] dark:bg-[#181c26] dark:shadow-[0_16px_40px_-8px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.08)] dark:ring-1 dark:ring-white/[0.1]">
+                  {projects.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false)
+                          setRiskRadarOpen(true)
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground transition hover:bg-amber-500/10 hover:text-amber-700 dark:hover:text-amber-300"
+                      >
+                        <Radar className="size-3.5 text-amber-500" />
+                        <span>AI 风险雷达 / 站会</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false)
+                          setPortfolioWeeklyOpen(true)
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground transition hover:bg-indigo-500/10 hover:text-indigo-700 dark:hover:text-indigo-300"
+                      >
+                        <FileText className="size-3.5 text-indigo-500" />
+                        <span>跨项目周报汇总</span>
+                      </button>
+                    </>
+                  )}
+                  <a
+                    href="/api/projects/export"
+                    download
+                    onClick={() => setMoreMenuOpen(false)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-foreground transition hover:bg-accent"
+                  >
+                    <Download className="size-3.5 text-muted-foreground" />
+                    <span>导出项目 CSV</span>
+                  </a>
+                  {canDeleteProject(role) && projects.length > 1 && (
+                    <button
+                      type="button"
+                      disabled={deduping}
+                      onClick={() => {
+                        setMoreMenuOpen(false)
+                        void handleDedupeProjects()
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-foreground transition hover:bg-accent disabled:opacity-50"
+                    >
+                      {deduping ? <LoaderCircle className="size-3.5 animate-spin text-primary" /> : <CheckCircle2 className="size-3.5 text-muted-foreground" />}
+                      <span>{deduping ? '查重清理中…' : '查重清理'}</span>
+                    </button>
+                  )}
+                  {canManageShareLinks(role) && projects.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false)
+                        toggleBatchMode()
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-indigo-700 transition hover:bg-indigo-500/10 dark:text-indigo-300"
+                    >
+                      <List className="size-3.5" />
+                      <span>{batchMode ? '退出批量操作' : '批量操作模式'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="inline-flex rounded-lg bg-black/[0.045] p-0.5 ring-1 ring-inset ring-black/[0.04] dark:bg-[#11131a] dark:ring-white/[0.07]">
               {([
                 ['kanban', '看板', LayoutGrid],
                 ['list', '列表', List],
@@ -875,8 +989,10 @@ export function ProjectHubWorkspace() {
                     }
                   }}
                   className={cn(
-                    'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition',
-                    viewMode === key ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+                    'inline-flex h-7 items-center gap-1 rounded-[6px] px-2.5 text-xs font-medium whitespace-nowrap transition-all',
+                    viewMode === key
+                      ? 'bg-white text-[#09090b] shadow-[0_1px_2px_rgba(16,24,40,0.08),0_0_0_1px_rgba(16,24,40,0.05)] dark:bg-[#1f2432] dark:text-white dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]'
+                      : 'text-[#71717a] hover:text-[#09090b] dark:text-zinc-400 dark:hover:text-zinc-200',
                   )}
                 >
                   <Icon className="size-3.5" />
@@ -887,8 +1003,8 @@ export function ProjectHubWorkspace() {
           </div>
         </div>
 
-        {/* 风险预警条 */}
-        {riskCounts.all > 0 && (
+        {/* 风险预警细分筛选条（默认折叠到工具栏胶囊，点击或激活筛选时展开） */}
+        {riskCounts.all > 0 && (riskBarOpen || Boolean(riskFilter)) && (
           <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/[0.04] px-3.5 py-2 text-[11px]">
             <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400" />
             <span className="font-medium text-foreground">风险预警：</span>
@@ -913,65 +1029,40 @@ export function ProjectHubWorkspace() {
                 {lbl}
               </button>
             ))}
-            {riskFilter && (
-              <button
-                type="button"
-                onClick={() => setRiskFilter('')}
-                className="ml-auto text-[11px] text-muted-foreground hover:text-foreground"
-              >
-                清除预警筛选
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setRiskFilter('')
+                setRiskBarOpen(false)
+              }}
+              className="ml-auto text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              {riskFilter ? '清除并收起' : '收起'}
+            </button>
           </div>
         )}
 
-        {/* 批量删除操作条 */}
+        {/* 批量操作条（批量改阶段/负责人/优先级、跨项目周报汇总、管理员批量删除） */}
         {batchMode && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/[0.06] px-3.5 py-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="font-semibold text-rose-700 dark:text-rose-300">
-                批量删除模式：已选 {filteredProjects.filter(p => batchSelectedIds.has(p.id)).length} / {filteredProjects.length} 个项目
-              </span>
-              <button
-                type="button"
-                onClick={handleToggleBatchSelectAll}
-                className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
-              >
-                {filteredProjects.length > 0 && filteredProjects.every(p => batchSelectedIds.has(p.id))
-                  ? '取消全选'
-                  : '全选当前筛选'}
-              </button>
-              {batchSelectedIds.size > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setBatchSelectedIds(new Set())}
-                  className="text-[11px] text-muted-foreground hover:text-foreground"
-                >
-                  清空已选
-                </button>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={batchDeleting || filteredProjects.every(p => !batchSelectedIds.has(p.id))}
-                onClick={() => void handleBatchDeleteProjects()}
-                className="inline-flex h-7 items-center gap-1 rounded-md bg-rose-600 px-3 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
-              >
-                {batchDeleting ? <LoaderCircle className="size-3 animate-spin" /> : <Trash2 className="size-3" />}
-                {batchDeleting
-                  ? '删除中…'
-                  : `删除所选 (${filteredProjects.filter(p => batchSelectedIds.has(p.id)).length})`}
-              </button>
-              <button
-                type="button"
-                onClick={toggleBatchMode}
-                className="h-7 rounded-md border border-border bg-background px-2.5 text-[11px] text-muted-foreground hover:text-foreground"
-              >
-                取消
-              </button>
-            </div>
-          </div>
+          <ProjectBatchBar
+            role={role}
+            filteredProjects={filteredProjects}
+            batchSelectedIds={batchSelectedIds}
+            batchDeleting={batchDeleting}
+            batchUpdating={batchUpdating}
+            batchStage={batchStage}
+            batchOwner={batchOwner}
+            batchPriority={batchPriority}
+            onBatchStageChange={setBatchStage}
+            onBatchOwnerChange={setBatchOwner}
+            onBatchPriorityChange={setBatchPriority}
+            onToggleSelectAll={handleToggleBatchSelectAll}
+            onClearSelection={() => setBatchSelectedIds(new Set())}
+            onOpenPortfolioWeekly={() => setPortfolioWeeklyOpen(true)}
+            onBatchUpdate={() => void handleBatchUpdateProjects()}
+            onBatchDelete={() => void handleBatchDeleteProjects()}
+            onClose={toggleBatchMode}
+          />
         )}
 
         {/* 主体区域：左侧列表/看板 + 右侧详情工作台 */}
@@ -983,10 +1074,12 @@ export function ProjectHubWorkspace() {
                 正在加载项目与线索…
               </div>
             ) : filteredProjects.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card/60 py-16 text-center">
-                <FolderKanban className="size-8 text-primary/60" />
+              <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-300/80 bg-white/80 py-16 text-center dark:border-white/15 dark:bg-card/60">
+                <span className="flex size-11 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/15 to-teal-500/15 text-indigo-600 ring-1 ring-indigo-500/20 dark:text-indigo-300">
+                  <FolderKanban className="size-5" />
+                </span>
                 <div>
-                  <p className="text-sm font-semibold">暂无匹配的线索或项目</p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">暂无匹配的线索或项目</p>
                   <p className="mt-1 max-w-md text-xs text-muted-foreground">
                     点击左侧「新建意向线索」录入客户需求，或前往「靶点评估」生成可行性报告后一键转立项。
                   </p>
@@ -995,7 +1088,7 @@ export function ProjectHubWorkspace() {
                   <button
                     type="button"
                     onClick={() => setFormModalMode('create_lead')}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#18181b] px-3.5 text-xs font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa] dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]"
                   >
                     <Plus className="size-3.5" />
                     新建意向线索
@@ -1003,7 +1096,7 @@ export function ProjectHubWorkspace() {
                   <button
                     type="button"
                     onClick={() => router.push('/eval')}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-accent"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200/85 bg-white px-3 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200"
                   >
                     <Microscope className="size-3.5 text-[#0d9488]" />
                     前往靶点评估
@@ -1061,7 +1154,7 @@ export function ProjectHubWorkspace() {
           </div>
 
           {selectedId && (
-            <div className="rounded-xl border border-border bg-card p-4 shadow-2xs lg:col-span-8 xl:col-span-8">
+            <div className="relative overflow-hidden rounded-xl border-0 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] dark:bg-[#151821] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.065),0_1px_3px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.075)] lg:col-span-8 xl:col-span-8">
               {detailLoading || !detail ? (
                 <div className="flex items-center justify-center gap-2 py-16 text-xs text-muted-foreground">
                   <LoaderCircle className="size-4 animate-spin text-primary" />
@@ -1234,6 +1327,32 @@ export function ProjectHubWorkspace() {
         projectCode={detail?.code ?? ''}
         projectName={detail?.name ?? ''}
         onClose={() => setReportModalOpen(false)}
+        onPublished={() => {
+          if (detail?.id) void loadDetail(detail.id)
+          void loadProjects()
+        }}
+      />
+
+      <PortfolioWeeklyModal
+        open={portfolioWeeklyOpen}
+        projectIds={
+          batchMode && batchSelectedIds.size > 0
+            ? filteredProjects.filter(p => batchSelectedIds.has(p.id)).map(p => p.id)
+            : filteredProjects.map(p => p.id)
+        }
+        scopeLabel={
+          batchMode && batchSelectedIds.size > 0
+            ? `已选 ${filteredProjects.filter(p => batchSelectedIds.has(p.id)).length} 个项目`
+            : `当前筛选全部 ${filteredProjects.length} 个项目`
+        }
+        onClose={() => setPortfolioWeeklyOpen(false)}
+      />
+
+      <RiskRadarModal
+        open={riskRadarOpen}
+        staleDaysThreshold={staleDaysThreshold}
+        onClose={() => setRiskRadarOpen(false)}
+        onSelectProject={handleSelectProject}
       />
 
       <GeniusSyncModal
@@ -1286,13 +1405,38 @@ export function ProjectHubWorkspace() {
         }}
       />
 
-      <AppFooter />
+      <div className="mt-auto">
+        <AppFooter />
+      </div>
+      </div>
 
       <KbChatDrawer
         open={chatOpen}
         onOpenChange={setChatOpen}
         activeJob={chatScope}
         onClearActiveJob={() => setChatScope(null)}
+      />
+
+      <GeniusInboxDrawer
+        open={inboxOpen}
+        onClose={() => setInboxOpen(false)}
+        onOpenProject={(projectId, initialTab) => {
+          void handleSelectProject(projectId)
+          if (initialTab) setDetailTab(initialTab)
+        }}
+        onOpenSchedule={() => setScheduleModalOpen(true)}
+        onUnreadCleared={cleared => {
+          if (cleared === 'all') {
+            setProjects(prev => prev.map(p => ({ ...p, unreadChanges: 0 })))
+            setNotice('已将全部 Genius 未读同步变更标为已读')
+          } else {
+            const idSet = new Set(cleared)
+            setProjects(prev => prev.map(p => (idSet.has(p.id) ? { ...p, unreadChanges: 0 } : p)))
+          }
+        }}
+        onAdvanceStage={async (projectId, nextStage) => {
+          await handleStageChange(projectId, nextStage)
+        }}
       />
 
       <GeniusFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />

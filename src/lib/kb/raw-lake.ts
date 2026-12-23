@@ -77,6 +77,7 @@ export async function saveRawSnapshot<T>(
     const filePath = rawSnapshotPath(source, entityId)
     await fs.mkdir(path.dirname(filePath), { recursive: true })
     await fs.writeFile(filePath, gz)
+    invalidateRawLakeStatsCache()
     return {
       path: path.relative(process.cwd(), filePath),
       contentSha,
@@ -102,39 +103,75 @@ export async function loadRawSnapshot<T = unknown>(
   }
 }
 
-/** 统计 Raw Data Lake 各数据源归档文件数与总字节数 */
-export async function getRawLakeStats(): Promise<{
+type RawLakeStatsResult = {
   totalFiles: number
   totalBytes: number
   bySource: Record<string, { files: number; bytes: number }>
-}> {
+}
+
+const RAW_LAKE_STATS_TTL_MS = 60_000
+let rawLakeStatsCache: { data: RawLakeStatsResult; ts: number } | null = null
+let rawLakeStatsInflight: Promise<RawLakeStatsResult> | null = null
+
+export function invalidateRawLakeStatsCache(): void {
+  rawLakeStatsCache = null
+}
+
+async function computeRawLakeStats(): Promise<RawLakeStatsResult> {
   const bySource: Record<string, { files: number; bytes: number }> = {}
   let totalFiles = 0
   let totalBytes = 0
   try {
     const dirs = await fs.readdir(RAW_LAKE_ROOT, { withFileTypes: true })
-    for (const d of dirs) {
-      if (!d.isDirectory()) continue
-      const subDir = path.join(RAW_LAKE_ROOT, d.name)
-      const files = await fs.readdir(subDir, { withFileTypes: true }).catch(() => [])
-      let fCount = 0
-      let bCount = 0
-      for (const f of files) {
-        if (!f.isFile() || !f.name.endsWith('.json.gz')) continue
-        const st = await fs.stat(path.join(subDir, f.name)).catch(() => null)
-        if (st) {
-          fCount++
-          bCount += st.size
-        }
-      }
-      bySource[d.name] = { files: fCount, bytes: bCount }
-      totalFiles += fCount
-      totalBytes += bCount
-    }
+    await Promise.all(
+      dirs
+        .filter(d => d.isDirectory())
+        .map(async d => {
+          const subDir = path.join(RAW_LAKE_ROOT, d.name)
+          const entries = await fs.readdir(subDir, { withFileTypes: true }).catch(() => [])
+          const gzFiles = entries.filter(f => f.isFile() && f.name.endsWith('.json.gz'))
+          let fCount = 0
+          let bCount = 0
+          const BATCH = 32
+          for (let i = 0; i < gzFiles.length; i += BATCH) {
+            const slice = gzFiles.slice(i, i + BATCH)
+            const stats = await Promise.all(
+              slice.map(f => fs.stat(path.join(subDir, f.name)).catch(() => null)),
+            )
+            for (const st of stats) {
+              if (st) {
+                fCount++
+                bCount += st.size
+              }
+            }
+          }
+          bySource[d.name] = { files: fCount, bytes: bCount }
+          totalFiles += fCount
+          totalBytes += bCount
+        }),
+    )
   } catch {
     /* 尚未初始化目录 */
   }
   return { totalFiles, totalBytes, bySource }
+}
+
+/** 统计 Raw Data Lake 各数据源归档文件数与总字节数（60s 内存缓存 + 并发 stat，避免 Windows NTFS 串行扫盘阻塞） */
+export async function getRawLakeStats(opts?: { force?: boolean }): Promise<RawLakeStatsResult> {
+  const now = Date.now()
+  if (!opts?.force && rawLakeStatsCache && now - rawLakeStatsCache.ts < RAW_LAKE_STATS_TTL_MS) {
+    return rawLakeStatsCache.data
+  }
+  if (rawLakeStatsInflight) return rawLakeStatsInflight
+  rawLakeStatsInflight = computeRawLakeStats()
+    .then(data => {
+      rawLakeStatsCache = { data, ts: Date.now() }
+      return data
+    })
+    .finally(() => {
+      rawLakeStatsInflight = null
+    })
+  return rawLakeStatsInflight
 }
 
 /** 列出某数据源在 Raw Data Lake 中所有已归档的实体 ID */

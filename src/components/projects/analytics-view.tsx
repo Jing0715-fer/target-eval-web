@@ -181,95 +181,110 @@ export function AnalyticsView({
 
   return (
     <div className="space-y-4">
-      {/* 顶栏操作与导出 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3">
-        <div className="flex items-center gap-2">
-          <BarChart3 className="size-4 text-primary" />
+      {/* 顶栏标题与导出 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] pb-3.5 dark:border-white/[0.07]">
+        <div className="flex items-center gap-2.5">
+          <span className="flex size-7 items-center justify-center rounded-lg bg-[#3b5bdb]/[0.08] text-[#3b5bdb] dark:bg-[#5c7cfa]/15 dark:text-[#748ffc]">
+            <BarChart3 className="size-4" />
+          </span>
           <div>
-            <h3 className="text-xs font-semibold">项目运营统计总览</h3>
-            <p className="text-[11px] text-muted-foreground">
-              实时统计阶段分布、风险拆解、技术路线交付周期、负责人负荷与高风险下钻清单，支持一键导出多 Sheet Excel 台账
+            <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-[#111318] dark:text-[#f3f4f6]">
+              项目运营统计总览
+            </h3>
+            <p className="text-[11px] text-[#7b8394] dark:text-[#868e9c]">
+              实时统计阶段分布、风险拆解、技术路线交付周期与负责人负荷
             </p>
           </div>
         </div>
         <a
           href="/api/projects/export"
           download
-          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#18181b] px-3 text-[12px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_3px_rgba(0,0,0,0.5)] dark:hover:bg-[#3b5bdb]"
         >
           <Download className="size-3.5" />
           导出 Excel 台账 (.xlsx)
         </a>
       </div>
 
-      {/* KPI 卡片 */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-border bg-card p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+      {/* KPI 4格精密分段摘要条（Linear × Benchling） */}
+      <div className="te-card grid grid-cols-2 divide-y divide-black/[0.055] overflow-hidden sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:divide-white/[0.06]">
+        <div className="p-4">
+          <div className="flex items-center justify-between text-[11px] font-medium text-[#646b7a] dark:text-[#98a0b0]">
             <span>进行中 / 总项目</span>
-            <Layers className="size-3.5 text-primary" />
+            <span className="flex size-6 items-center justify-center rounded-md bg-[#3b5bdb]/[0.08] text-[#3b5bdb] dark:bg-[#5c7cfa]/15 dark:text-[#748ffc]">
+              <Layers className="size-3.5" />
+            </span>
           </div>
-          <div className="mt-1.5 text-xl font-bold">
-            {stats.activeCount} <span className="text-xs font-normal text-muted-foreground">/ {stats.total}</span>
+          <div className="mt-2 font-mono text-[26px] leading-none font-semibold tracking-[-0.02em] text-[#111318] tabular-nums dark:text-[#f8f9fb]">
+            {stats.activeCount}
+            <span className="ml-1.5 text-[12px] font-normal text-[#8b92a2] dark:text-[#6f7785]">/ {stats.total}</span>
           </div>
-          <div className="mt-1 text-[10px] text-muted-foreground">
+          <div className="mt-2 text-[10.5px] text-[#8b92a2] dark:text-[#767f8f]">
             商业合作 {stats.commercialCount} · 内部自研 {stats.selfDevCount}
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+        <div className="p-4">
+          <div className="flex items-center justify-between text-[11px] font-medium text-[#646b7a] dark:text-[#98a0b0]">
             <span>高风险预警</span>
-            <AlertTriangle className="size-3.5 text-red-500" />
+            <span className="flex size-6 items-center justify-center rounded-md bg-rose-500/[0.09] text-rose-600 dark:bg-rose-500/15 dark:text-rose-400">
+              <AlertTriangle className="size-3.5" />
+            </span>
           </div>
-          <div className="mt-1.5 text-xl font-bold text-red-600 dark:text-red-400">
+          <div className="mt-2 font-mono text-[26px] leading-none font-semibold tracking-[-0.02em] text-rose-600 tabular-nums dark:text-rose-400">
             {stats.highRiskCount}
           </div>
-          <div className="mt-1 text-[10px] text-muted-foreground">
-            含超期、实验阻塞或严重停滞（共 {stats.riskProjects.length} 项待关注）
+          <div className="mt-2 text-[10.5px] text-[#8b92a2] dark:text-[#767f8f]">
+            含超期、阻塞或停滞（共 {stats.riskProjects.length} 项待关注）
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+        <div className="p-4">
+          <div className="flex items-center justify-between text-[11px] font-medium text-[#646b7a] dark:text-[#98a0b0]">
             <span>已交付 / 平均周期</span>
-            <CheckCircle2 className="size-3.5 text-emerald-600" />
+            <span className="flex size-6 items-center justify-center rounded-md bg-emerald-500/[0.09] text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
+              <CheckCircle2 className="size-3.5" />
+            </span>
           </div>
-          <div className="mt-1.5 text-xl font-bold text-emerald-600 dark:text-emerald-400">
+          <div className="mt-2 font-mono text-[26px] leading-none font-semibold tracking-[-0.02em] text-[#111318] tabular-nums dark:text-[#f8f9fb]">
             {stats.deliveredCount}
-            <span className="ml-2 text-xs font-normal text-muted-foreground">
+            <span className="ml-2 text-[12px] font-normal text-[#8b92a2] dark:text-[#6f7785]">
               {stats.avgDeliveryDays !== null ? `均 ${stats.avgDeliveryDays} 天` : '—'}
             </span>
           </div>
-          <div className="mt-1 text-[10px] text-muted-foreground">
+          <div className="mt-2 text-[10.5px] text-[#8b92a2] dark:text-[#767f8f]">
             按开始日至交付日计算
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+        <div className="p-4">
+          <div className="flex items-center justify-between text-[11px] font-medium text-[#646b7a] dark:text-[#98a0b0]">
             <span>Genius 联动覆盖</span>
-            <CloudDownload className="size-3.5 text-primary" />
+            <span className="flex size-6 items-center justify-center rounded-md bg-teal-500/[0.09] text-teal-600 dark:bg-teal-500/15 dark:text-teal-400">
+              <CloudDownload className="size-3.5" />
+            </span>
           </div>
-          <div className="mt-1.5 text-xl font-bold">{stats.geniusBoundPct}%</div>
-          <div className="mt-1 text-[10px] text-muted-foreground">
+          <div className="mt-2 font-mono text-[26px] leading-none font-semibold tracking-[-0.02em] text-[#111318] tabular-nums dark:text-[#f8f9fb]">
+            {stats.geniusBoundPct}%
+          </div>
+          <div className="mt-2 text-[10.5px] text-[#8b92a2] dark:text-[#767f8f]">
             已绑定 Genius LIMS 自动同步
           </div>
         </div>
       </div>
 
       {/* 风险拆解 & 技术路线分析 */}
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid gap-3.5 lg:grid-cols-2">
         {/* 五类风险分布 */}
-        <div className="rounded-xl border border-border bg-card p-4">
+        <div className="te-card p-4">
           <div className="mb-3 flex items-center justify-between">
-            <h4 className="flex items-center gap-1.5 text-xs font-semibold">
-              <ShieldAlert className="size-3.5 text-amber-500" />
+            <h4 className="flex items-center gap-1.5 text-[12.5px] font-semibold tracking-[-0.01em] text-[#111318] dark:text-[#f3f4f6]">
+              <ShieldAlert className="size-3.5 text-[#7b8394] dark:text-[#868e9c]" />
               运营风险分类拆解
             </h4>
-            <span className="text-[10px] text-muted-foreground">点击类别筛选下方预警清单</span>
+            <span className="text-[10.5px] text-[#8b92a2] dark:text-[#6f7785]">点击类别筛选下方预警清单</span>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-1">
             {RISK_KINDS.map(kind => {
               const count = stats.byRiskKind.get(kind) ?? 0
               const pct = stats.total ? Math.round((count / stats.total) * 100) : 0
@@ -281,16 +296,21 @@ export function AnalyticsView({
                   type="button"
                   onClick={() => setRiskFilter(prev => (prev === kind ? 'all' : kind))}
                   className={cn(
-                    'block w-full rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent/50',
-                    active && 'bg-accent ring-1 ring-primary/40',
+                    'block w-full rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[#f6f7fa] dark:hover:bg-white/[0.035]',
+                    active && 'bg-[#3b5bdb]/[0.06] ring-1 ring-[#3b5bdb]/30 dark:bg-[#5c7cfa]/12 dark:ring-[#5c7cfa]/35',
                   )}
                 >
-                  <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex items-center justify-between text-[11.5px]">
                     <span className={cn('font-medium', meta.color)}>{meta.label}</span>
-                    <span className="font-mono text-muted-foreground">{count} 项 ({pct}%)</span>
+                    <span className="font-mono text-[11px] tabular-nums text-[#646b7a] dark:text-[#98a0b0]">
+                      {count} 项 ({pct}%)
+                    </span>
                   </div>
-                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-                    <div className={cn('h-full rounded-full', meta.bar)} style={{ width: `${count > 0 ? Math.max(4, pct) : 0}%` }} />
+                  <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-[#e8eaf0] dark:bg-white/[0.08]">
+                    <div
+                      className={cn('h-full rounded-full transition-all', meta.bar)}
+                      style={{ width: `${count > 0 ? Math.max(4, pct) : 0}%` }}
+                    />
                   </div>
                 </button>
               )
@@ -299,32 +319,35 @@ export function AnalyticsView({
         </div>
 
         {/* 技术路线与交付周期 */}
-        <div className="rounded-xl border border-border bg-card p-4">
+        <div className="te-card p-4">
           <div className="mb-3 flex items-center justify-between">
-            <h4 className="flex items-center gap-1.5 text-xs font-semibold">
-              <FlaskConical className="size-3.5 text-primary" />
+            <h4 className="flex items-center gap-1.5 text-[12.5px] font-semibold tracking-[-0.01em] text-[#111318] dark:text-[#f3f4f6]">
+              <FlaskConical className="size-3.5 text-[#7b8394] dark:text-[#868e9c]" />
               技术路线与交付周期分布
             </h4>
-            <span className="text-[10px] text-muted-foreground">按目标方法自动归类</span>
+            <span className="text-[10.5px] text-[#8b92a2] dark:text-[#6f7785]">按目标方法自动归类</span>
           </div>
           {stats.methodRows.length === 0 ? (
             <p className="py-6 text-center text-xs text-muted-foreground">暂无项目数据</p>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {stats.methodRows.map(m => {
                 const pct = stats.total ? Math.round((m.total / stats.total) * 100) : 0
                 return (
-                  <div key={m.name} className="space-y-1">
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="truncate font-medium">{m.name}</span>
-                      <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] text-muted-foreground">
+                  <div key={m.name} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                      <span className="truncate font-medium text-[#111318] dark:text-[#e5e7eb]">{m.name}</span>
+                      <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums text-[#646b7a] dark:text-[#98a0b0]">
                         <span>进行 {m.active}</span>
                         <span className="text-emerald-600 dark:text-emerald-400">交付 {m.delivered}</span>
                         <span>{m.avgDays !== null ? `均 ${m.avgDays}天` : '—'}</span>
                       </div>
                     </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-primary/75" style={{ width: `${Math.max(5, pct)}%` }} />
+                    <div className="h-[3px] overflow-hidden rounded-full bg-[#e8eaf0] dark:bg-white/[0.08]">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#3b5bdb] to-[#4c6ef5] transition-all dark:from-[#5c7cfa] dark:to-[#748ffc]"
+                        style={{ width: `${Math.max(5, pct)}%` }}
+                      />
                     </div>
                   </div>
                 )
@@ -336,11 +359,11 @@ export function AnalyticsView({
 
       {/* 高风险 / 待关注项目下钻清单 */}
       {stats.riskProjects.length > 0 && (
-        <div className="rounded-xl border border-border bg-card p-4">
+        <div className="te-card p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <AlertTriangle className="size-3.5 text-red-500" />
-              <h4 className="text-xs font-semibold">
+              <AlertTriangle className="size-3.5 text-rose-500 dark:text-rose-400" />
+              <h4 className="text-[12.5px] font-semibold tracking-[-0.01em] text-[#111318] dark:text-[#f3f4f6]">
                 重点关注项目清单（{riskFilter === 'all' ? '全部预警' : RISK_META[riskFilter].label} · Top {filteredWatchlist.length}）
               </h4>
             </div>
@@ -348,7 +371,7 @@ export function AnalyticsView({
               <button
                 type="button"
                 onClick={() => setRiskFilter('all')}
-                className="text-[11px] text-primary hover:underline"
+                className="text-[11px] font-medium text-[#3b5bdb] hover:underline dark:text-[#748ffc]"
               >
                 显示全部预警
               </button>
@@ -357,47 +380,47 @@ export function AnalyticsView({
           {filteredWatchlist.length === 0 ? (
             <p className="py-4 text-center text-xs text-muted-foreground">当前筛选类别下无预警项目</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-[11px]">
-                <thead>
-                  <tr className="border-b border-border text-[10px] text-muted-foreground">
-                    <th className="pb-2 pr-3 font-medium">项目</th>
-                    <th className="pb-2 pr-3 font-medium">当前阶段</th>
-                    <th className="pb-2 pr-3 font-medium">负责人</th>
-                    <th className="pb-2 pr-3 font-medium">风险项</th>
-                    {onSelectProject && <th className="pb-2 text-right font-medium">操作</th>}
+            <div className="overflow-x-auto rounded-lg ring-1 ring-black/[0.06] dark:ring-white/[0.07]">
+              <table className="w-full text-left text-[11.5px]">
+                <thead className="border-b border-black/[0.06] bg-[#f8f9fb] text-[10.5px] text-[#646b7a] dark:border-white/[0.07] dark:bg-[#11131a] dark:text-[#98a0b0]">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">项目</th>
+                    <th className="px-3 py-2 font-medium">当前阶段</th>
+                    <th className="px-3 py-2 font-medium">负责人</th>
+                    <th className="px-3 py-2 font-medium">风险项</th>
+                    {onSelectProject && <th className="px-3 py-2 text-right font-medium">操作</th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
+                <tbody className="divide-y divide-black/[0.045] dark:divide-white/[0.055]">
                   {filteredWatchlist.map(({ project: p, risks }) => (
-                    <tr key={p.id} className="hover:bg-accent/40">
-                      <td className="py-2 pr-3">
-                        <div className="font-medium text-foreground">{p.name}</div>
-                        <div className="font-mono text-[10px] text-muted-foreground">
+                    <tr key={p.id} className="transition-colors hover:bg-[#f6f7fa] dark:hover:bg-white/[0.03]">
+                      <td className="px-3 py-2.5">
+                        <div className="font-medium text-[#111318] dark:text-[#f3f4f6]">{p.name}</div>
+                        <div className="mt-0.5 font-mono text-[10px] text-[#8b92a2] dark:text-[#767f8f]">
                           {p.code}{p.clientOrg ? ` · ${p.clientOrg}` : ''}
                         </div>
                       </td>
-                      <td className="py-2 pr-3 whitespace-nowrap">
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <span className="rounded-md bg-[#f2f3f6] px-1.5 py-0.5 text-[10.5px] font-medium text-[#4b5563] ring-1 ring-black/[0.05] dark:bg-white/[0.06] dark:text-[#c9cfd9] dark:ring-white/[0.07]">
                           {STAGE_MAP[p.stage]?.label || p.stage}
                         </span>
                       </td>
-                      <td className="py-2 pr-3 whitespace-nowrap text-muted-foreground">
+                      <td className="whitespace-nowrap px-3 py-2.5 text-[#4b5563] dark:text-[#c9cfd9]">
                         {p.owner || '未指派'}
                       </td>
-                      <td className="py-2 pr-3">
+                      <td className="px-3 py-2.5">
                         <div className="flex flex-wrap gap-1">
                           {risks.map((r, i) => (
                             <span
                               key={`${r.kind}-${i}`}
                               title={r.detail}
                               className={cn(
-                                'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                'rounded-md px-1.5 py-0.5 text-[10px] font-medium',
                                 r.severity === 'high'
-                                  ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                                  ? 'bg-rose-500/[0.1] text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
                                   : r.severity === 'medium'
-                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                    : 'bg-blue-500/15 text-blue-700 dark:text-blue-300',
+                                    ? 'bg-amber-500/[0.1] text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                                    : 'bg-[#f2f3f6] text-[#4b5563] dark:bg-white/[0.08] dark:text-[#c9cfd9]',
                               )}
                             >
                               {r.label}
@@ -406,11 +429,11 @@ export function AnalyticsView({
                         </div>
                       </td>
                       {onSelectProject && (
-                        <td className="py-2 text-right whitespace-nowrap">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right">
                           <button
                             type="button"
                             onClick={() => onSelectProject(p.id)}
-                            className="inline-flex items-center gap-0.5 rounded-md border border-border px-2 py-1 text-[10.5px] font-medium hover:bg-accent"
+                            className="inline-flex items-center gap-0.5 rounded-md bg-white px-2 py-1 text-[10.5px] font-medium text-[#374151] ring-1 ring-black/[0.08] transition hover:bg-[#f4f5f7] dark:bg-white/[0.04] dark:text-[#d5dae3] dark:ring-white/[0.09] dark:hover:bg-white/[0.08]"
                           >
                             查看 <ArrowUpRight className="size-3" />
                           </button>
@@ -426,14 +449,16 @@ export function AnalyticsView({
       )}
 
       {/* 三栏分布 */}
-      <div className="grid gap-3 lg:grid-cols-3">
+      <div className="grid gap-3.5 lg:grid-cols-3">
         {/* 阶段分布（支持点击下钻） */}
-        <div className="rounded-xl border border-border bg-card p-4">
+        <div className="te-card p-4">
           <div className="mb-3 flex items-center justify-between">
-            <h4 className="text-xs font-semibold">各阶段项目分布</h4>
-            {onFilterStage && <span className="text-[10px] text-muted-foreground">点击下钻</span>}
+            <h4 className="text-[12.5px] font-semibold tracking-[-0.01em] text-[#111318] dark:text-[#f3f4f6]">
+              各阶段项目分布
+            </h4>
+            {onFilterStage && <span className="text-[10.5px] text-[#8b92a2] dark:text-[#6f7785]">点击下钻</span>}
           </div>
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {PROJECT_STAGES.map(st => {
               const count = stats.byStage.get(st.key) ?? 0
               const pct = stats.total ? Math.round((count / stats.total) * 100) : 0
@@ -444,16 +469,23 @@ export function AnalyticsView({
                   disabled={!onFilterStage || count === 0}
                   onClick={() => onFilterStage?.(st.key)}
                   className={cn(
-                    'block w-full space-y-1 rounded-md px-1.5 py-0.5 text-left transition-colors',
-                    onFilterStage && count > 0 ? 'cursor-pointer hover:bg-accent/50' : 'cursor-default',
+                    'block w-full space-y-1.5 rounded-lg px-2 py-1.5 text-left transition-colors',
+                    onFilterStage && count > 0
+                      ? 'cursor-pointer hover:bg-[#f6f7fa] dark:hover:bg-white/[0.035]'
+                      : 'cursor-default',
                   )}
                 >
                   <div className="flex items-center justify-between text-[11px]">
-                    <span>{st.label}</span>
-                    <span className="font-mono text-muted-foreground">{count} ({pct}%)</span>
+                    <span className="font-medium text-[#374151] dark:text-[#d5dae3]">{st.label}</span>
+                    <span className="font-mono tabular-nums text-[#7b8394] dark:text-[#868e9c]">
+                      {count} ({pct}%)
+                    </span>
                   </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-primary/70" style={{ width: `${pct}%` }} />
+                  <div className="h-[3px] overflow-hidden rounded-full bg-[#e8eaf0] dark:bg-white/[0.08]">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#3b5bdb] to-[#4c6ef5] dark:from-[#5c7cfa] dark:to-[#748ffc]"
+                      style={{ width: `${pct}%` }}
+                    />
                   </div>
                 </button>
               )
@@ -462,26 +494,31 @@ export function AnalyticsView({
         </div>
 
         {/* 负责人 Top 8（含高风险标注） */}
-        <div className="rounded-xl border border-border bg-card p-4">
-          <h4 className="mb-3 text-xs font-semibold">负责人负荷 Top 8</h4>
-          <div className="space-y-2">
+        <div className="te-card p-4">
+          <h4 className="mb-3 text-[12.5px] font-semibold tracking-[-0.01em] text-[#111318] dark:text-[#f3f4f6]">
+            负责人负荷 Top 8
+          </h4>
+          <div className="space-y-2.5">
             {stats.topOwners.map(([name, info]) => {
               const pct = stats.total ? Math.round((info.total / stats.total) * 100) : 0
               return (
-                <div key={name} className="space-y-1">
+                <div key={name} className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate">{name}</span>
-                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-muted-foreground">
+                    <span className="truncate font-medium text-[#374151] dark:text-[#d5dae3]">{name}</span>
+                    <span className="flex shrink-0 items-center gap-1.5 font-mono tabular-nums text-[#7b8394] dark:text-[#868e9c]">
                       {info.highRisk > 0 && (
-                        <span className="rounded bg-red-500/15 px-1 py-0.2 text-[9.5px] text-red-600 dark:text-red-400">
+                        <span className="rounded-md bg-rose-500/[0.1] px-1.5 py-0.5 text-[9.5px] font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
                           {info.highRisk} 高风险
                         </span>
                       )}
                       {info.total}
                     </span>
                   </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-emerald-500/70" style={{ width: `${Math.max(6, pct)}%` }} />
+                  <div className="h-[3px] overflow-hidden rounded-full bg-[#e8eaf0] dark:bg-white/[0.08]">
+                    <div
+                      className="h-full rounded-full bg-emerald-600/85 dark:bg-emerald-400/85"
+                      style={{ width: `${Math.max(6, pct)}%` }}
+                    />
                   </div>
                 </div>
               )
@@ -490,19 +527,24 @@ export function AnalyticsView({
         </div>
 
         {/* 客户单位 Top 8 */}
-        <div className="rounded-xl border border-border bg-card p-4">
-          <h4 className="mb-3 text-xs font-semibold">客户 / 合作单位 Top 8</h4>
-          <div className="space-y-2">
+        <div className="te-card p-4">
+          <h4 className="mb-3 text-[12.5px] font-semibold tracking-[-0.01em] text-[#111318] dark:text-[#f3f4f6]">
+            客户 / 合作单位 Top 8
+          </h4>
+          <div className="space-y-2.5">
             {stats.topClients.map(([name, count]) => {
               const pct = stats.total ? Math.round((count / stats.total) * 100) : 0
               return (
-                <div key={name} className="space-y-1">
+                <div key={name} className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="truncate">{name}</span>
-                    <span className="font-mono text-muted-foreground">{count}</span>
+                    <span className="truncate font-medium text-[#374151] dark:text-[#d5dae3]">{name}</span>
+                    <span className="font-mono tabular-nums text-[#7b8394] dark:text-[#868e9c]">{count}</span>
                   </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-blue-500/70" style={{ width: `${Math.max(6, pct)}%` }} />
+                  <div className="h-[3px] overflow-hidden rounded-full bg-[#e8eaf0] dark:bg-white/[0.08]">
+                    <div
+                      className="h-full rounded-full bg-slate-600/80 dark:bg-slate-400/75"
+                      style={{ width: `${Math.max(6, pct)}%` }}
+                    />
                   </div>
                 </div>
               )
