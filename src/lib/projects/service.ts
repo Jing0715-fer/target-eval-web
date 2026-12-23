@@ -11,6 +11,7 @@ import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
 import { safeJson, upsertSingleKbChunk } from '@/lib/kb/chunk-utils'
 import { resolveJobKbContext, type JobKbContext } from '@/lib/kb/job-context'
+import { isOwnedBy, type RequestOwner } from '@/lib/eval/request-guard'
 import { runProjectRetrospective } from './retrospective'
 import {
   normalizeLeadMeta,
@@ -32,6 +33,26 @@ import { computeProjectDedupeKeys, stripRedundantCodeFromName } from './display'
 const KIND_LABEL: Record<string, string> = Object.fromEntries(DELIVERABLE_KINDS.map(k => [k.key, k.label]))
 const DSTATUS_LABEL: Record<string, string> = Object.fromEntries(DELIVERABLE_STATUSES.map(s => [s.key, s.label]))
 const MSTATUS_LABEL: Record<string, string> = Object.fromEntries(MILESTONE_STATUSES.map(s => [s.key, s.label]))
+
+const SAFE_JOB_ID_RE = /^[a-z0-9]{20,32}$/i
+
+export function isValidJobIdFormat(id: string): boolean {
+  return SAFE_JOB_ID_RE.test(id)
+}
+
+/**
+ * 过滤并校验评估作业 ID：传入 owner 时仅保留数据库中存在且归属于当前 owner 的作业。
+ */
+export async function filterOwnedJobIds(rawJobIds: string[], owner?: RequestOwner): Promise<string[]> {
+  const unique = [...new Set(rawJobIds.map(x => x.trim()).filter(Boolean))]
+  if (unique.length === 0 || !owner) return unique
+  const rows = await db.evaluationJob.findMany({
+    where: { id: { in: unique } },
+    select: { id: true, ownerKey: true, ownerMask: true },
+  })
+  const allowed = new Set(rows.filter(j => isOwnedBy(j, owner)).map(j => j.id))
+  return unique.filter(id => allowed.has(id))
+}
 
 async function generateProjectCode(): Promise<string> {
   const year = new Date().getFullYear()
@@ -400,9 +421,10 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
       || geniusMeta?.services?.[0]?.feeds?.[0]?.message
       || p.milestones[0]?.title
       || null
-    const { milestones: _m, constructs: _c, sharePasscode, ...rest } = p
+    const { milestones: _m, constructs: _c, sharePasscode, geniusMetaJson: _gm, ...rest } = p
     void _m
     void _c
+    void _gm
     return {
       ...rest,
       hasSharePasscode: Boolean(sharePasscode),
@@ -423,7 +445,9 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
   })
 }
 
-export async function getProjectDetail(id: string) {
+export type ProjectDetail = NonNullable<Awaited<ReturnType<typeof getProjectDetail>>>
+
+export async function getProjectDetail(id: string, owner?: RequestOwner) {
   await ensureKbSchema()
   const p = await db.project.findUnique({
     where: { id },
@@ -437,13 +461,14 @@ export async function getProjectDetail(id: string) {
   if (!p) return null
 
   const jobIds = safeJson<string[]>(p.jobIdsJson, []).filter(Boolean)
-  const linkedJobs = jobIds.length > 0
+  const rawLinkedJobs = jobIds.length > 0
     ? await db.evaluationJob.findMany({
         where: { id: { in: jobIds } },
-        select: { id: true, title: true, uniprotId: true, mode: true, status: true, summary: true, createdAt: true },
+        select: { id: true, title: true, uniprotId: true, mode: true, status: true, summary: true, createdAt: true, ownerKey: true, ownerMask: true },
         orderBy: { createdAt: 'desc' },
       })
     : []
+  const linkedJobs = owner ? rawLinkedJobs.filter(j => isOwnedBy(j, owner)) : rawLinkedJobs
 
   const geniusMeta = safeJson<ProjectGeniusMeta | null>(p.geniusMetaJson, null)
   const leadMeta = await readProjectLeadMeta(p.id)
@@ -525,12 +550,13 @@ export interface CreateProjectInput {
   leadMeta?: ProjectLeadMeta | null
 }
 
-export async function createProject(input: CreateProjectInput) {
+export async function createProject(input: CreateProjectInput, owner?: RequestOwner) {
   await ensureKbSchema()
 
   let name = input.name?.trim() || ''
   const targetIds = new Set<string>((input.targetIds ?? []).map(x => x.trim().toUpperCase()).filter(Boolean))
-  const jobIds = new Set<string>((input.jobIds ?? []).map(x => x.trim()).filter(Boolean))
+  const initialJobIds = await filterOwnedJobIds(input.jobIds ?? [], owner)
+  const jobIds = new Set<string>(initialJobIds)
   let batchReportId = input.batchReportId?.trim() || null
   let summary = input.summary?.trim() || ''
   let clientOrg = input.clientOrg?.trim() || null
@@ -539,6 +565,9 @@ export async function createProject(input: CreateProjectInput) {
 
   if (input.fromJobId?.trim()) {
     const job = await db.evaluationJob.findUnique({ where: { id: input.fromJobId.trim() } })
+    if (owner && (!job || !isOwnedBy(job, owner))) {
+      throw new Error('指定的评估任务不存在或无权关联')
+    }
     if (job) {
       jobIds.add(job.id)
       const jobSummary = safeJson<Record<string, unknown>>(job.summary, {})
@@ -708,11 +737,16 @@ export async function createProject(input: CreateProjectInput) {
   return getProjectDetail(project.id)
 }
 
-export async function updateProject(id: string, patch: Partial<CreateProjectInput> & { deliveredAt?: string | null }) {
+export async function updateProject(
+  id: string,
+  patch: Partial<CreateProjectInput> & { deliveredAt?: string | null },
+  owner?: RequestOwner,
+) {
   await ensureKbSchema()
   const prev = await db.project.findUnique({ where: { id } })
   if (!prev) return null
 
+  const filteredJobIds = patch.jobIds !== undefined ? await filterOwnedJobIds(patch.jobIds, owner) : undefined
   const nextStage = patch.stage && STAGE_MAP[patch.stage] ? patch.stage : prev.stage
   const deliveredAt = patch.deliveredAt !== undefined
     ? patch.deliveredAt
@@ -729,7 +763,7 @@ export async function updateProject(id: string, patch: Partial<CreateProjectInpu
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
       ...(patch.methodGoal !== undefined ? { methodGoal: patch.methodGoal?.trim() || null } : {}),
       ...(patch.targetIds !== undefined ? { targetIdsJson: JSON.stringify(patch.targetIds.map(x => x.trim().toUpperCase()).filter(Boolean)) } : {}),
-      ...(patch.jobIds !== undefined ? { jobIdsJson: JSON.stringify(patch.jobIds.map(x => x.trim()).filter(Boolean)) } : {}),
+      ...(filteredJobIds !== undefined ? { jobIdsJson: JSON.stringify(filteredJobIds) } : {}),
       ...(patch.summary !== undefined ? { summary: patch.summary?.trim() || null } : {}),
       ...(patch.startDate !== undefined ? { startDate: patch.startDate || null } : {}),
       ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate || null } : {}),
@@ -825,6 +859,116 @@ export async function deleteProjectsBatch(ids: string[]): Promise<{
     deletedIds,
     notFoundIds,
     deletedCount: deletedIds.length,
+  }
+}
+
+export interface BatchProjectUpdatePatch {
+  stage?: string
+  owner?: string | null
+  priority?: string
+}
+
+const VALID_PRIORITY_KEYS = new Set(['high', 'normal', 'low'])
+
+/** 校验并归一化批量修改字段，仅保留合法且显式传入的字段 */
+export function normalizeBatchProjectPatch(raw: unknown): BatchProjectUpdatePatch {
+  if (!raw || typeof raw !== 'object') return {}
+  const src = raw as Record<string, unknown>
+  const out: BatchProjectUpdatePatch = {}
+  if (typeof src.stage === 'string' && STAGE_MAP[src.stage.trim()]) {
+    out.stage = src.stage.trim()
+  }
+  if (src.owner !== undefined) {
+    if (src.owner === null) {
+      out.owner = null
+    } else if (typeof src.owner === 'string') {
+      const trimmed = src.owner.trim().slice(0, 64)
+      out.owner = trimmed || null
+    }
+  }
+  if (typeof src.priority === 'string' && VALID_PRIORITY_KEYS.has(src.priority.trim())) {
+    out.priority = src.priority.trim()
+  }
+  return out
+}
+
+export async function updateProjectsBatch(
+  ids: string[],
+  rawPatch: BatchProjectUpdatePatch,
+  actor = '成员',
+): Promise<{
+  updatedIds: string[]
+  notFoundIds: string[]
+  updatedCount: number
+  appliedPatch: BatchProjectUpdatePatch
+}> {
+  await ensureKbSchema()
+  const normalizedIds = normalizeBatchProjectIds(ids, 100)
+  const patch = normalizeBatchProjectPatch(rawPatch)
+  const hasAnyField = patch.stage !== undefined || patch.owner !== undefined || patch.priority !== undefined
+  if (normalizedIds.length === 0 || !hasAnyField) {
+    return { updatedIds: [], notFoundIds: [], updatedCount: 0, appliedPatch: patch }
+  }
+
+  const today = new Date().toISOString().slice(0, 10)
+  const updatedIds: string[] = []
+  const notFoundIds: string[] = []
+  const safeActor = actor.trim().slice(0, 64) || '成员'
+
+  for (const id of normalizedIds) {
+    const prev = await db.project.findUnique({ where: { id } })
+    if (!prev) {
+      notFoundIds.push(id)
+      continue
+    }
+
+    const nextStage = patch.stage ?? prev.stage
+    const deliveredAt = nextStage === 'delivered' && !prev.deliveredAt ? today : prev.deliveredAt
+
+    await db.project.update({
+      where: { id },
+      data: {
+        ...(patch.stage !== undefined ? { stage: nextStage } : {}),
+        ...(patch.owner !== undefined ? { owner: patch.owner } : {}),
+        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+        deliveredAt,
+      },
+    })
+
+    const changes: string[] = []
+    if (patch.stage !== undefined && patch.stage !== prev.stage) {
+      changes.push(`阶段：${STAGE_MAP[prev.stage]?.label ?? prev.stage} → ${STAGE_MAP[nextStage]?.label ?? nextStage}`)
+    }
+    if (patch.owner !== undefined && patch.owner !== prev.owner) {
+      changes.push(`负责人：${prev.owner || '未指派'} → ${patch.owner || '未指派'}`)
+    }
+    if (patch.priority !== undefined && patch.priority !== prev.priority) {
+      changes.push(`优先级：${prev.priority} → ${patch.priority}`)
+    }
+
+    if (changes.length > 0) {
+      await db.projectActivity.create({
+        data: {
+          projectId: id,
+          action: patch.stage !== undefined && patch.stage !== prev.stage ? 'stage_changed' : 'updated',
+          detail: `批量修改：${changes.join('；')}`,
+          actor: safeActor,
+        },
+      })
+    }
+
+    await syncProjectToKb(id)
+    if (nextStage === 'delivered' && prev.stage !== 'delivered') {
+      await runProjectRetrospective(id, 'delivered').catch(() => undefined)
+    }
+    updatedIds.push(id)
+  }
+
+  return {
+    updatedIds,
+    notFoundIds,
+    updatedCount: updatedIds.length,
+    appliedPatch: patch,
   }
 }
 
@@ -1033,13 +1177,17 @@ export async function deduplicateExistingProjects(): Promise<{
 
 /* ---------------- 动态关联/解绑评估任务 ---------------- */
 
-export async function linkJobToProject(projectId: string, jobId: string) {
+export async function linkJobToProject(projectId: string, jobId: string, owner?: RequestOwner) {
   await ensureKbSchema()
   const [project, job] = await Promise.all([
     db.project.findUnique({ where: { id: projectId } }),
-    db.evaluationJob.findUnique({ where: { id: jobId }, select: { id: true, title: true, uniprotId: true } }),
+    db.evaluationJob.findUnique({
+      where: { id: jobId },
+      select: { id: true, title: true, uniprotId: true, ownerKey: true, ownerMask: true },
+    }),
   ])
   if (!project || !job) return null
+  if (owner && !isOwnedBy(job, owner)) return null
 
   const jobIds = new Set(safeJson<string[]>(project.jobIdsJson, []))
   const targetIds = new Set(safeJson<string[]>(project.targetIdsJson, []))
@@ -1053,6 +1201,28 @@ export async function linkJobToProject(projectId: string, jobId: string) {
       targetIdsJson: JSON.stringify([...targetIds]),
     },
   })
+
+  // 若项目尚未挂载该评估报告交付物，则自动补齐（幂等）
+  const reportFileRef = `/eval?jobId=${job.id}`
+  const existingDeliverable = await db.projectDeliverable.findFirst({
+    where: { projectId, fileRef: reportFileRef },
+    select: { id: true },
+  })
+  if (!existingDeliverable) {
+    await db.projectDeliverable.create({
+      data: {
+        projectId,
+        kind: 'eval_report',
+        title: job.title ? `评估报告 · ${job.title}` : '靶点结构解析可行性评估报告',
+        version: 'v1.0',
+        status: 'delivered',
+        fileRef: reportFileRef,
+        deliveredAt: new Date().toISOString().slice(0, 10),
+        notes: '从评估结果关联挂载的评估报告交付物',
+      },
+    })
+  }
+
   await db.projectActivity.create({
     data: {
       projectId,
@@ -1062,7 +1232,167 @@ export async function linkJobToProject(projectId: string, jobId: string) {
     },
   })
   await syncProjectToKb(projectId)
-  return getProjectDetail(projectId)
+  return getProjectDetail(projectId, owner)
+}
+
+export async function linkJobsToProject(projectId: string, rawJobIds: string[], owner?: RequestOwner) {
+  await ensureKbSchema()
+  const uniqueIds = [...new Set(rawJobIds.map(id => id.trim()).filter(Boolean))]
+  if (uniqueIds.length === 0) return null
+
+  const [project, jobs] = await Promise.all([
+    db.project.findUnique({ where: { id: projectId } }),
+    db.evaluationJob.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true, title: true, uniprotId: true, ownerKey: true, ownerMask: true },
+    }),
+  ])
+  if (!project) return null
+
+  const validJobs = jobs.filter(j => !owner || isOwnedBy(j, owner))
+  if (validJobs.length === 0) return null
+
+  const jobIds = new Set(safeJson<string[]>(project.jobIdsJson, []))
+  const targetIds = new Set(safeJson<string[]>(project.targetIdsJson, []))
+  const newlyLinked: typeof validJobs = []
+  let skippedCount = 0
+
+  for (const job of validJobs) {
+    if (jobIds.has(job.id)) {
+      skippedCount += 1
+    } else {
+      jobIds.add(job.id)
+      newlyLinked.push(job)
+    }
+    if (job.uniprotId) targetIds.add(job.uniprotId.toUpperCase())
+  }
+
+  await db.project.update({
+    where: { id: projectId },
+    data: {
+      jobIdsJson: JSON.stringify([...jobIds]),
+      targetIdsJson: JSON.stringify([...targetIds]),
+    },
+  })
+
+  // 幂等补齐评估报告交付物
+  const fileRefs = validJobs.map(j => `/eval?jobId=${j.id}`)
+  const existingDeliverables = await db.projectDeliverable.findMany({
+    where: { projectId, fileRef: { in: fileRefs } },
+    select: { fileRef: true },
+  })
+  const existingRefs = new Set(existingDeliverables.map(d => d.fileRef))
+  const today = new Date().toISOString().slice(0, 10)
+  for (const job of validJobs) {
+    const reportFileRef = `/eval?jobId=${job.id}`
+    if (!existingRefs.has(reportFileRef)) {
+      await db.projectDeliverable.create({
+        data: {
+          projectId,
+          kind: 'eval_report',
+          title: job.title ? `评估报告 · ${job.title}` : '靶点结构解析可行性评估报告',
+          version: 'v1.0',
+          status: 'delivered',
+          fileRef: reportFileRef,
+          deliveredAt: today,
+          notes: '从评估历史批量关联挂载的评估报告交付物',
+        },
+      })
+    }
+  }
+
+  if (newlyLinked.length > 0) {
+    const labels = newlyLinked
+      .slice(0, 4)
+      .map(j => j.uniprotId || j.title || `#${j.id.slice(0, 8)}`)
+      .join('、')
+    const suffix = newlyLinked.length > 4 ? ` 等 ${newlyLinked.length} 个` : ''
+    await db.projectActivity.create({
+      data: {
+        projectId,
+        action: 'job_linked',
+        detail: `批量关联评估任务：${labels}${suffix}${skippedCount > 0 ? `（跳过已关联 ${skippedCount} 个）` : ''}`,
+        actor: project.owner || '成员',
+      },
+    })
+  }
+
+  await syncProjectToKb(projectId)
+  const detail = await getProjectDetail(projectId, owner)
+  return detail ? { project: detail, linkedCount: newlyLinked.length, skippedCount } : null
+}
+
+export async function linkBatchReportToProject(
+  projectId: string,
+  batchReportId: string,
+  owner?: RequestOwner,
+) {
+  await ensureKbSchema()
+  const [project, batch] = await Promise.all([
+    db.project.findUnique({ where: { id: projectId } }),
+    db.batchReport.findUnique({ where: { id: batchReportId } }),
+  ])
+  if (!project || !batch) return null
+
+  const rawBatchJobIds = safeJson<string[]>(batch.jobIds, [])
+  const ownedBatchJobIds = await filterOwnedJobIds(rawBatchJobIds, owner)
+  if (owner && rawBatchJobIds.length > 0 && ownedBatchJobIds.length === 0) {
+    return null
+  }
+
+  const jobIds = new Set(safeJson<string[]>(project.jobIdsJson, []))
+  const targetIds = new Set(safeJson<string[]>(project.targetIdsJson, []))
+  for (const jid of ownedBatchJobIds) jobIds.add(jid)
+
+  if (ownedBatchJobIds.length > 0) {
+    const memberJobs = await db.evaluationJob.findMany({
+      where: { id: { in: ownedBatchJobIds } },
+      select: { uniprotId: true },
+    })
+    for (const mj of memberJobs) {
+      if (mj.uniprotId) targetIds.add(mj.uniprotId.toUpperCase())
+    }
+  }
+
+  await db.project.update({
+    where: { id: projectId },
+    data: {
+      batchReportId: project.batchReportId || batch.id,
+      jobIdsJson: JSON.stringify([...jobIds]),
+      targetIdsJson: JSON.stringify([...targetIds]),
+    },
+  })
+
+  const reportFileRef = `batch:${batch.id}`
+  const existingDeliverable = await db.projectDeliverable.findFirst({
+    where: { projectId, fileRef: reportFileRef },
+    select: { id: true },
+  })
+  if (!existingDeliverable) {
+    await db.projectDeliverable.create({
+      data: {
+        projectId,
+        kind: 'eval_report',
+        title: batch.title ? `合并评估报告 · ${batch.title}` : '多靶点可行性合并评估报告',
+        version: 'v1.0',
+        status: 'delivered',
+        fileRef: reportFileRef,
+        deliveredAt: new Date().toISOString().slice(0, 10),
+        notes: '从多靶点合并评估结果关联挂载的评估报告交付物',
+      },
+    })
+  }
+
+  await db.projectActivity.create({
+    data: {
+      projectId,
+      action: 'batch_linked',
+      detail: `关联多靶点合并评估报告「${batch.title || batch.id.slice(0, 8)}」(#${batch.id.slice(0, 8)})`,
+      actor: project.owner || '成员',
+    },
+  })
+  await syncProjectToKb(projectId)
+  return getProjectDetail(projectId, owner)
 }
 
 export async function unlinkJobFromProject(projectId: string, jobId: string) {
