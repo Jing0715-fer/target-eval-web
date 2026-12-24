@@ -14,6 +14,7 @@ import {
   AlertTriangle,
 } from 'lucide-react'
 import type { ProjectDetail } from './types'
+import { buildProjectAuthHeaders } from '@/lib/projects/role'
 import {
   FAILURE_TAXONOMY_LABELS,
   FAILURE_TAXONOMY_VALUES,
@@ -125,7 +126,7 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(detail.id)}/outcomes/revoke`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildProjectAuthHeaders({ json: true }),
         body: JSON.stringify({ kbChunkId }),
       })
       const json = (await res.json()) as { ok?: boolean; error?: string; priors?: Record<string, TargetPriorSummary> }

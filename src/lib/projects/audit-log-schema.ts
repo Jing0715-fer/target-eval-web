@@ -10,7 +10,11 @@ export type AuditAction =
   | 'center_settings.reset'
   | 'project.share_update'
   | 'project.share_revoke'
+  | 'project.share_batch_revoke'
   | 'rescue_playbook.apply'
+  | 'backup.create'
+  | 'backup.verify'
+  | 'backup.download'
 
 export type AuditActorType = 'ui' | 'integration' | 'system'
 
@@ -34,7 +38,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'center_settings.reset': '机时口径重置',
   'project.share_update': '客户分享外链配置',
   'project.share_revoke': '客户分享外链撤销',
+  'project.share_batch_revoke': '外链批量吊销',
   'rescue_playbook.apply': '救场方案一键落地',
+  'backup.create': 'SQLite 热备份创建',
+  'backup.verify': '热备份完整性校验',
+  'backup.download': '热备份快照下载',
 }
 
 const SENSITIVE_KEY_PATTERN =

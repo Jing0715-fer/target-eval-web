@@ -24,6 +24,7 @@ import type {
   MicroscopeRoiReport,
 } from '@/lib/projects/microscope-roi-advisor'
 import type { ProjectBusinessScope } from '@/lib/projects/constants'
+import { buildProjectAuthHeaders } from '@/lib/projects/role'
 import { FAILURE_TAXONOMY_LABELS } from '@/lib/projects/target-outcome-schema'
 import { cn } from '@/lib/utils'
 
@@ -120,7 +121,7 @@ export function MicroscopeRoiPanel({
     try {
       const res = await fetch('/api/projects/center-settings', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildProjectAuthHeaders({ json: true }),
         body: JSON.stringify({ config: draftConfig }),
       })
       const json = (await res.json()) as { ok?: boolean; error?: string }
@@ -142,8 +143,15 @@ export function MicroscopeRoiPanel({
     setSavingConfig(true)
     setConfigMsg(null)
     try {
-      const res = await fetch('/api/projects/center-settings', { method: 'DELETE' })
-      if (!res.ok) throw new Error('重置失败')
+      const res = await fetch('/api/projects/center-settings', {
+        method: 'DELETE',
+        headers: buildProjectAuthHeaders(),
+      })
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string }
+      if (!res.ok || !json.ok) {
+        setConfigMsg(json.error || '重置失败')
+        return
+      }
       setCustomized(false)
       setConfigMsg('已恢复默认口径')
       await load()

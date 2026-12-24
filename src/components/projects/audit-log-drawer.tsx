@@ -15,6 +15,7 @@ import {
   type AuditActorType,
   type AuditLogEntry,
 } from '@/lib/projects/audit-log-schema'
+import { buildProjectAuthHeaders } from '@/lib/projects/role'
 import { cn } from '@/lib/utils'
 
 const ACTION_FILTERS: Array<{ key: string; label: string }> = [
@@ -23,6 +24,7 @@ const ACTION_FILTERS: Array<{ key: string; label: string }> = [
   { key: 'outcome.revoke', label: '回流撤销' },
   { key: 'center_settings.update', label: '口径变更' },
   { key: 'project.share_update', label: '外链权限' },
+  { key: 'backup.create', label: '热备份' },
   { key: 'rescue_playbook.apply', label: '救场落地' },
 ]
 
@@ -75,7 +77,10 @@ export function AuditLogDrawer({
       if (resourceId) qs.set('resourceId', resourceId)
       if (actionFilter !== 'all') qs.set('action', actionFilter)
       if (actorFilter !== 'all') qs.set('actorType', actorFilter)
-      const res = await fetch(`/api/projects/audit-logs?${qs.toString()}`, { cache: 'no-store' })
+      const res = await fetch(`/api/projects/audit-logs?${qs.toString()}`, {
+        cache: 'no-store',
+        headers: buildProjectAuthHeaders(),
+      })
       const json = (await res.json()) as { ok?: boolean; items?: AuditLogEntry[]; error?: string }
       if (!res.ok || !json.ok) {
         throw new Error(json.error || `HTTP ${res.status}`)

@@ -15,12 +15,25 @@ import {
 } from '@/lib/projects/target-outcome-contract'
 import { recomputeTargetExperienceWeightsInDb } from '@/lib/projects/target-outcome-recompute'
 import { recordAuditEvent } from '@/lib/projects/audit-log'
+import { requireRoleGuard } from '@/lib/projects/role-guard'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-export async function POST(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
+    const guard = requireRoleGuard(req, {
+      allowed: ['admin', 'pm'],
+      requireAdminPasscode: true,
+      actionLabel: '全量重算靶点经验权重',
+    })
+    if (!guard.ok) {
+      return NextResponse.json(
+        { ok: false, error: guard.error, reason: guard.reason },
+        { status: guard.status },
+      )
+    }
+
     await ensureKbSchema()
     const { id } = await ctx.params
     const detail = await getProjectDetail(id)
@@ -34,7 +47,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
       action: 'outcome.recompute',
       resourceType: 'project',
       resourceId: detail.id,
-      actor: detail.owner || '工作台用户',
+      actor: guard.actor || detail.owner || '工作台用户',
       actorType: 'ui',
       summary: `全量重算项目 ${detail.geniusCode || detail.code} 关联靶点经验权重（${recomputed.length} 个靶点）`,
       diff: {

@@ -16,12 +16,25 @@ import {
 } from '@/lib/projects/target-outcome-contract'
 import { recomputeTargetExperienceWeightsInDb } from '@/lib/projects/target-outcome-recompute'
 import { recordAuditEvent } from '@/lib/projects/audit-log'
+import { requireRoleGuard } from '@/lib/projects/role-guard'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
+    const guard = requireRoleGuard(req, {
+      allowed: ['admin', 'pm'],
+      requireAdminPasscode: true,
+      actionLabel: '撤销实测回流并重算经验权重',
+    })
+    if (!guard.ok) {
+      return NextResponse.json(
+        { ok: false, error: guard.error, reason: guard.reason },
+        { status: guard.status },
+      )
+    }
+
     await ensureKbSchema()
     const { id } = await ctx.params
     const detail = await getProjectDetail(id)
@@ -64,7 +77,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const operator =
       typeof body?.operator === 'string' && body.operator.trim()
         ? body.operator.trim().slice(0, 60)
-        : detail.owner || '工作台用户'
+        : guard.actor || detail.owner || '工作台用户'
 
     await db.kbChunk.update({
       where: { id: chunk.id },
