@@ -59,6 +59,8 @@ interface OutcomeListItem {
   kbChunkId: string
   targetId: string | null
   title: string
+  markdown?: string
+  meta?: Record<string, unknown>
   updatedAt: string
 }
 
@@ -69,7 +71,9 @@ interface WetlabOutcomePanelProps {
 
 export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePanelProps) {
   const [priors, setPriors] = useState<Record<string, TargetPriorSummary>>({})
-  const [recentCount, setRecentCount] = useState(0)
+  const [outcomes, setOutcomes] = useState<OutcomeListItem[]>([])
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [expandedChunkId, setExpandedChunkId] = useState<string | null>(null)
   const [loadingPriors, setLoadingPriors] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -103,7 +107,7 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
       const res = await fetch(`/api/projects/${encodeURIComponent(detail.id)}/outcomes`).then(r => r.json())
       if (res?.ok) {
         setPriors(res.priors ?? {})
-        setRecentCount(Array.isArray(res.outcomes) ? (res.outcomes as OutcomeListItem[]).length : 0)
+        setOutcomes(Array.isArray(res.outcomes) ? (res.outcomes as OutcomeListItem[]) : [])
       }
     } catch {
       // 静默降级，不阻断工作台主视图
@@ -228,7 +232,7 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
       }
 
       if (res.priors) setPriors(res.priors)
-      setRecentCount(c => c + 1)
+      void loadPriors()
       setSuccessMsg(
         res.updatedTargets?.length
           ? `已回流并更新 ${res.updatedTargets.join(', ')} 的本中心经验权重`
@@ -268,9 +272,9 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-[13px] font-semibold text-foreground">本中心历史实测先验 · TargetOutcome v1.0</h3>
-              {recentCount > 0 && (
+              {outcomes.length > 0 && (
                 <span className="rounded-md bg-[#f2f3f6] px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-muted-foreground dark:bg-[#0d0f15]">
-                  {recentCount} 条回流
+                  {outcomes.length} 条回流
                 </span>
               )}
             </div>
@@ -635,6 +639,103 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
             </button>
           </div>
         </form>
+      )}
+
+      {/* 最近回流记录（KbChunk）折叠查看列表 */}
+      {outcomes.length > 0 && (
+        <div className="mt-3 border-t border-border/60 pt-2.5">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(v => !v)}
+            className="flex w-full items-center justify-between rounded-md px-1.5 py-1 text-left text-[11.5px] font-medium text-muted-foreground transition hover:bg-[#f2f3f6]/70 hover:text-foreground dark:hover:bg-[#0d0f15]"
+          >
+            <span>最近回流记录（KbChunk）· 共 {outcomes.length} 条</span>
+            {historyOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+          </button>
+
+          {historyOpen && (
+            <div className="mt-2 space-y-1.5">
+              {outcomes.map(item => {
+                const isExpanded = expandedChunkId === item.kbChunkId
+                const sourceSystem =
+                  typeof item.meta?.sourceSystem === 'string' && item.meta.sourceSystem
+                    ? item.meta.sourceSystem
+                    : null
+                const resA =
+                  typeof item.meta?.finalResolutionA === 'number'
+                    ? item.meta.finalResolutionA
+                    : null
+                const verdictKey =
+                  typeof item.meta?.verdict === 'string' ? item.meta.verdict : null
+                const verdictStyle =
+                  verdictKey === 'success'
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : verdictKey === 'partial'
+                      ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                      : verdictKey === 'blocked' || verdictKey === 'failed'
+                        ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                        : 'bg-[#f2f3f6] text-muted-foreground dark:bg-[#0d0f15]'
+                const shortDate = item.updatedAt ? item.updatedAt.slice(0, 10) : ''
+
+                return (
+                  <div
+                    key={item.kbChunkId}
+                    className="rounded-lg border border-border/65 bg-[#fafafb] dark:bg-[#0d0f15]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setExpandedChunkId(prev => (prev === item.kbChunkId ? null : item.kbChunkId))}
+                      className="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left transition hover:bg-[#f2f3f6]/60 dark:hover:bg-[#151821]"
+                    >
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        {item.targetId && (
+                          <span className="rounded bg-[#3b5bdb]/[0.08] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#3b5bdb] dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff]">
+                            {item.targetId}
+                          </span>
+                        )}
+                        {sourceSystem && (
+                          <span className="rounded bg-slate-500/10 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                            {sourceSystem}
+                          </span>
+                        )}
+                        <span className="truncate text-[11.5px] font-medium text-foreground">
+                          {item.title}
+                        </span>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {resA !== null && (
+                          <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-foreground/85 ring-1 ring-black/[0.06] dark:bg-[#151821] dark:ring-white/[0.08]">
+                            {resA} Å
+                          </span>
+                        )}
+                        {verdictKey && (
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${verdictStyle}`}>
+                            {VERDICT_LABELS[verdictKey as (typeof OUTCOME_VERDICTS)[number]] ?? verdictKey}
+                          </span>
+                        )}
+                        {shortDate && (
+                          <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                            {shortDate}
+                          </span>
+                        )}
+                        {isExpanded ? <ChevronUp className="size-3 text-muted-foreground" /> : <ChevronDown className="size-3 text-muted-foreground" />}
+                      </div>
+                    </button>
+
+                    {isExpanded && item.markdown && (
+                      <div className="border-t border-border/55 bg-white px-3 py-2.5 dark:bg-[#151821]">
+                        <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-foreground/85">
+                          {item.markdown}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
       )}
     </section>
   )
