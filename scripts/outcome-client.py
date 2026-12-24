@@ -4,6 +4,7 @@ Target-Eval-Web 下游电镜工具链标准联调客户端（零第三方依赖�
 
 支持对接：
   - GET  /api/projects/<projectId>/outcome-contract   拉取脱敏构建体序列与本中心实测先验 JSON
+  - GET  /api/projects/<projectId>/structagent-pack   拉取 StructAgent SPA 先验任务包（v1）
   - POST /api/integrations/outcomes/ingest            按 TargetOutcome v1.0 契约幂等回推实测结果
 
 环境变量：
@@ -91,6 +92,30 @@ def cmd_pull(args: argparse.Namespace) -> int:
         constructs = len(body.get("constructs", []))
         targets = len(body.get("project", {}).get("targetIds", []))
         print(f"[OK] 已拉取先验契约到 {args.out}（targets={targets}, constructs={constructs}）")
+    else:
+        print(rendered)
+    return 0
+
+
+def cmd_pull_prior(args: argparse.Namespace) -> int:
+    if not args.base_url:
+        print("[FAIL] 请通过 --base-url 或环境变量 TARGET_EVAL_BASE_URL 指定服务地址", file=sys.stderr)
+        return 2
+    encoded_id = urllib.parse.quote(args.project_id, safe="")
+    url = _build_url(args.base_url, f"/api/projects/{encoded_id}/structagent-pack")
+    status, body = _request_json("GET", url, timeout=args.timeout)
+
+    if status != 200 or not body.get("ok"):
+        print(f"[FAIL] GET {url} -> HTTP {status}: {body.get('error', body)}", file=sys.stderr)
+        return 1
+
+    rendered = json.dumps(body, ensure_ascii=False, indent=2)
+    if args.out:
+        Path(args.out).write_text(rendered + "\n", encoding="utf-8")
+        fam = body.get("project", {}).get("family", "unknown")
+        constructs = len(body.get("activeConstructs", []))
+        guard = body.get("spaPriors", {}).get("membraneMicelleGuard", False)
+        print(f"[OK] 已拉取 StructAgent 先验包到 {args.out}（family={fam}, membraneGuard={guard}, activeConstructs={constructs}）")
     else:
         print(rendered)
     return 0
@@ -196,6 +221,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_pull.add_argument("--project-id", required=True, help="Target-Eval-Web 项目 ID")
     p_pull.add_argument("--out", help="输出 JSON 文件路径（省略则打印到 stdout）")
     p_pull.set_defaults(func=cmd_pull)
+
+    p_prior = sub.add_parser("pull-prior", help="拉取 StructAgent SPA 先验任务包（structagent-prior-pack.v1）")
+    p_prior.add_argument("--project-id", required=True, help="Target-Eval-Web 项目 ID")
+    p_prior.add_argument("--out", help="输出 JSON 文件路径（省略则打印到 stdout）")
+    p_prior.set_defaults(func=cmd_pull_prior)
 
     p_push = sub.add_parser("push", help="按 TargetOutcome v1.0 幂等回推实测结果")
     p_push.add_argument("--file", help="直接从 JSON 文件读取完整请求体")
