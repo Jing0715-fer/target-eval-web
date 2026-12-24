@@ -31,6 +31,7 @@ import {
   type RiskInputProject,
 } from '@/lib/projects/risk'
 import { AuditLogDrawer } from './audit-log-drawer'
+import { BeamtimeQueuePanel } from './beamtime-queue-panel'
 import { CalibrationDriftPanel } from './calibration-drift-panel'
 import { CapacityGanttPanel } from './capacity-gantt-panel'
 import { CenterPlaybookMatrix } from './center-playbook-matrix'
@@ -356,6 +357,9 @@ export function AnalyticsView({
         <div className="space-y-4">
           {/* Phase 19：电镜机时止损与资源投入顾问 */}
           <MicroscopeRoiPanel onSelectProject={onSelectProject} businessType={businessScope} />
+
+          {/* Phase 22D：周级电镜机时档期队列与止损转派联动 */}
+          <BeamtimeQueuePanel projects={scopedProjects} onSelectProject={onSelectProject} />
         </div>
       )}
 
