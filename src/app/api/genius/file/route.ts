@@ -15,7 +15,7 @@ import mammoth from 'mammoth'
 import * as XLSX from 'xlsx'
 import { normalizeGeniusBaseUrl } from '@/lib/genius/client'
 import { readGeniusCreds } from '@/lib/genius/creds'
-import { convertPptxToPdf, pruneCacheDir, sanitizeGeniusImagePath } from '@/lib/genius/file-utils'
+import { convertPptxToPdf, getCachedPptxPdfFile, pruneCacheDir, sanitizeGeniusImagePath } from '@/lib/genius/file-utils'
 import { downsampleMrcForPreview } from '@/lib/projects/mrc-downsample'
 import { parsePptxPositionedDeck } from '@/lib/projects/pptx-layout'
 import { extractZipEntryFromFile, listZipEntriesFromFile } from '@/lib/projects/zip-fast'
@@ -34,7 +34,14 @@ const PREVIEWABLE_EXTS = new Set([
 const MRC_EXTS = new Set(['mrc', 'map', 'ccp4'])
 const MAX_PREVIEW_CACHE_BYTES = 350 * 1024 * 1024 // 单文件 350 MB 预览上限
 const MAX_CACHE_DIR_BYTES = 2 * 1024 * 1024 * 1024 // 缓存目录 2 GB LRU 上限
-const inflightDownloads = new Map<string, Promise<{ filePath: string; size: number; contentType: string }>>()
+const MRC_PREVIEW_CACHE_DIR = path.join(process.cwd(), 'db', 'cache', 'mrc-preview')
+
+const globalForFileRoute = globalThis as unknown as {
+  __geniusFileInflight?: Map<string, Promise<{ filePath: string; size: number; contentType: string }>>
+  __geniusZipListCache?: Map<string, { totalFiles: number; entries: Awaited<ReturnType<typeof listZipEntriesFromFile>>['entries'] }>
+}
+const inflightDownloads = (globalForFileRoute.__geniusFileInflight ??= new Map())
+const zipListCache = (globalForFileRoute.__geniusZipListCache ??= new Map())
 
 function guessContentType(filePath: string, upstreamCt = ''): string {
   const ct = upstreamCt.split(';')[0]?.trim().toLowerCase() || ''
@@ -144,12 +151,13 @@ async function handleRenderedBuffer(
   mode: string,
   upstreamCt = '',
   fullMrc = false,
+  cacheKeyHint?: string,
 ): Promise<Response> {
   if (mode === 'pptx_pdf') {
     if (ext !== 'pptx') {
       return NextResponse.json({ ok: false, error: '仅支持 .pptx 转 PDF 预览' }, { status: 415 })
     }
-    const pdfBuf = await convertPptxToPdf(buf)
+    const pdfBuf = await convertPptxToPdf(buf, cacheKeyHint)
     if (!pdfBuf) {
       return NextResponse.json(
         { ok: false, fallbackSlides: true, error: '未检测到 LibreOffice，自动切换为精准 16:9 幻灯片画布视图' },
@@ -162,7 +170,7 @@ async function handleRenderedBuffer(
         'Content-Type': 'application/pdf',
         'Content-Length': String(pdfBuf.length),
         'Content-Disposition': `inline; filename*=UTF-8''${pdfName}`,
-        'Cache-Control': 'private, max-age=300',
+        'Cache-Control': 'private, max-age=1800',
       },
     })
   }
@@ -290,9 +298,20 @@ export async function GET(req: Request) {
     }
 
     const cachedFile = await fetchGeniusFileToDiskCache(creds, cleanPath)
+    const pathSha = createHash('sha256').update(cleanPath).digest('hex').slice(0, 20)
+    const pathSizeKey = `p_${pathSha}_${cachedFile.size}`
 
     if (mode === 'zip') {
-      const { totalFiles, entries } = await listZipEntriesFromFile(cachedFile.filePath, 600)
+      let zipInfo = zipListCache.get(pathSizeKey)
+      if (!zipInfo) {
+        zipInfo = await listZipEntriesFromFile(cachedFile.filePath, 600)
+        if (zipListCache.size >= 60) {
+          const oldest = zipListCache.keys().next().value
+          if (oldest) zipListCache.delete(oldest)
+        }
+        zipListCache.set(pathSizeKey, zipInfo)
+      }
+      const { totalFiles, entries } = zipInfo
       return NextResponse.json({
         ok: true,
         kind: 'zip',
@@ -323,6 +342,57 @@ export async function GET(req: Request) {
 
     const ext = (fileName.split('.').pop() || cleanPath.split('.').pop() || '').toLowerCase()
 
+    // 零内存快速路径 1：PPTX→PDF 已在磁盘缓存时直接流式输出，避免将 10-50 MB PPTX 整包读入堆内存
+    if (mode === 'pptx_pdf' && ext === 'pptx') {
+      const hitPdf = await getCachedPptxPdfFile(pathSizeKey)
+      if (hitPdf) {
+        const pdfName = encodeURIComponent(fileName.replace(/\.pptx$/i, '.pdf'))
+        const webStream = Readable.toWeb(
+          createReadStream(/* turbopackIgnore: true */ hitPdf.filePath),
+        ) as unknown as ReadableStream
+        return new Response(webStream, {
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Length': String(hitPdf.size),
+            'Content-Disposition': `inline; filename*=UTF-8''${pdfName}`,
+            'Cache-Control': 'private, max-age=1800',
+          },
+        })
+      }
+    }
+
+    // 零内存快速路径 2：MRC 128³ 降采样结果已在磁盘缓存时直接流式输出，避免再次把 100-350 MB 原图读入内存
+    if (mode === 'inline' && MRC_EXTS.has(ext) && !fullMrc) {
+      const mrcFastPath = path.join(MRC_PREVIEW_CACHE_DIR, `${pathSizeKey}_128.mrc`)
+      const mrcMetaPath = path.join(MRC_PREVIEW_CACHE_DIR, `${pathSizeKey}_128.json`)
+      const [mrcStat, metaRaw] = await Promise.all([
+        fs.stat(/* turbopackIgnore: true */ mrcFastPath).catch(() => null),
+        fs.readFile(/* turbopackIgnore: true */ mrcMetaPath, 'utf-8').catch(() => null),
+      ])
+      if (mrcStat && mrcStat.size >= 1024 && metaRaw) {
+        try {
+          const meta = JSON.parse(metaRaw) as { downsampled?: boolean; dimsLabel?: string; origBytes?: number; newBytes?: number }
+          const encodedName = encodeURIComponent(fileName)
+          const respHeaders: Record<string, string> = {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(mrcStat.size),
+            'Content-Disposition': `inline; filename*=UTF-8''${encodedName}`,
+            'Cache-Control': 'private, max-age=1800',
+            'X-Mrc-Orig-Bytes': String(meta.origBytes ?? cachedFile.size),
+            'X-Mrc-New-Bytes': String(meta.newBytes ?? mrcStat.size),
+            'Access-Control-Expose-Headers': 'X-Mrc-Downsampled, X-Mrc-Orig-Bytes, X-Mrc-New-Bytes',
+          }
+          if (meta.downsampled && meta.dimsLabel) {
+            respHeaders['X-Mrc-Downsampled'] = meta.dimsLabel
+          }
+          const webStream = Readable.toWeb(
+            createReadStream(/* turbopackIgnore: true */ mrcFastPath),
+          ) as unknown as ReadableStream
+          return new Response(webStream, { headers: respHeaders })
+        } catch { /* fallback to compute */ }
+      }
+    }
+
     // 无需服务端二次转换的直出内联文件（图片/PDF/全量MRC等）：流式读盘返回，避免整包读入 Node 堆内存
     const needsTransform =
       mode === 'pptx_pdf' ||
@@ -337,7 +407,7 @@ export async function GET(req: Request) {
         'Content-Type': ct,
         'Content-Length': String(cachedFile.size),
         'Content-Disposition': `inline; filename*=UTF-8''${encodedName}`,
-        'Cache-Control': 'private, max-age=300',
+        'Cache-Control': 'private, max-age=1800',
         'X-Content-Type-Options': 'nosniff',
       }
       if (ct.includes('svg')) {
@@ -350,7 +420,42 @@ export async function GET(req: Request) {
     }
 
     const buf = await fs.readFile(/* turbopackIgnore: true */ cachedFile.filePath)
-    return handleRenderedBuffer(buf, fileName, ext, mode, cachedFile.contentType, fullMrc)
+    if (mode === 'inline' && MRC_EXTS.has(ext) && !fullMrc) {
+      const ds = await downsampleMrcForPreview(buf, 128)
+      if (ds.downsampled) {
+        const mrcFastPath = path.join(MRC_PREVIEW_CACHE_DIR, `${pathSizeKey}_128.mrc`)
+        const mrcMetaPath = path.join(MRC_PREVIEW_CACHE_DIR, `${pathSizeKey}_128.json`)
+        void fs.mkdir(MRC_PREVIEW_CACHE_DIR, { recursive: true })
+          .then(() => Promise.all([
+            fs.writeFile(/* turbopackIgnore: true */ mrcFastPath, ds.buffer),
+            fs.writeFile(
+              /* turbopackIgnore: true */ mrcMetaPath,
+              JSON.stringify({
+                downsampled: true,
+                dimsLabel: `${ds.origDims.join('x')}->${ds.newDims.join('x')}`,
+                origBytes: ds.origBytes,
+                newBytes: ds.newBytes,
+              }),
+            ),
+          ]))
+          .catch(() => undefined)
+      }
+      const encodedName = encodeURIComponent(fileName)
+      const respHeaders: Record<string, string> = {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(ds.buffer.length),
+        'Content-Disposition': `inline; filename*=UTF-8''${encodedName}`,
+        'Cache-Control': 'private, max-age=1800',
+        'X-Mrc-Orig-Bytes': String(ds.origBytes),
+        'X-Mrc-New-Bytes': String(ds.newBytes),
+        'Access-Control-Expose-Headers': 'X-Mrc-Downsampled, X-Mrc-Orig-Bytes, X-Mrc-New-Bytes',
+      }
+      if (ds.downsampled) {
+        respHeaders['X-Mrc-Downsampled'] = `${ds.origDims.join('x')}->${ds.newDims.join('x')}`
+      }
+      return new Response(new Uint8Array(ds.buffer), { headers: respHeaders })
+    }
+    return handleRenderedBuffer(buf, fileName, ext, mode, cachedFile.contentType, fullMrc, pathSizeKey)
   } catch (e) {
     return NextResponse.json(
       { ok: false, error: e instanceof Error ? e.message : '文件预览代理失败' },

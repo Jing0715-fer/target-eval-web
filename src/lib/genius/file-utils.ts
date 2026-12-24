@@ -61,19 +61,30 @@ export async function pruneCacheDir(cacheDir: string, maxBytes: number): Promise
   }
 }
 
-/** 将 .pptx 高保真转为 PDF（仅在服务器安装 LibreOffice 时生效，否则毫秒级回退精准坐标画布） */
-export async function convertPptxToPdf(buffer: Buffer): Promise<Buffer | null> {
-  const sha = createHash('sha256').update(buffer).digest('hex').slice(0, 20)
-  const cacheDir = path.join(process.cwd(), 'db', 'cache', 'pptx-pdf')
-  const cachedPdf = path.join(cacheDir, `${sha}.pdf`)
+const globalForFileUtils = globalThis as unknown as {
+  __loSofficeBin?: string | null
+  __loSofficeChecked?: boolean
+  __pptxPdfInflight?: Map<string, Promise<Buffer | null>>
+}
 
-  try {
-    const existing = await fs.readFile(cachedPdf)
-    if (existing.length > 100) return existing
-  } catch {
-    /* cache miss */
+const PPTX_PDF_CACHE_DIR = path.join(process.cwd(), 'db', 'cache', 'pptx-pdf')
+
+/** 按外部稳定键（如远端路径哈希 + 字节数）查找已缓存的 PPTX→PDF 文件路径，避免将大 PPTX 读入内存 */
+export async function getCachedPptxPdfFile(cacheKey: string): Promise<{ filePath: string; size: number } | null> {
+  const safeKey = cacheKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)
+  if (!safeKey) return null
+  const filePath = path.join(PPTX_PDF_CACHE_DIR, `${safeKey}.pdf`)
+  const st = await fs.stat(filePath).catch(() => null)
+  if (st && st.isFile() && st.size > 100) {
+    return { filePath, size: st.size }
   }
+  return null
+}
 
+async function resolveLibreOfficeBin(): Promise<string | null> {
+  if (globalForFileUtils.__loSofficeChecked) {
+    return globalForFileUtils.__loSofficeBin ?? null
+  }
   const sofficeCandidates = [
     ...(process.env.LIBREOFFICE_PATH ? [process.env.LIBREOFFICE_PATH] : []),
     ...(process.platform === 'win32'
@@ -106,36 +117,68 @@ export async function convertPptxToPdf(buffer: Buffer): Promise<Buffer | null> {
       }
     }
   }
-  if (!availableBin) return null
+  globalForFileUtils.__loSofficeBin = availableBin
+  globalForFileUtils.__loSofficeChecked = true
+  return availableBin
+}
 
-  const tmpDir = path.join(os.tmpdir(), `te_pptx_${randomUUID()}`)
-  const inPptx = path.join(tmpDir, 'input.pptx')
-  const outPdf = path.join(tmpDir, 'input.pdf')
-  await fs.mkdir(tmpDir, { recursive: true })
-  await fs.writeFile(inPptx, buffer)
+/** 将 .pptx 高保真转为 PDF（仅在服务器安装 LibreOffice 时生效，带进程级路径缓存与并发转换去重） */
+export async function convertPptxToPdf(buffer: Buffer, cacheKeyHint?: string): Promise<Buffer | null> {
+  const safeKey = cacheKeyHint
+    ? cacheKeyHint.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)
+    : createHash('sha256').update(buffer).digest('hex').slice(0, 20)
+  const cachedPdf = path.join(PPTX_PDF_CACHE_DIR, `${safeKey}.pdf`)
 
   try {
-    const profileDir = path.join(tmpDir, 'lo_profile')
-    const profileUrl = `file:///${profileDir.replace(/\\/g, '/')}`
-    await execFileAsync(
-      availableBin,
-      [`-env:UserInstallation=${profileUrl}`, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', tmpDir, inPptx],
-      {
-        timeout: 60_000,
-        windowsHide: true,
-      },
-    )
-    const pdfBuf = await fs.readFile(outPdf).catch(() => null)
-    if (pdfBuf && pdfBuf.length > 100) {
-      await fs.mkdir(cacheDir, { recursive: true })
-      await fs.writeFile(cachedPdf, pdfBuf).catch(() => undefined)
-      void pruneCacheDir(cacheDir, 500 * 1024 * 1024)
-      return pdfBuf
-    }
-    return null
+    const existing = await fs.readFile(cachedPdf)
+    if (existing.length > 100) return existing
   } catch {
-    return null
-  } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)
+    /* cache miss */
   }
+
+  globalForFileUtils.__pptxPdfInflight ??= new Map()
+  const inflight = globalForFileUtils.__pptxPdfInflight
+  const pending = inflight.get(safeKey)
+  if (pending) return pending
+
+  const job = (async (): Promise<Buffer | null> => {
+    const availableBin = await resolveLibreOfficeBin()
+    if (!availableBin) return null
+
+    const tmpDir = path.join(os.tmpdir(), `te_pptx_${randomUUID()}`)
+    const inPptx = path.join(tmpDir, 'input.pptx')
+    const outPdf = path.join(tmpDir, 'input.pdf')
+    await fs.mkdir(tmpDir, { recursive: true })
+    await fs.writeFile(inPptx, buffer)
+
+    try {
+      const profileDir = path.join(tmpDir, 'lo_profile')
+      const profileUrl = `file:///${profileDir.replace(/\\/g, '/')}`
+      await execFileAsync(
+        availableBin,
+        [`-env:UserInstallation=${profileUrl}`, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', tmpDir, inPptx],
+        {
+          timeout: 60_000,
+          windowsHide: true,
+        },
+      )
+      const pdfBuf = await fs.readFile(outPdf).catch(() => null)
+      if (pdfBuf && pdfBuf.length > 100) {
+        await fs.mkdir(PPTX_PDF_CACHE_DIR, { recursive: true })
+        await fs.writeFile(cachedPdf, pdfBuf).catch(() => undefined)
+        void pruneCacheDir(PPTX_PDF_CACHE_DIR, 500 * 1024 * 1024)
+        return pdfBuf
+      }
+      return null
+    } catch {
+      return null
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  })().finally(() => {
+    inflight.delete(safeKey)
+  })
+
+  inflight.set(safeKey, job)
+  return job
 }
