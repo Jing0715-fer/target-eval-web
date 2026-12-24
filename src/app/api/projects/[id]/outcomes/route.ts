@@ -181,7 +181,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       updatedTargets.push(t.id)
     }
 
-    const priors = await loadTargetPriors(targetPool)
+    const [priors, updatedProject] = await Promise.all([
+      loadTargetPriors(targetPool),
+      getProjectDetail(detail.id),
+    ])
     return NextResponse.json({
       ok: true,
       schemaVersion: TARGET_OUTCOME_SCHEMA_VERSION,
@@ -191,6 +194,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       kbChunkId,
       updatedTargets,
       priors,
+      project: updatedProject,
     })
   } catch (e) {
     return NextResponse.json(

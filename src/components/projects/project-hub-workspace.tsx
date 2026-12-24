@@ -55,6 +55,7 @@ import { ProjectDetailHeader } from '@/components/projects/project-detail-header
 import { SmartActionRibbon } from '@/components/projects/smart-action-ribbon'
 import { ConstructsTab } from '@/components/projects/constructs-tab'
 import { MilestonesTab } from '@/components/projects/milestones-tab'
+import { WetlabOutcomePanel } from '@/components/projects/wetlab-outcome-panel'
 import { DeliverablesTab } from '@/components/projects/deliverables-tab'
 import { TimelineTab } from '@/components/projects/timeline-tab'
 import type {
@@ -1270,12 +1271,18 @@ export function ProjectHubWorkspace() {
                   )}
 
                   {detailTab === 'milestones' && (
-                    <MilestonesTab
-                      detail={detail}
-                      showGeniusMilestones={showGeniusMilestones}
-                      onToggleShowGeniusMilestones={() => setShowGeniusMilestones(v => !v)}
-                      onDetailUpdated={handleDetailUpdated}
-                    />
+                    <>
+                      <WetlabOutcomePanel
+                        detail={detail}
+                        onDetailUpdated={handleDetailUpdated}
+                      />
+                      <MilestonesTab
+                        detail={detail}
+                        showGeniusMilestones={showGeniusMilestones}
+                        onToggleShowGeniusMilestones={() => setShowGeniusMilestones(v => !v)}
+                        onDetailUpdated={handleDetailUpdated}
+                      />
+                    </>
                   )}
 
                   {detailTab === 'deliverables' && (
