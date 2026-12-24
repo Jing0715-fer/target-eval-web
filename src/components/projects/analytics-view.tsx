@@ -10,21 +10,31 @@ import {
   Download,
   FileText,
   FlaskConical,
+  Gauge,
+  Grid3X3,
+  History,
   Layers,
   ShieldAlert,
 } from 'lucide-react'
-import { PROJECT_STAGES, STAGE_MAP } from '@/lib/projects/constants'
+import {
+  PROJECT_STAGES,
+  STAGE_MAP,
+  classifyProjectBusinessType,
+  type ProjectBusinessScope,
+} from '@/lib/projects/constants'
 import {
   computeProjectRisks,
   type ProjectRiskItem,
   type ProjectRiskKind,
   type RiskInputProject,
 } from '@/lib/projects/risk'
+import { AuditLogDrawer } from './audit-log-drawer'
 import { CalibrationDriftPanel } from './calibration-drift-panel'
 import { CapacityGanttPanel } from './capacity-gantt-panel'
 import { CenterPlaybookMatrix } from './center-playbook-matrix'
 import { CenterReportModal } from './center-report-modal'
 import { LimsRiskAlertBar } from './lims-risk-alert-bar'
+import { MicroscopeRoiPanel } from './microscope-roi-panel'
 import { cn } from '@/lib/utils'
 
 export interface AnalyticsProjectItem extends RiskInputProject {
@@ -74,8 +84,31 @@ export function AnalyticsView({
   onSelectProject?: (id: string) => void
   onFilterStage?: (stage: string) => void
 }) {
+  const [activeTab, setActiveTab] = useState<'overview' | 'playbook' | 'beamtime'>('overview')
+  const [businessScope, setBusinessScope] = useState<ProjectBusinessScope>('all')
   const [riskFilter, setRiskFilter] = useState<'all' | ProjectRiskKind>('all')
   const [centerReportOpen, setCenterReportOpen] = useState(false)
+  const [auditOpen, setAuditOpen] = useState(false)
+
+  const scopeCounts = useMemo(() => {
+    let commercial = 0
+    let selfDev = 0
+    for (const p of projects) {
+      if (classifyProjectBusinessType({ geniusMeta: p.geniusMeta, clientOrg: p.clientOrg }) === 'self_developed') {
+        selfDev++
+      } else {
+        commercial++
+      }
+    }
+    return { all: projects.length, commercial, selfDev }
+  }, [projects])
+
+  const scopedProjects = useMemo(() => {
+    if (businessScope === 'all') return projects
+    return projects.filter(
+      p => classifyProjectBusinessType({ geniusMeta: p.geniusMeta, clientOrg: p.clientOrg }) === businessScope,
+    )
+  }, [projects, businessScope])
 
   const stats = useMemo(() => {
     const now = Date.now()
@@ -94,7 +127,7 @@ export function AnalyticsView({
     const byMethod = new Map<string, { total: number; active: number; delivered: number; days: number[] }>()
     const riskProjects: Array<{ project: AnalyticsProjectItem; risks: ProjectRiskItem[]; score: number }> = []
 
-    for (const p of projects) {
+    for (const p of scopedProjects) {
       byStage.set(p.stage, (byStage.get(p.stage) ?? 0) + 1)
 
       let cycleDay: number | null = null
@@ -162,11 +195,11 @@ export function AnalyticsView({
       .sort((a, b) => b.total - a.total)
 
     return {
-      total: projects.length,
+      total: scopedProjects.length,
       activeCount,
       deliveredCount,
       highRiskCount,
-      geniusBoundPct: projects.length ? Math.round((geniusBoundCount / projects.length) * 100) : 0,
+      geniusBoundPct: scopedProjects.length ? Math.round((geniusBoundCount / scopedProjects.length) * 100) : 0,
       selfDevCount,
       commercialCount,
       avgDeliveryDays,
@@ -177,7 +210,7 @@ export function AnalyticsView({
       topOwners: [...byOwner.entries()].sort((a, b) => b[1].total - a[1].total).slice(0, 8),
       topClients: [...byClient.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8),
     }
-  }, [projects, staleDaysThreshold])
+  }, [scopedProjects, staleDaysThreshold])
 
   const filteredWatchlist = useMemo(() => {
     const list = riskFilter === 'all'
@@ -206,6 +239,14 @@ export function AnalyticsView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setAuditOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.09] bg-white px-2.5 text-[12px] font-medium text-[#374151] transition hover:bg-[#f4f5f8] dark:border-white/[0.1] dark:bg-white/[0.04] dark:text-[#d1d5db] dark:hover:bg-white/[0.08]"
+          >
+            <History className="size-3.5" />
+            审计日志
+          </button>
+          <button
+            type="button"
             onClick={() => setCenterReportOpen(true)}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3b5bdb]/30 bg-[#3b5bdb]/[0.07] px-3 text-[12px] font-medium text-[#3b5bdb] transition hover:bg-[#3b5bdb]/[0.13] dark:border-[#5c7cfa]/35 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:hover:bg-[#5c7cfa]/25"
           >
@@ -223,12 +264,87 @@ export function AnalyticsView({
         </div>
       </div>
 
-      {/* Phase 9C：Genius LIMS 巡检状态条与未读增量风险横幅 */}
-      <LimsRiskAlertBar
-        projects={projects}
-        staleDaysThreshold={staleDaysThreshold}
-        onSelectProject={onSelectProject}
-      />
+      {/* Phase 20A：三标签导航 + 商业合作 / 内部自研双视角切换 */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="inline-flex items-center gap-1 rounded-lg bg-[#f3f4f7] p-1 dark:bg-white/[0.05]">
+          {(
+            [
+              { key: 'overview', label: '运营总览', icon: BarChart3 },
+              { key: 'playbook', label: '胜率与校准', icon: Grid3X3 },
+              { key: 'beamtime', label: '机时与止损', icon: Gauge },
+            ] as const
+          ).map(tab => {
+            const Icon = tab.icon
+            const isActive = activeTab === tab.key
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[11.5px] font-medium transition',
+                  isActive
+                    ? 'bg-white text-[#111318] shadow-[0_1px_2px_rgba(16,24,40,0.08)] dark:bg-[#1e2230] dark:text-[#f8f9fb]'
+                    : 'text-[#646b7a] hover:text-[#111318] dark:text-[#98a0b0] dark:hover:text-[#e5e7eb]',
+                )}
+              >
+                <Icon className="size-3.5" />
+                {tab.label}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="inline-flex items-center gap-1 rounded-lg border border-black/[0.07] bg-white p-0.5 text-[11px] dark:border-white/[0.08] dark:bg-white/[0.03]">
+          {(
+            [
+              { key: 'all', label: `全部 (${scopeCounts.all})` },
+              { key: 'commercial', label: `商业合作 (${scopeCounts.commercial})` },
+              { key: 'self_developed', label: `内部自研 (${scopeCounts.selfDev})` },
+            ] as Array<{ key: ProjectBusinessScope; label: string }>
+          ).map(opt => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => setBusinessScope(opt.key)}
+              className={cn(
+                'rounded-md px-2.5 py-1 font-medium transition',
+                businessScope === opt.key
+                  ? 'bg-[#18181b] text-white dark:bg-[#4c6ef5]'
+                  : 'text-[#646b7a] hover:bg-black/[0.04] dark:text-[#98a0b0] dark:hover:bg-white/[0.06]',
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {activeTab === 'playbook' && (
+        <div className="space-y-4">
+          {/* Phase 15B：蛋白家族 × 表达宿主 × 去垢剂实测胜率热力图 */}
+          <CenterPlaybookMatrix onSelectProject={onSelectProject} businessType={businessScope} />
+
+          {/* Phase 17：评估预测 vs 实测误差校准仪 */}
+          <CalibrationDriftPanel onSelectProject={onSelectProject} businessType={businessScope} />
+        </div>
+      )}
+
+      {activeTab === 'beamtime' && (
+        <div className="space-y-4">
+          {/* Phase 19：电镜机时止损与资源投入顾问 */}
+          <MicroscopeRoiPanel onSelectProject={onSelectProject} businessType={businessScope} />
+        </div>
+      )}
+
+      {activeTab === 'overview' && (
+        <div className="space-y-4">
+          {/* Phase 9C：Genius LIMS 巡检状态条与未读增量风险横幅 */}
+          <LimsRiskAlertBar
+            projects={scopedProjects}
+            staleDaysThreshold={staleDaysThreshold}
+            onSelectProject={onSelectProject}
+          />
 
       {/* KPI 4格精密分段摘要条（Linear × Benchling） */}
       <div className="te-card grid grid-cols-2 divide-y divide-black/[0.055] overflow-hidden sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:divide-white/[0.06]">
@@ -299,16 +415,10 @@ export function AnalyticsView({
 
       {/* Phase 9A：产能排期甘特图 & 周度资源负荷热力带 */}
       <CapacityGanttPanel
-        projects={projects}
+        projects={scopedProjects}
         staleDaysThreshold={staleDaysThreshold}
         onSelectProject={onSelectProject}
       />
-
-      {/* Phase 15B：蛋白家族 × 表达宿主 × 去垢剂实测胜率热力图 */}
-      <CenterPlaybookMatrix onSelectProject={onSelectProject} />
-
-      {/* Phase 17：评估预测 vs 实测误差校准仪 */}
-      <CalibrationDriftPanel onSelectProject={onSelectProject} />
 
       {/* 风险拆解 & 技术路线分析 */}
       <div className="grid gap-3.5 lg:grid-cols-2">
@@ -589,10 +699,17 @@ export function AnalyticsView({
           </div>
         </div>
       </div>
+        </div>
+      )}
 
       <CenterReportModal
         open={centerReportOpen}
         onClose={() => setCenterReportOpen(false)}
+      />
+      <AuditLogDrawer
+        open={auditOpen}
+        onClose={() => setAuditOpen(false)}
+        onSelectProject={onSelectProject}
       />
     </div>
   )

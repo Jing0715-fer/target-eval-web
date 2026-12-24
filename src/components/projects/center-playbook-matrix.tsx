@@ -19,6 +19,7 @@ import {
   type MatrixViewMode,
   type ProteinFamilyKey,
 } from '@/lib/projects/center-playbook-matrix'
+import type { ProjectBusinessScope } from '@/lib/projects/constants'
 import { cn } from '@/lib/utils'
 
 const MODE_OPTIONS: Array<{ key: MatrixViewMode; label: string; hint: string }> = [
@@ -72,8 +73,10 @@ function cellToneClass(cell: MatrixCellStats, selected: boolean): string {
 
 export function CenterPlaybookMatrix({
   onSelectProject,
+  businessType = 'all',
 }: {
   onSelectProject?: (id: string) => void
+  businessType?: ProjectBusinessScope
 }) {
   const [mode, setMode] = useState<MatrixViewMode>('family_host')
   const [familyFilter, setFamilyFilter] = useState<ProteinFamilyKey | 'all'>('all')
@@ -90,6 +93,9 @@ export function CenterPlaybookMatrix({
       if (mode === 'host_detergent' && familyFilter !== 'all') {
         qs.set('family', familyFilter)
       }
+      if (businessType !== 'all') {
+        qs.set('businessType', businessType)
+      }
       const res = await fetch(`/api/projects/playbook-matrix?${qs.toString()}`)
       const json = await res.json()
       if (!res.ok || !json?.ok) {
@@ -103,7 +109,7 @@ export function CenterPlaybookMatrix({
     } finally {
       setLoading(false)
     }
-  }, [mode, familyFilter])
+  }, [mode, familyFilter, businessType])
 
   useEffect(() => {
     void loadMatrix()

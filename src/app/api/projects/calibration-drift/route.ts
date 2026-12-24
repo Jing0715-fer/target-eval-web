@@ -8,7 +8,11 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
 import { safeJson } from '@/lib/kb/chunk-utils'
-import type { MilestoneParams } from '@/lib/projects/constants'
+import {
+  classifyProjectBusinessType,
+  parseBusinessScope,
+  type MilestoneParams,
+} from '@/lib/projects/constants'
 import { classifyProteinFamily } from '@/lib/projects/center-playbook-matrix'
 import {
   computeCalibrationDrift,
@@ -59,11 +63,12 @@ function pickPredictedScore(
   return null
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     await ensureKbSchema()
+    const businessScope = parseBusinessScope(new URL(req.url).searchParams.get('businessType'))
 
-    // 仅查询脱敏统计字段，不读取 clientOrg / clientContact / sharePasscode
+    // clientOrg / geniusMetaJson 仅在服务端内存用于商业/自研筛选，绝不输出到响应
     const [projects, targets, outcomeChunks] = await Promise.all([
       db.project.findMany({
         select: {
@@ -73,6 +78,8 @@ export async function GET() {
           name: true,
           stage: true,
           methodGoal: true,
+          clientOrg: true,
+          geniusMetaJson: true,
           jobIdsJson: true,
           targetIdsJson: true,
           milestones: {
@@ -131,6 +138,7 @@ export async function GET() {
     const outcomesByProject = new Map<string, Array<{ verdict: string | null; resA: number | null; content: string }>>()
     for (const c of outcomeChunks) {
       const meta = safeJson<Record<string, unknown>>(c.metadataJson, {})
+      if (meta.revoked === true) continue
       const list = outcomesByProject.get(c.entityId) ?? []
       list.push({
         verdict: typeof meta.verdict === 'string' ? meta.verdict : null,
@@ -143,6 +151,13 @@ export async function GET() {
     const pairs: CalibrationPairInput[] = []
 
     for (const p of projects) {
+      if (businessScope !== 'all') {
+        const bType = classifyProjectBusinessType({
+          geniusMetaJson: p.geniusMetaJson,
+          clientOrg: p.clientOrg,
+        })
+        if (bType !== businessScope) continue
+      }
       const jobIds = safeJson<string[]>(p.jobIdsJson, [])
       let picked: { score: number; source: 'cryoem' | 'xray' | 'overall'; evaluatedAt: string } | null = null
       for (const jid of jobIds) {

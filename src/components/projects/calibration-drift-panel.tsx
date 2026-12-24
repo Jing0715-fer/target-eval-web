@@ -15,6 +15,7 @@ import {
   calibrationDriftToCsv,
   type CalibrationDriftReport,
 } from '@/lib/projects/calibration-drift'
+import type { ProjectBusinessScope } from '@/lib/projects/constants'
 import { cn } from '@/lib/utils'
 
 const FAILURE_LABELS: Record<string, string> = {
@@ -30,8 +31,10 @@ const FAILURE_LABELS: Record<string, string> = {
 
 export function CalibrationDriftPanel({
   onSelectProject,
+  businessType = 'all',
 }: {
   onSelectProject?: (id: string) => void
+  businessType?: ProjectBusinessScope
 }) {
   const [data, setData] = useState<CalibrationDriftReport | null>(null)
   const [loading, setLoading] = useState(true)
@@ -41,7 +44,8 @@ export function CalibrationDriftPanel({
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/projects/calibration-drift')
+      const qs = businessType !== 'all' ? `?businessType=${encodeURIComponent(businessType)}` : ''
+      const res = await fetch(`/api/projects/calibration-drift${qs}`)
       const json = await res.json()
       if (!res.ok || !json?.ok) {
         setError(json?.error || '加载评估误差校准报告失败')
@@ -53,7 +57,7 @@ export function CalibrationDriftPanel({
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [businessType])
 
   useEffect(() => {
     void loadReport()

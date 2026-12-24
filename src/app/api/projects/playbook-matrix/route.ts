@@ -8,7 +8,11 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
 import { safeJson } from '@/lib/kb/chunk-utils'
-import type { MilestoneParams } from '@/lib/projects/constants'
+import {
+  classifyProjectBusinessType,
+  parseBusinessScope,
+  type MilestoneParams,
+} from '@/lib/projects/constants'
 import {
   PROTEIN_FAMILY_DEFS,
   buildCenterPlaybookMatrix,
@@ -72,8 +76,9 @@ export async function GET(req: Request) {
     const rawMin = Number(url.searchParams.get('minSamples') ?? '1')
     const minSamples = Number.isFinite(rawMin) && rawMin >= 1 ? Math.floor(rawMin) : 1
     const methodFilter = (url.searchParams.get('methodGoal') ?? '').trim().toLowerCase()
+    const businessScope = parseBusinessScope(url.searchParams.get('businessType'))
 
-    // 仅查询脱敏统计所需字段，不读取 clientOrg / clientContact / sharePasscode
+    // clientOrg / geniusMetaJson 仅在服务端内存用于商业/自研筛选，绝不输出到响应
     const [projects, targets, outcomeChunks] = await Promise.all([
       db.project.findMany({
         select: {
@@ -82,6 +87,8 @@ export async function GET(req: Request) {
           geniusCode: true,
           name: true,
           methodGoal: true,
+          clientOrg: true,
+          geniusMetaJson: true,
           targetIdsJson: true,
           milestones: {
             select: {
@@ -140,6 +147,13 @@ export async function GET(req: Request) {
     const projectsWithMilestoneSample = new Set<string>()
 
     for (const p of projects) {
+      if (businessScope !== 'all') {
+        const bType = classifyProjectBusinessType({
+          geniusMetaJson: p.geniusMetaJson,
+          clientOrg: p.clientOrg,
+        })
+        if (bType !== businessScope) continue
+      }
       if (methodFilter && !(p.methodGoal ?? '').toLowerCase().includes(methodFilter)) {
         continue
       }
@@ -192,10 +206,18 @@ export async function GET(req: Request) {
     for (const chunk of outcomeChunks) {
       const p = projectMap.get(chunk.entityId)
       if (!p) continue
+      if (businessScope !== 'all') {
+        const bType = classifyProjectBusinessType({
+          geniusMetaJson: p.geniusMetaJson,
+          clientOrg: p.clientOrg,
+        })
+        if (bType !== businessScope) continue
+      }
       if (methodFilter && !(p.methodGoal ?? '').toLowerCase().includes(methodFilter)) {
         continue
       }
       const meta = safeJson<Record<string, unknown>>(chunk.metadataJson, {})
+      if (meta.revoked === true) continue
       const verdict = outcomeVerdictToSample(meta.verdict)
       if (!verdict) continue
 
