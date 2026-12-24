@@ -54,8 +54,9 @@ describe('L2 wetlab note parser', () => {
       note,
       { targetIds: ['P04637'] },
       {
-        llmFn: async () =>
-          JSON.stringify({
+        llmFn: async () => ({
+          ok: true,
+          text: JSON.stringify({
             stage: 'cryo_screen',
             verdict: 'success',
             expressionHost: 'Expi293',
@@ -64,6 +65,7 @@ describe('L2 wetlab note parser', () => {
             failureTaxonomy: [],
             notes: 'Expi293 表达纯化及冷冻筛样颗粒均一，具备上机条件。',
           }),
+        }),
       },
     )
 
