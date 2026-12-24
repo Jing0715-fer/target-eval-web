@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
+  Box,
   Copy,
   Download,
   ExternalLink,
@@ -15,6 +16,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { DELIVERABLE_KINDS, DELIVERABLE_STATUSES } from '@/lib/projects/constants'
+import { parseMolvisionDeliverableLink } from '@/lib/projects/molvision-link'
 import { cn } from '@/lib/utils'
 import { DeliveryBundleModal } from './delivery-bundle-modal'
 import { LocalDirBrowser } from './folder-browser'
@@ -48,6 +50,7 @@ export function DeliverablesTab({
   const [verifyingDir, setVerifyingDir] = useState(false)
   const [dirVerifyMsg, setDirVerifyMsg] = useState<string | null>(null)
   const [expandedDirIds, setExpandedDirIds] = useState<Record<string, boolean>>({})
+  const [expandedMolvisionIds, setExpandedMolvisionIds] = useState<Record<string, boolean>>({})
   const [uploadingFile, setUploadingFile] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -57,6 +60,7 @@ export function DeliverablesTab({
     setBundleOpen(false)
     setEditingDeliverableId(null)
     setExpandedDirIds({})
+    setExpandedMolvisionIds({})
     setDirVerifyMsg(null)
   }, [detail.id])
 
@@ -440,6 +444,32 @@ export function DeliverablesTab({
                             下载
                           </a>
                         </>
+                      ) : d.fileRef && parseMolvisionDeliverableLink(d.fileRef) ? (
+                        (() => {
+                          const mv = parseMolvisionDeliverableLink(d.fileRef)!
+                          const mvOpen = Boolean(expandedMolvisionIds[d.id])
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedMolvisionIds(prev => ({ ...prev, [d.id]: !prev[d.id] }))}
+                                className="inline-flex items-center gap-1 rounded bg-[#3b5bdb]/[0.09] px-1.5 py-0.5 text-[10.5px] font-medium text-[#3b5bdb] transition hover:bg-[#3b5bdb]/[0.16] dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff]"
+                              >
+                                <Box className="size-3" />
+                                {mvOpen ? '收起 3D 卡片' : '3D 卡片预览'}
+                              </button>
+                              <a
+                                href={mv.reviewUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-[#3b5bdb] hover:underline dark:text-[#748ffc]"
+                              >
+                                <ExternalLink className="size-3" />
+                                打开 3D 审阅
+                              </a>
+                            </>
+                          )
+                        })()
                       ) : d.fileRef && isLinkableRef(d.fileRef) ? (
                         <a
                           href={d.fileRef}
@@ -474,6 +504,22 @@ export function DeliverablesTab({
               {isLocalDir && dirExpanded && (
                 <LocalDirBrowser projectId={detail.id} rootPath={localDirPath} />
               )}
+              {(() => {
+                const mv = expandedMolvisionIds[d.id] ? parseMolvisionDeliverableLink(d.fileRef) : null
+                if (!mv) return null
+                return (
+                  <div className="mt-2.5 overflow-hidden rounded-lg border border-black/[0.08] bg-[#f8f9fb] dark:border-white/[0.1] dark:bg-[#0d0f15]">
+                    <iframe
+                      src={mv.embedCardUrl}
+                      title={`MolVision 3D 预览 - ${d.title}`}
+                      className="h-[320px] w-full border-0"
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      sandbox="allow-scripts allow-same-origin"
+                    />
+                  </div>
+                )
+              })()}
             </div>
           )
         })}
