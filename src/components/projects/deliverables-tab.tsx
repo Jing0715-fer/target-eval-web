@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileArchive,
   FileText,
   FolderOpen,
   LoaderCircle,
@@ -15,22 +16,26 @@ import {
 } from 'lucide-react'
 import { DELIVERABLE_KINDS, DELIVERABLE_STATUSES } from '@/lib/projects/constants'
 import { cn } from '@/lib/utils'
+import { DeliveryBundleModal } from './delivery-bundle-modal'
 import { LocalDirBrowser } from './folder-browser'
 import type { PreviewFileTarget } from './genius-file-preview-modal'
 import { isLinkableRef, type ProjectDeliverableRow, type ProjectDetail } from './types'
 
 export function DeliverablesTab({
   detail,
+  autoOpenBundle,
   onDetailUpdated,
   onNotice,
   onPreviewFile,
 }: {
   detail: ProjectDetail
+  autoOpenBundle?: number
   onDetailUpdated: (proj: ProjectDetail, msg?: string) => void
   onNotice: (msg: string) => void
   onPreviewFile: (target: PreviewFileTarget) => void
 }) {
   const [dFormOpen, setDFormOpen] = useState(false)
+  const [bundleOpen, setBundleOpen] = useState(false)
   const [editingDeliverableId, setEditingDeliverableId] = useState<string | null>(null)
   const [dKind, setDKind] = useState('protein_qc')
   const [dTitle, setDTitle] = useState('')
@@ -49,10 +54,17 @@ export function DeliverablesTab({
 
   useEffect(() => {
     setDFormOpen(false)
+    setBundleOpen(false)
     setEditingDeliverableId(null)
     setExpandedDirIds({})
     setDirVerifyMsg(null)
   }, [detail.id])
+
+  useEffect(() => {
+    if (autoOpenBundle && autoOpenBundle > 0) {
+      setBundleOpen(true)
+    }
+  }, [autoOpenBundle])
 
   function resetDeliverableForm() {
     setEditingDeliverableId(null)
@@ -204,19 +216,29 @@ export function DeliverablesTab({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11.5px] text-[#7b8394] dark:text-[#868e9c]">
-          支持直接上传质检 PDF/胶图/SEC/PPT/PDB/CIF/ZIP 附件（最大 30 MB），或填写网盘与路径链接。
+          支持直接上传质检 PDF/胶图/SEC/PPT/PDB/CIF/ZIP 附件（最大 30 MB），或一键打包完整项目交付包。
         </p>
-        <button
-          type="button"
-          onClick={() => {
-            if (dFormOpen) { setDFormOpen(false); resetDeliverableForm() }
-            else { resetDeliverableForm(); setDFormOpen(true) }
-          }}
-          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#18181b] px-3 text-[12px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_3px_rgba(0,0,0,0.5)] dark:hover:bg-[#3b5bdb]"
-        >
-          <Plus className="size-3.5" />
-          {dFormOpen ? '收起表单' : '新增交付物'}
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBundleOpen(true)}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#3b5bdb]/30 bg-[#3b5bdb]/[0.07] px-3 text-[12px] font-medium text-[#3b5bdb] transition hover:bg-[#3b5bdb]/[0.13] dark:border-[#5c7cfa]/35 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:hover:bg-[#5c7cfa]/25"
+          >
+            <FileArchive className="size-3.5" />
+            一键打包交付
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (dFormOpen) { setDFormOpen(false); resetDeliverableForm() }
+              else { resetDeliverableForm(); setDFormOpen(true) }
+            }}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#18181b] px-3 text-[12px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_3px_rgba(0,0,0,0.5)] dark:hover:bg-[#3b5bdb]"
+          >
+            <Plus className="size-3.5" />
+            {dFormOpen ? '收起表单' : '新增交付物'}
+          </button>
+        </div>
       </div>
 
       {dFormOpen && (
@@ -461,6 +483,15 @@ export function DeliverablesTab({
           </div>
         )}
       </div>
+
+      <DeliveryBundleModal
+        open={bundleOpen}
+        projectId={detail.id}
+        projectName={detail.name}
+        projectCode={detail.geniusCode || detail.code}
+        onClose={() => setBundleOpen(false)}
+        onBundled={msg => onNotice(msg)}
+      />
     </div>
   )
 }

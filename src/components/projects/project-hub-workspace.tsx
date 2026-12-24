@@ -52,6 +52,7 @@ import { GeniusScheduleModal, ProjectShareModal } from '@/components/projects/sh
 import { ProjectKanbanView } from '@/components/projects/project-kanban-view'
 import { ProjectSidebarList } from '@/components/projects/project-sidebar-list'
 import { ProjectDetailHeader } from '@/components/projects/project-detail-header'
+import { SmartActionRibbon } from '@/components/projects/smart-action-ribbon'
 import { ConstructsTab } from '@/components/projects/constructs-tab'
 import { MilestonesTab } from '@/components/projects/milestones-tab'
 import { DeliverablesTab } from '@/components/projects/deliverables-tab'
@@ -118,6 +119,8 @@ export function ProjectHubWorkspace() {
   const [selectedServiceCode, setSelectedServiceCode] = useState<string | null>(null)
   const [refreshingServiceId, setRefreshingServiceId] = useState<string | null>(null)
   const [previewFile, setPreviewFile] = useState<PreviewFileTarget | null>(null)
+  const [troubleshootTrigger, setTroubleshootTrigger] = useState(0)
+  const [bundleTrigger, setBundleTrigger] = useState(0)
   const [role, setRole] = useState<ProjectRole>('admin')
   const [actorName, setActorName] = useState('管理员')
   const [shareModalOpen, setShareModalOpen] = useState(false)
@@ -1187,6 +1190,21 @@ export function ProjectHubWorkspace() {
                     onProjectUpdated={handleDetailUpdated}
                   />
 
+                  <SmartActionRibbon
+                    detail={detail}
+                    onOpenTroubleshoot={() => {
+                      setDetailTab('constructs')
+                      setTroubleshootTrigger(t => t + 1)
+                    }}
+                    onOpenDeliveryBundle={() => {
+                      setDetailTab('deliverables')
+                      setBundleTrigger(t => t + 1)
+                    }}
+                    onOpenWeeklyReport={() => setReportModalOpen(true)}
+                    onDetailUpdated={handleDetailUpdated}
+                    onNotice={setNotice}
+                  />
+
                   {detailTab === 'genius' && (
                     <GeniusLiveTab
                       geniusMeta={detail.geniusMeta}
@@ -1245,6 +1263,7 @@ export function ProjectHubWorkspace() {
                   {detailTab === 'constructs' && (
                     <ConstructsTab
                       detail={detail}
+                      autoOpenTroubleshoot={troubleshootTrigger}
                       onDetailUpdated={handleDetailUpdated}
                       onNotice={setNotice}
                     />
@@ -1262,6 +1281,7 @@ export function ProjectHubWorkspace() {
                   {detailTab === 'deliverables' && (
                     <DeliverablesTab
                       detail={detail}
+                      autoOpenBundle={bundleTrigger}
                       onDetailUpdated={handleDetailUpdated}
                       onNotice={setNotice}
                       onPreviewFile={setPreviewFile}

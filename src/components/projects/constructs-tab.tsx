@@ -9,10 +9,12 @@ import { CONSTRUCT_CLS, type ProjectConstructRow, type ProjectDetail } from './t
 
 export function ConstructsTab({
   detail,
+  autoOpenTroubleshoot,
   onDetailUpdated,
   onNotice,
 }: {
   detail: ProjectDetail
+  autoOpenTroubleshoot?: number
   onDetailUpdated: (proj: ProjectDetail, msg?: string) => void
   onNotice: (msg: string) => void
 }) {
@@ -39,6 +41,12 @@ export function ConstructsTab({
     setEditingConstructId(null)
     setExpandedSeqIds({})
   }, [detail.id])
+
+  useEffect(() => {
+    if (autoOpenTroubleshoot && autoOpenTroubleshoot > 0) {
+      setTroubleshootOpen(true)
+    }
+  }, [autoOpenTroubleshoot])
 
   function resetConstructForm() {
     setEditingConstructId(null)
