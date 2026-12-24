@@ -305,6 +305,27 @@ const KB_DDL_STATEMENTS: string[] = [
     FOREIGN KEY ("sessionId") REFERENCES "KbChatSession"("id") ON DELETE CASCADE ON UPDATE CASCADE
   )`,
   `CREATE INDEX IF NOT EXISTS "KbChatMessage_session_created_idx" ON "KbChatMessage"("sessionId", "createdAt")`,
+
+  `CREATE TABLE IF NOT EXISTS "CenterSetting" (
+    "key" TEXT NOT NULL PRIMARY KEY,
+    "valueJson" TEXT NOT NULL,
+    "updatedBy" TEXT,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS "AuditLog" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "action" TEXT NOT NULL,
+    "resourceType" TEXT NOT NULL,
+    "resourceId" TEXT NOT NULL,
+    "actor" TEXT,
+    "actorType" TEXT NOT NULL DEFAULT 'ui',
+    "summary" TEXT NOT NULL,
+    "diffJson" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "AuditLog_createdAt_idx" ON "AuditLog"("createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "AuditLog_resource_idx" ON "AuditLog"("resourceType", "resourceId", "createdAt")`,
 ]
 
 export function ensureKbSchema(): Promise<{ fts5: boolean }> {

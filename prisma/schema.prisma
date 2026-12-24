@@ -449,3 +449,25 @@ model ProjectConstruct {
 
   @@index([projectId, createdAt])
 }
+
+model CenterSetting {
+  key       String   @id
+  valueJson String
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  action       String
+  resourceType String
+  resourceId   String
+  actor        String?
+  actorType    String   @default("ui") // ui | integration | system
+  summary      String
+  diffJson     String?
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([resourceType, resourceId, createdAt])
+}

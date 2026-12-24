@@ -178,3 +178,30 @@ export function computeDueAlert(
   }
   return { level: 'ok', label: `剩 ${diffDays} 天` }
 }
+
+export type ProjectBusinessType = 'commercial' | 'self_developed'
+export type ProjectBusinessScope = 'all' | ProjectBusinessType
+
+export function parseBusinessScope(raw: string | null | undefined): ProjectBusinessScope {
+  if (raw === 'commercial' || raw === 'self_developed') return raw
+  return 'all'
+}
+
+/** 判定项目属于商业合作（commercial）还是内部自研（self_developed），仅供服务端过滤或前端视图分组 */
+export function classifyProjectBusinessType(input: {
+  geniusMeta?: { businessType?: string | null } | null
+  geniusMetaJson?: string | null
+  clientOrg?: string | null
+}): ProjectBusinessType {
+  if (input.geniusMeta?.businessType === 'self_developed') return 'self_developed'
+  if (input.geniusMetaJson) {
+    try {
+      const parsed = JSON.parse(input.geniusMetaJson) as { businessType?: string | null } | null
+      if (parsed?.businessType === 'self_developed') return 'self_developed'
+    } catch {
+      // ignore malformed json
+    }
+  }
+  if ((input.clientOrg ?? '').trim() === '内部自研') return 'self_developed'
+  return 'commercial'
+}
