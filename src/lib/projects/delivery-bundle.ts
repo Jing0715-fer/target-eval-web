@@ -242,7 +242,6 @@ export function evaluateDeliveryReadiness(detail: ProjectDetail): DeliveryReadin
     name: detail.name,
     stage: detail.stage,
     dueDate: detail.dueDate,
-    updatedAt: detail.updatedAt,
     geniusMeta: detail.geniusMeta,
   })
   const merged = mergeGeniusRiskAlerts(detail.geniusMeta?.riskAlerts, detected)
@@ -387,17 +386,17 @@ export async function buildProjectDeliveryBundle(
   if (opts.includeConstructCsv !== false) {
     const constructs = detail.constructs.filter(c => (!sanitize ? true : c.status !== 'dropped'))
     const csv = toUtf8BomCsv(
-      ['构建体名称', 'UniProt', '序列区间', '标签', '表达宿主', '载体', '状态', '表达量', '纯度', '备注'],
+      ['构建体名称', 'UniProt', '序列区间', '标签', '表达宿主', '载体', '状态', '表达量', '可溶性', '备注'],
       constructs.map(c => [
         c.name,
-        c.uniprotId || '',
-        c.residueRange || '',
-        c.tags || '',
+        c.targetId || '',
+        c.range || '',
+        c.tag || '',
         c.host || '',
         c.vector || '',
-        CONSTRUCT_STATUS_MAP[c.status]?.label ?? c.status,
-        c.yieldInfo || '',
-        c.purityInfo || '',
+        CONSTRUCT_STATUS_MAP[c.status] ?? c.status,
+        c.expressionLevel || '',
+        c.solubility || '',
         sanitizeText(c.notes, sanitize),
       ]),
     )

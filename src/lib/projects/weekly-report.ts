@@ -173,7 +173,7 @@ export function formatClientWeeklyReport(
     `| 合作单位 | ${detail.clientOrg || '—'}${detail.clientContact ? `（${detail.clientContact}）` : ''} |`,
     `| 技术路线 | ${detail.methodGoal || 'Cryo-EM / 结构解析'} |`,
     `| 项目负责人 | ${detail.owner || '—'} |`,
-    `| 关联靶点 | ${detail.targetIds.length > 0 ? detail.targetIds.join(', ') : '—'} |`,
+    `| 关联靶点 | ${(detail.targetIds ?? []).length > 0 ? (detail.targetIds ?? []).join(', ') : '—'} |`,
     `| 计划周期 | ${detail.startDate || '—'} 至 ${detail.dueDate || '—'} |`,
     ``,
   ]
@@ -205,14 +205,15 @@ export function formatClientWeeklyReport(
       const ms = mStatusMap[m.status] ?? m.status
       const dateStr = (m.recordedAt || m.createdAt || '').slice(0, 10)
       lines.push(`- **${dateStr} · [${st} · ${ms}] ${m.title}**`)
+      const mp = m.params ?? {}
       const pPairs = [
-        m.params.constructRange ? `构建区间：${m.params.constructRange}` : '',
-        m.params.host ? `表达宿主：${m.params.host}` : '',
-        m.params.detergent ? `去垢剂：${m.params.detergent}` : '',
-        m.params.buffer ? `缓冲体系：${m.params.buffer}` : '',
-        m.params.yieldMgPerL ? `产率：${m.params.yieldMgPerL}` : '',
-        m.params.gridType ? `载网：${m.params.gridType}` : '',
-        m.params.resolutionA ? `分辨率：${m.params.resolutionA} Å` : '',
+        mp.constructRange ? `构建区间：${mp.constructRange}` : '',
+        mp.host ? `表达宿主：${mp.host}` : '',
+        mp.detergent ? `去垢剂：${mp.detergent}` : '',
+        mp.buffer ? `缓冲体系：${mp.buffer}` : '',
+        mp.yieldMgPerL ? `产率：${mp.yieldMgPerL}` : '',
+        mp.gridType ? `载网：${mp.gridType}` : '',
+        mp.resolutionA ? `分辨率：${mp.resolutionA} Å` : '',
       ].filter(Boolean)
       if (pPairs.length > 0) {
         lines.push(`  - 关键参数：${pPairs.join('；')}`)

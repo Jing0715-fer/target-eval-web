@@ -289,7 +289,7 @@ export function buildCapacityGanttModel(
 
     const owner = p.owner?.trim() || '未指派'
     const methodLabel = classifyGanttMethod(p.methodGoal)
-    const stageMeta = STAGE_MAP.get(p.stage)
+    const stageMeta = STAGE_MAP[p.stage]
     const stageLabel = stageMeta?.short || p.stage
 
     let laneKey: string

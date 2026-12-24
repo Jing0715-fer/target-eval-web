@@ -62,8 +62,8 @@ describe('parseIngestOutcomeRequest', () => {
       sourceSystem: 'struct_agent',
       targetId: 'p12345',
       constructName: 'WT-DeltaN20',
-      stage: 'data_collection',
-      verdict: 'succeeded',
+      stage: 'data_collect',
+      verdict: 'success',
       finalResolutionA: 2.65,
       particleCount: 185000,
     })
@@ -127,7 +127,7 @@ describe('buildProjectOutcomeContractExport', () => {
     expect(exported.constructs[0]?.sequence).toBe('MKKWSSTGAA')
     expect(exported.constructs[0]?.sequenceLength).toBe(10)
     expect(exported.constructs[0]?.targetId).toBe('Q8NER1')
-    expect(exported.priors.Q8NER1?.hasExperience).toBe(false)
+    expect(exported.priors.Q8NER1?.hasPrior).toBe(false)
 
     const serialized = JSON.stringify(exported)
     expect(serialized).not.toContain('CONFIDENTIAL_PHARMA_INC')

@@ -105,18 +105,23 @@ export function inferRescueContextFromDetail(
   input: RescueContextInput,
   staleDaysThreshold = 7,
 ): InferredRescueContext {
-  const detected = detectGeniusRiskAlerts(
-    {
-      id: input.id,
-      code: input.code,
-      name: input.name,
-      stage: input.stage,
-      dueDate: input.dueDate ?? null,
-      geniusMeta: input.geniusMeta ?? null,
-    },
-    { staleDaysThreshold },
-  )
-  const { alerts: merged } = mergeGeniusRiskAlerts(input.geniusMeta?.riskAlerts, detected)
+  const hasLiveServices = (input.geniusMeta?.services?.length ?? 0) > 0
+  const detected = hasLiveServices
+    ? detectGeniusRiskAlerts(
+        {
+          id: input.id,
+          code: input.code,
+          name: input.name,
+          stage: input.stage,
+          dueDate: input.dueDate ?? null,
+          geniusMeta: input.geniusMeta ?? null,
+        },
+        { staleDaysThreshold },
+      )
+    : []
+  const merged = hasLiveServices
+    ? mergeGeniusRiskAlerts(input.geniusMeta?.riskAlerts, detected).alerts
+    : (input.geniusMeta?.riskAlerts ?? [])
   const unackedAlerts = merged.filter(a => !a.acknowledgedAt)
 
   const failedMilestones = (input.milestones ?? [])

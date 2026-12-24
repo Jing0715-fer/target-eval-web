@@ -77,7 +77,7 @@ export function detectGeniusRiskAlerts(
           ? node.varianceDays
           : null
         const overdueDays = plannedDueMs !== null && plannedDueMs < nowMs
-          ? Math.ceil((nowMs - plannedDueMs) / DAY_MS)
+          ? Math.floor((nowMs - plannedDueMs) / DAY_MS)
           : 0
         const delayDays = Math.max(variance ?? 0, overdueDays)
 

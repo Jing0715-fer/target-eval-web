@@ -56,14 +56,14 @@ describe('Phase 20D: TargetOutcome Soft Revoke & Deterministic Recompute', () =>
 
     const withTwo = recomputeExperienceWeightsFromOutcomes([rec1, rec2])
     expect(withTwo).not.toBeNull()
-    expect(withTwo?.sampleCount).toBe(2)
+    expect(withTwo?.retrospectiveCount).toBe(2)
 
     const afterRevokeSecond = recomputeExperienceWeightsFromOutcomes([rec1])
     const onlyFirst = recomputeExperienceWeightsFromOutcomes([rec1])
     expect(afterRevokeSecond).not.toBeNull()
-    expect(afterRevokeSecond?.sampleCount).toBe(1)
-    expect(afterRevokeSecond?.hostAdjustments).toEqual(onlyFirst?.hostAdjustments)
-    expect(afterRevokeSecond?.recentPitfalls).toEqual(onlyFirst?.recentPitfalls)
+    expect(afterRevokeSecond?.retrospectiveCount).toBe(1)
+    expect(afterRevokeSecond?.hostWeights).toEqual(onlyFirst?.hostWeights)
+    expect(afterRevokeSecond?.detergentFailures).toEqual(onlyFirst?.detergentFailures)
   })
 
   test('全部回流撤销后应返回 null 以清空靶点先验权重', () => {

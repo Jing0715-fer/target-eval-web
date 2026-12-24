@@ -62,8 +62,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
         meta: safeJson<Record<string, unknown>>(c.metadataJson, {}),
         updatedAt: c.updatedAt.toISOString(),
       })),
-      limsAlerts: (detail.geniusMeta?.riskAlerts ?? []).map(a => ({
-        id: a.id,
+      limsAlerts: (detail.geniusMeta?.riskAlerts ?? []).map((a, idx) => ({
+        id: `${a.kind}_${idx}`,
         kind: a.kind,
         severity: a.severity,
         title: a.title,
