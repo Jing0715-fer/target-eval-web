@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { DELIVERABLE_KINDS, DELIVERABLE_STATUSES } from '@/lib/projects/constants'
 import { parseMolvisionDeliverableLink } from '@/lib/projects/molvision-link'
+import { MolvisionPreviewCard } from './molvision-preview-card'
 import { cn } from '@/lib/utils'
 import { DeliveryBundleModal } from './delivery-bundle-modal'
 import { LocalDirBrowser } from './folder-browser'
@@ -508,16 +509,14 @@ export function DeliverablesTab({
                 const mv = expandedMolvisionIds[d.id] ? parseMolvisionDeliverableLink(d.fileRef) : null
                 if (!mv) return null
                 return (
-                  <div className="mt-2.5 overflow-hidden rounded-lg border border-black/[0.08] bg-[#f8f9fb] dark:border-white/[0.1] dark:bg-[#0d0f15]">
-                    <iframe
-                      src={mv.embedCardUrl}
-                      title={`MolVision 3D 预览 - ${d.title}`}
-                      className="h-[320px] w-full border-0"
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      sandbox="allow-scripts allow-same-origin"
-                    />
-                  </div>
+                  <MolvisionPreviewCard
+                    title={d.title}
+                    link={mv}
+                    onSyncStatus={(nextStatus, reason) => {
+                      void handleDeliverableStatus(d.id, nextStatus)
+                      onNotice(reason)
+                    }}
+                  />
                 )
               })()}
             </div>
