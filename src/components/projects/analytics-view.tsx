@@ -15,6 +15,7 @@ import {
   History,
   Layers,
   ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react'
 import {
   PROJECT_STAGES,
@@ -33,6 +34,7 @@ import { CalibrationDriftPanel } from './calibration-drift-panel'
 import { CapacityGanttPanel } from './capacity-gantt-panel'
 import { CenterPlaybookMatrix } from './center-playbook-matrix'
 import { CenterReportModal } from './center-report-modal'
+import { GovernanceCenterDrawer } from './governance-center-drawer'
 import { LimsRiskAlertBar } from './lims-risk-alert-bar'
 import { MicroscopeRoiPanel } from './microscope-roi-panel'
 import { cn } from '@/lib/utils'
@@ -89,6 +91,7 @@ export function AnalyticsView({
   const [riskFilter, setRiskFilter] = useState<'all' | ProjectRiskKind>('all')
   const [centerReportOpen, setCenterReportOpen] = useState(false)
   const [auditOpen, setAuditOpen] = useState(false)
+  const [governanceOpen, setGovernanceOpen] = useState(false)
 
   const scopeCounts = useMemo(() => {
     let commercial = 0
@@ -237,6 +240,14 @@ export function AnalyticsView({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setGovernanceOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.07] px-2.5 text-[12px] font-medium text-emerald-700 transition hover:bg-emerald-500/[0.14] dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+          >
+            <ShieldCheck className="size-3.5" />
+            安全与治理
+          </button>
           <button
             type="button"
             onClick={() => setAuditOpen(true)}
@@ -709,6 +720,11 @@ export function AnalyticsView({
       <AuditLogDrawer
         open={auditOpen}
         onClose={() => setAuditOpen(false)}
+        onSelectProject={onSelectProject}
+      />
+      <GovernanceCenterDrawer
+        open={governanceOpen}
+        onClose={() => setGovernanceOpen(false)}
         onSelectProject={onSelectProject}
       />
     </div>
