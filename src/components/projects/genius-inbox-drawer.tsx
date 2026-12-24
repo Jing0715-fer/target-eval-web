@@ -142,6 +142,12 @@ export function GeniusInboxDrawer({
       if (res?.ok) {
         setProjects(prev => prev.map(p => (p.id === projectId ? { ...p, unreadChanges: 0 } : p)))
         onUnreadCleared([projectId])
+        // 同步静默该项目的 LIMS 增量风险告警，保持分析视图状态一致
+        void fetch('/api/genius/alerts/ack', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ projectId, alertKeys: 'all' }),
+        }).catch(() => undefined)
       }
     } finally {
       setMarkingId(null)
@@ -453,21 +459,36 @@ export function GeniusInboxDrawer({
                           )}
                           <span>{sig.label}</span>
                         </span>
-                        {suggestedStageInfo && onAdvanceStage && (
-                          <button
-                            type="button"
-                            disabled={advancingId === p.id}
-                            onClick={() => void handleAdvance(p.id, ai.suggestStage!)}
-                            className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#3b5bdb] ring-1 ring-[#3b5bdb]/25 transition hover:bg-[#eef2ff] dark:bg-white/[0.08] dark:text-[#91a7ff] dark:ring-[#5c7cfa]/30"
-                          >
-                            {advancingId === p.id ? (
-                              <LoaderCircle className="size-3 animate-spin" />
-                            ) : (
+                        <div className="flex items-center gap-1.5">
+                          {ai.signal === 'attention' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onOpenProject(p.id)
+                                onClose()
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10.5px] font-semibold text-rose-700 ring-1 ring-rose-500/30 transition hover:bg-rose-50 dark:bg-white/[0.08] dark:text-rose-300 dark:ring-rose-400/35"
+                            >
+                              进入救场诊断
                               <ArrowRight className="size-3" />
-                            )}
-                            推进至「{suggestedStageInfo.short}」
-                          </button>
-                        )}
+                            </button>
+                          )}
+                          {suggestedStageInfo && onAdvanceStage && (
+                            <button
+                              type="button"
+                              disabled={advancingId === p.id}
+                              onClick={() => void handleAdvance(p.id, ai.suggestStage!)}
+                              className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#3b5bdb] ring-1 ring-[#3b5bdb]/25 transition hover:bg-[#eef2ff] dark:bg-white/[0.08] dark:text-[#91a7ff] dark:ring-[#5c7cfa]/30"
+                            >
+                              {advancingId === p.id ? (
+                                <LoaderCircle className="size-3 animate-spin" />
+                              ) : (
+                                <ArrowRight className="size-3" />
+                              )}
+                              推进至「{suggestedStageInfo.short}」
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p className="mt-1.5 leading-relaxed">{ai.headline}</p>
                       <p className="mt-1 text-[11px] opacity-85">建议：{ai.recommendedAction}</p>

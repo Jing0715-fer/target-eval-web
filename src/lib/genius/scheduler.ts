@@ -9,7 +9,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
-import { createProject } from '@/lib/projects/service'
+import { createProject, type ProjectGeniusMeta } from '@/lib/projects/service'
+import { detectGeniusRiskAlerts, mergeGeniusRiskAlerts } from './risk-alerts'
 import {
   searchGeniusExperimentProjects,
   searchGeniusServicesPaged,
@@ -256,6 +257,39 @@ export async function runScheduledGeniusSync(): Promise<{
       }
     }
 
+    // 3) Phase 9B：扫描已绑定在研项目的 LIMS 增量风险告警并持久化
+    let newAlertsTotal = 0
+    const activeBound = await db.project.findMany({
+      where: { geniusServiceId: { not: null }, stage: { notIn: ['delivered', 'paused'] } },
+      select: { id: true, code: true, name: true, stage: true, dueDate: true, geniusMetaJson: true },
+      take: 60,
+    })
+    for (const p of activeBound) {
+      try {
+        const meta: ProjectGeniusMeta = p.geniusMetaJson ? JSON.parse(p.geniusMetaJson) : {}
+        const detected = detectGeniusRiskAlerts(
+          { id: p.id, code: p.code, name: p.name, stage: p.stage, dueDate: p.dueDate, geniusMeta: meta },
+          { staleDaysThreshold: cfg.staleDaysThreshold },
+        )
+        const { alerts, newCount } = mergeGeniusRiskAlerts(meta.riskAlerts, detected)
+        const prevJson = JSON.stringify(meta.riskAlerts ?? [])
+        const nextJson = JSON.stringify(alerts)
+        if (prevJson !== nextJson) {
+          const nextMeta: ProjectGeniusMeta = { ...meta, riskAlerts: alerts }
+          await db.project.update({
+            where: { id: p.id },
+            data: {
+              geniusMetaJson: JSON.stringify(nextMeta),
+              ...(newCount > 0 ? { unreadChanges: { increment: newCount } } : {}),
+            },
+          })
+          newAlertsTotal += newCount
+        }
+      } catch {
+        /* 单个告警扫描异常不影响主同步 */
+      }
+    }
+
     const parts = [
       discovered > 0 ? `新发现 ${discovered} 个项目` : '',
       `刷新 ${synced}/${bound.length} 个项目`,
@@ -263,13 +297,14 @@ export async function runScheduledGeniusSync(): Promise<{
       `+${totalMilestones} 动态`,
       `+${totalDeliverables} 交付物`,
       totalJobsLinked > 0 ? `自动关联 ${totalJobsLinked} 份评估` : '',
+      newAlertsTotal > 0 ? `新增 ${newAlertsTotal} 条风险告警` : '',
     ].filter(Boolean)
     const summary = parts.join(' · ')
 
     cfg.lastRunAt = new Date().toISOString()
     cfg.lastSummary = summary
     await writeGeniusSchedule(cfg)
-    return { ok: true, synced, discovered, totalBound: bound.length, newChanges: totalChanges + discovered, summary }
+    return { ok: true, synced, discovered, totalBound: bound.length, newChanges: totalChanges + discovered + newAlertsTotal, summary }
   } finally {
     g.__geniusAutoSyncRunning = false
   }

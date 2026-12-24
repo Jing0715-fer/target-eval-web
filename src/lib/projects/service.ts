@@ -352,11 +352,29 @@ export interface ProjectGeniusServiceMeta {
   }>
 }
 
+export type GeniusRiskAlertKind =
+  | 'lims_node_delayed'
+  | 'lims_due_collision'
+  | 'lims_anomaly_report'
+  | 'lims_stalled_service'
+
+export interface ProjectGeniusRiskAlert {
+  alertKey: string
+  kind: GeniusRiskAlertKind
+  severity: 'high' | 'medium'
+  serviceCode: string
+  title: string
+  detail: string
+  detectedAt: string
+  acknowledgedAt?: string | null
+}
+
 export interface ProjectGeniusMeta {
   businessType?: string
   projectType?: string
   lastActivityAt?: string
   services?: ProjectGeniusServiceMeta[]
+  riskAlerts?: ProjectGeniusRiskAlert[]
 }
 
 export async function listProjects(opts: { q?: string; stage?: string; priority?: string } = {}) {
