@@ -20,6 +20,7 @@ import {
   type ProjectRiskKind,
   type RiskInputProject,
 } from '@/lib/projects/risk'
+import { CalibrationDriftPanel } from './calibration-drift-panel'
 import { CapacityGanttPanel } from './capacity-gantt-panel'
 import { CenterPlaybookMatrix } from './center-playbook-matrix'
 import { CenterReportModal } from './center-report-modal'
@@ -305,6 +306,9 @@ export function AnalyticsView({
 
       {/* Phase 15B：蛋白家族 × 表达宿主 × 去垢剂实测胜率热力图 */}
       <CenterPlaybookMatrix onSelectProject={onSelectProject} />
+
+      {/* Phase 17：评估预测 vs 实测误差校准仪 */}
+      <CalibrationDriftPanel onSelectProject={onSelectProject} />
 
       {/* 风险拆解 & 技术路线分析 */}
       <div className="grid gap-3.5 lg:grid-cols-2">
