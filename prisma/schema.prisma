@@ -471,3 +471,21 @@ model AuditLog {
   @@index([createdAt])
   @@index([resourceType, resourceId, createdAt])
 }
+
+model BeamtimeSlot {
+  id             String   @id @default(cuid())
+  microscope     String   // 200kV_Screening | 300kV_Krios
+  weekStart      String   // YYYY-MM-DD（周一）
+  hoursAllocated Float
+  status         String   @default("planned") // planned | confirmed | released | completed
+  projectId      String?
+  sampleReady    Boolean  @default(false)
+  notes          String?
+  updatedBy      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([microscope, weekStart])
+  @@index([projectId])
+  @@index([status])
+}

@@ -15,6 +15,9 @@ export type AuditAction =
   | 'backup.create'
   | 'backup.verify'
   | 'backup.download'
+  | 'beamtime.allocate'
+  | 'beamtime.release'
+  | 'beamtime.reallocate'
 
 export type AuditActorType = 'ui' | 'integration' | 'system'
 
@@ -43,6 +46,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'backup.create': 'SQLite 热备份创建',
   'backup.verify': '热备份完整性校验',
   'backup.download': '热备份快照下载',
+  'beamtime.allocate': '电镜机时槽位排期',
+  'beamtime.release': '电镜机时槽位释放',
+  'beamtime.reallocate': '止损机时转派重分配',
 }
 
 const SENSITIVE_KEY_PATTERN =

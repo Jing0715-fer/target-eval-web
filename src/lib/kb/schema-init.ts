@@ -326,6 +326,23 @@ const KB_DDL_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS "AuditLog_createdAt_idx" ON "AuditLog"("createdAt")`,
   `CREATE INDEX IF NOT EXISTS "AuditLog_resource_idx" ON "AuditLog"("resourceType", "resourceId", "createdAt")`,
+
+  `CREATE TABLE IF NOT EXISTS "BeamtimeSlot" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "microscope" TEXT NOT NULL,
+    "weekStart" TEXT NOT NULL,
+    "hoursAllocated" REAL NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'planned',
+    "projectId" TEXT,
+    "sampleReady" INTEGER NOT NULL DEFAULT 0,
+    "notes" TEXT,
+    "updatedBy" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "BeamtimeSlot_scope_idx" ON "BeamtimeSlot"("microscope", "weekStart")`,
+  `CREATE INDEX IF NOT EXISTS "BeamtimeSlot_project_idx" ON "BeamtimeSlot"("projectId")`,
+  `CREATE INDEX IF NOT EXISTS "BeamtimeSlot_status_idx" ON "BeamtimeSlot"("status")`,
 ]
 
 export function ensureKbSchema(): Promise<{ fts5: boolean }> {
