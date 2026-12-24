@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
-import type { LimsOutcomeDraftPayload } from '@/lib/genius/outcome-draft'
+import type { WetlabNoteDraftPayload } from '@/lib/projects/wetlab-note-parser'
 import type { ProjectDetail } from './types'
 import {
   FAILURE_TAXONOMY_LABELS,
@@ -53,7 +53,7 @@ export function WetlabOutcomeForm({
   onSaved,
 }: {
   detail: ProjectDetail
-  initialDraft?: LimsOutcomeDraftPayload | null
+  initialDraft?: WetlabNoteDraftPayload | null
   onCancel: () => void
   onError: (msg: string | null) => void
   onSaved: (res: {
@@ -92,10 +92,13 @@ export function WetlabOutcomeForm({
       setBuffer(initialDraft.buffer ?? '')
       setYieldMgPerL(typeof initialDraft.yieldMgPerL === 'number' ? String(initialDraft.yieldMgPerL) : '')
       setPurityPct(typeof initialDraft.purityPct === 'number' ? String(initialDraft.purityPct) : '')
+      setOligomerState(initialDraft.oligomerState ?? '')
       setGridType(initialDraft.gridType ?? '')
       setGridScreeningVerdict(initialDraft.gridScreeningVerdict ?? '')
       setFinalResolutionA(typeof initialDraft.finalResolutionA === 'number' ? String(initialDraft.finalResolutionA) : '')
+      setParticleCount(typeof initialDraft.particleCount === 'number' ? String(initialDraft.particleCount) : '')
       setFailureTaxonomy(initialDraft.failureTaxonomy ?? [])
+      setRescueActionTaken(initialDraft.rescueActionTaken ?? '')
       setNotes(initialDraft.notes ?? '')
       return
     }

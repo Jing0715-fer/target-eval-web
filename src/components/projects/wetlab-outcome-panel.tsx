@@ -7,13 +7,15 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Copy,
   Download,
   FlaskConical,
   LoaderCircle,
   Sparkles,
 } from 'lucide-react'
-import type { LimsOutcomeDraft, LimsOutcomeDraftPayload, OutcomeVerdict } from '@/lib/genius/outcome-draft'
+import type { LimsOutcomeDraft, OutcomeVerdict } from '@/lib/genius/outcome-draft'
+import type { WetlabNoteDraftPayload } from '@/lib/projects/wetlab-note-parser'
 import type { ProjectDetail } from './types'
 import { buildProjectAuthHeaders } from '@/lib/projects/role'
 import {
@@ -21,6 +23,7 @@ import {
   type TargetPriorSummary,
 } from '@/lib/projects/target-outcome-schema'
 import { WetlabLimsDrafts } from './wetlab-lims-drafts'
+import { WetlabNoteParserBox } from './wetlab-note-parser-box'
 import { WetlabOutcomeForm } from './wetlab-outcome-form'
 import { WetlabOutcomeList, type OutcomeListItem } from './wetlab-outcome-list'
 import { getSubpanelCache, invalidateSubpanelCachePrefix, setSubpanelCache } from './detail-subpanel-cache'
@@ -36,7 +39,8 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
   const [limsDrafts, setLimsDrafts] = useState<LimsOutcomeDraft[]>([])
   const [dismissedDraftIds, setDismissedDraftIds] = useState<Record<string, true>>({})
   const [confirmingRunId, setConfirmingRunId] = useState<string | null>(null)
-  const [editingDraft, setEditingDraft] = useState<LimsOutcomeDraftPayload | null>(null)
+  const [editingDraft, setEditingDraft] = useState<WetlabNoteDraftPayload | null>(null)
+  const [noteParserOpen, setNoteParserOpen] = useState(false)
   const [revokingId, setRevokingId] = useState<string | null>(null)
   const [loadingPriors, setLoadingPriors] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
@@ -154,6 +158,7 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
     setError(null)
     setSuccessMsg(null)
     setEditingDraft(null)
+    setNoteParserOpen(false)
     setDismissedDraftIds({})
     const ac = new AbortController()
     void loadPriors({ signal: ac.signal })
@@ -269,6 +274,18 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
           <button
             type="button"
             onClick={() => {
+              setNoteParserOpen(v => !v)
+              setError(null)
+            }}
+            title="粘贴周报或微信实验记录，AI 自动解析并回填下方表单"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3b5bdb]/30 bg-[#3b5bdb]/[0.07] px-2.5 text-[11.5px] font-medium text-[#3b5bdb] transition hover:bg-[#3b5bdb]/[0.13] dark:border-[#5c7cfa]/35 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:hover:bg-[#5c7cfa]/25"
+          >
+            <ClipboardPaste className="size-3.5" />
+            粘贴记录解析
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setEditingDraft(null)
               setFormOpen(v => !v)
               setError(null)
@@ -371,6 +388,25 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
         }}
         onDismiss={runId => setDismissedDraftIds(prev => ({ ...prev, [runId]: true }))}
       />
+
+      {noteParserOpen && (
+        <WetlabNoteParserBox
+          projectId={detail.id}
+          onClose={() => setNoteParserOpen(false)}
+          onParsed={res => {
+            setEditingDraft(res.draft)
+            setFormOpen(true)
+            setNoteParserOpen(false)
+            setError(null)
+            const modeLabel = res.parserMode === 'llm' ? 'AI 结构化解析' : '本地规则快速解析'
+            setSuccessMsg(
+              res.matchedSignals.length > 0
+                ? `${modeLabel}已回填表单（命中：${res.matchedSignals.slice(0, 4).join(' · ')}），核对后点保存即可入库`
+                : `${modeLabel}已回填表单，请核对后保存入库`,
+            )
+          }}
+        />
+      )}
 
       {formOpen && (
         <WetlabOutcomeForm
