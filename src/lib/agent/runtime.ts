@@ -21,6 +21,8 @@ import type {
   AgentTraceEntry,
 } from './types'
 
+export type { AgentLlmFn }
+
 const defaultLlmFn: AgentLlmFn = async (req, signal) => {
   const res = await unifiedLlmChat(
     {
