@@ -9,8 +9,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
-import { safeJson } from '@/lib/kb/chunk-utils'
-import { STAGE_MAP, type MilestoneParams } from '@/lib/projects/constants'
+import { evaluateSharedProjectAccess } from '@/lib/projects/project-share-security'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,82 +23,7 @@ async function resolveSharedProject(token: string, providedPasscode?: string) {
       deliverables: { orderBy: { createdAt: 'desc' } },
     },
   })
-  if (!row) {
-    return { status: 404 as const, body: { ok: false, error: '分享链接无效或已被撤销' } }
-  }
-  if (row.shareExpiresAt && row.shareExpiresAt.getTime() < Date.now()) {
-    return { status: 410 as const, body: { ok: false, error: '该分享链接已过期，请联系项目经理重新获取' } }
-  }
-  if (row.sharePasscode) {
-    const clean = (providedPasscode ?? '').trim()
-    if (!clean) {
-      return {
-        status: 200 as const,
-        body: {
-          ok: true,
-          requiresPasscode: true,
-          meta: { code: row.code, name: row.name, clientOrg: row.clientOrg },
-        },
-      }
-    }
-    if (clean !== row.sharePasscode) {
-      return { status: 401 as const, body: { ok: false, requiresPasscode: true, error: '访问码不正确，请重试' } }
-    }
-  }
-
-  return {
-    status: 200 as const,
-    body: {
-      ok: true,
-      requiresPasscode: false,
-      project: {
-        code: row.code,
-        name: row.name,
-        stage: row.stage,
-        stageLabel: STAGE_MAP[row.stage]?.label ?? row.stage,
-        progress: STAGE_MAP[row.stage]?.progress ?? 0,
-        clientOrg: row.clientOrg,
-        methodGoal: row.methodGoal,
-        targetIds: safeJson<string[]>(row.targetIdsJson, []),
-        summary: row.summary,
-        startDate: row.startDate,
-        dueDate: row.dueDate,
-        updatedAt: row.updatedAt.toISOString(),
-        constructs: row.constructs.map(c => ({
-          id: c.id,
-          name: c.name,
-          range: c.range,
-          mutation: c.mutation,
-          vector: c.vector,
-          tag: c.tag,
-          host: c.host,
-          expressionLevel: c.expressionLevel,
-          solubility: c.solubility,
-          status: c.status,
-        })),
-        milestones: row.milestones.map(m => ({
-          id: m.id,
-          stage: m.stage,
-          title: m.title,
-          status: m.status,
-          params: safeJson<MilestoneParams>(m.paramsJson, {}),
-          notes: m.notes,
-          recordedAt: m.recordedAt,
-        })),
-        deliverables: row.deliverables.map(d => ({
-          id: d.id,
-          kind: d.kind,
-          title: d.title,
-          version: d.version,
-          status: d.status,
-          deliveredAt: d.deliveredAt,
-          notes: d.notes,
-          hasFile: Boolean(d.fileRef && !d.fileRef.startsWith('local-dir://')),
-          externalUrl: d.fileRef && /^https?:\/\//i.test(d.fileRef) ? d.fileRef : null,
-        })),
-      },
-    },
-  }
+  return evaluateSharedProjectAccess(row, providedPasscode)
 }
 
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }) {

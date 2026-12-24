@@ -9,7 +9,7 @@
  */
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
-import { safeJson, upsertSingleKbChunk } from '@/lib/kb/chunk-utils'
+import { safeJson } from '@/lib/kb/chunk-utils'
 import { resolveJobKbContext, type JobKbContext } from '@/lib/kb/job-context'
 import { isOwnedBy, type RequestOwner } from '@/lib/eval/request-guard'
 import { runProjectRetrospective } from './retrospective'
@@ -29,6 +29,39 @@ import {
   type MilestoneParams,
 } from './constants'
 import { computeProjectDedupeKeys, stripRedundantCodeFromName } from './display'
+import { syncProjectToKb } from './project-kb-sync'
+import type { ProjectGeniusMeta } from './project-genius-types'
+
+export {
+  type ProjectGeniusServiceMeta,
+  type GeniusRiskAlertKind,
+  type ProjectGeniusRiskAlert,
+  type ProjectGeniusMeta,
+} from './project-genius-types'
+export { syncProjectToKb } from './project-kb-sync'
+export {
+  type ConstructInput,
+  addProjectConstruct,
+  updateProjectConstruct,
+  deleteProjectConstruct,
+  addProjectMilestone,
+  updateProjectMilestone,
+  deleteProjectMilestone,
+  addProjectDeliverable,
+  updateProjectDeliverable,
+  deleteProjectDeliverable,
+} from './project-subresources'
+export {
+  evaluateSharedProjectAccess,
+  projectRowToClientSafePayload,
+  redactInternalText,
+  sanitizeExternalUrl,
+  sanitizeMilestoneParamsForClient,
+  verifySharePasscode,
+  type ClientSafeProjectPayload,
+  type SharedProjectAccessResult,
+  type SharedProjectRowInput,
+} from './project-share-security'
 
 const KIND_LABEL: Record<string, string> = Object.fromEntries(DELIVERABLE_KINDS.map(k => [k.key, k.label]))
 const DSTATUS_LABEL: Record<string, string> = Object.fromEntries(DELIVERABLE_STATUSES.map(s => [s.key, s.label]))
@@ -66,316 +99,7 @@ async function generateProjectCode(): Promise<string> {
   return `${prefix}${Date.now().toString(36).toUpperCase().slice(-5)}`
 }
 
-/** 将项目的总览、构建体矩阵、实验进展（含踩坑复盘）与交付清单同步入库到 KbChunk */
-export async function syncProjectToKb(projectId: string): Promise<{ chunksUpserted: number }> {
-  await ensureKbSchema()
-  const project = await db.project.findUnique({
-    where: { id: projectId },
-    include: {
-      constructs: { orderBy: { createdAt: 'desc' } },
-      milestones: { orderBy: { createdAt: 'desc' } },
-      deliverables: { orderBy: { createdAt: 'desc' } },
-    },
-  })
-  if (!project) return { chunksUpserted: 0 }
 
-  const targetIds = safeJson<string[]>(project.targetIdsJson, []).filter(Boolean)
-  const jobIds = safeJson<string[]>(project.jobIdsJson, []).filter(Boolean)
-  let primaryTargetId: string | null = null
-  if (targetIds[0]) {
-    const exists = await db.kbTarget.findUnique({
-      where: { id: targetIds[0].toUpperCase() },
-      select: { id: true },
-    })
-    if (exists) primaryTargetId = exists.id
-  }
-
-  let chunksUpserted = 0
-  const stageLabel = STAGE_MAP[project.stage]?.label ?? project.stage
-  const leadMeta = await readProjectLeadMeta(project.id)
-
-  // 1) 项目总览 chunk
-  const overviewLines = [
-    `项目编号: ${project.code}`,
-    `项目名称: ${project.name}`,
-    `当前阶段: ${stageLabel}（优先级: ${project.priority}）`,
-    project.clientOrg ? `客户/合作单位: ${project.clientOrg}${project.clientContact ? `（联系人: ${project.clientContact}）` : ''}` : '',
-    project.owner ? `项目负责人: ${project.owner}` : '',
-    leadMeta?.bdOwner ? `BD/跟进人: ${leadMeta.bdOwner}` : '',
-    leadMeta?.leadSource ? `线索来源: ${leadMeta.leadSource}` : '',
-    leadMeta?.estimatedBudget ? `预计预算: ${leadMeta.estimatedBudget}` : '',
-    typeof leadMeta?.winProbability === 'number' ? `意向概率: ${leadMeta.winProbability}%` : '',
-    leadMeta?.nextFollowUpAt ? `下次跟进日期: ${leadMeta.nextFollowUpAt}` : '',
-    project.methodGoal ? `目标技术路线: ${project.methodGoal}` : '',
-    targetIds.length ? `关联靶点: ${targetIds.join(', ')}` : '',
-    jobIds.length ? `关联评估作业: ${jobIds.join(', ')}` : '',
-    project.startDate || project.dueDate ? `计划周期: ${project.startDate || '未定'} ~ ${project.dueDate || '未定'}` : '',
-    project.deliveredAt ? `交付日期: ${project.deliveredAt}` : '',
-    project.geniusCode || project.geniusServiceId ? `Genius LIMS 绑定: ${project.geniusCode || project.geniusServiceId}` : '',
-    project.summary ? `\n【项目背景与目标】\n${project.summary}` : '',
-  ].filter(Boolean)
-
-  if (await upsertSingleKbChunk({
-    id: `project:${project.id}:overview`,
-    targetId: primaryTargetId,
-    entityType: 'project_note',
-    entityId: project.id,
-    sourceType: 'project_overview',
-    section: 'overview',
-    citationAnchor: `[项目:${project.code}]`,
-    title: `${project.code} · ${project.name}（项目总览 · ${stageLabel}）`,
-    content: overviewLines.join('\n'),
-    metadata: { projectId: project.id, code: project.code, stage: project.stage, targetIds, jobIds },
-  })) {
-    chunksUpserted++
-  }
-
-  // 2) 构建体矩阵 chunk（Constructs）
-  if (project.constructs.length > 0) {
-    const cLines: string[] = [`项目 ${project.code}（${project.name}）构建体设计及筛选结果（共 ${project.constructs.length} 个）：`]
-    for (const c of project.constructs) {
-      const st = CONSTRUCT_STATUS_MAP[c.status] ?? c.status
-      const attrs = [
-        c.range ? `区间 ${c.range}` : '',
-        c.mutation ? `突变/截短: ${c.mutation}` : '',
-        c.vector ? `载体: ${c.vector}` : '',
-        c.tag ? `标签: ${c.tag}` : '',
-        c.host ? `宿主: ${c.host}` : '',
-        c.expressionLevel ? `表达量: ${c.expressionLevel}` : '',
-        c.solubility ? `可溶性: ${c.solubility}` : '',
-      ].filter(Boolean)
-      cLines.push(`- [${st}] ${c.name}${c.targetId ? ` (${c.targetId})` : ''}：${attrs.join(' | ') || '基础设计'}${c.notes ? `\n  结论/备注：${c.notes}` : ''}`)
-    }
-    if (await upsertSingleKbChunk({
-      id: `project:${project.id}:constructs`,
-      targetId: primaryTargetId,
-      entityType: 'project_note',
-      entityId: project.id,
-      sourceType: 'project_constructs',
-      section: 'constructs',
-      citationAnchor: `[项目构建体:${project.code}]`,
-      title: `${project.code} · ${project.name}（构建体设计与筛选结果）`,
-      content: cLines.join('\n').slice(0, 10_000),
-      metadata: { projectId: project.id, code: project.code, constructCount: project.constructs.length, targetIds },
-    })) {
-      chunksUpserted++
-    }
-  }
-
-  // 3) 实验进展与踩坑复盘 chunk
-  if (project.milestones.length > 0) {
-    const mLines: string[] = [`项目 ${project.code}（${project.name}）共记录 ${project.milestones.length} 条实验进展与复盘：`]
-    for (const m of project.milestones) {
-      const mStage = STAGE_MAP[m.stage]?.label ?? m.stage
-      const mStatus = MSTATUS_LABEL[m.status] ?? m.status
-      const params = safeJson<MilestoneParams>(m.paramsJson, {})
-      const pPairs = [
-        params.constructRange ? `构建区间: ${params.constructRange}` : '',
-        params.vector ? `载体: ${params.vector}` : '',
-        params.host ? `宿主: ${params.host}` : '',
-        params.detergent ? `去垢剂: ${params.detergent}` : '',
-        params.buffer ? `缓冲液: ${params.buffer}` : '',
-        params.yieldMgPerL ? `产率: ${params.yieldMgPerL}` : '',
-        params.purityPct ? `纯度: ${params.purityPct}` : '',
-        params.gridType ? `载网/制样: ${params.gridType}` : '',
-        params.resolutionA ? `分辨率: ${params.resolutionA} Å` : '',
-      ].filter(Boolean)
-      mLines.push(
-        `\n- [${mStage} · ${mStatus}] ${m.title}${m.recordedAt ? `（${m.recordedAt}）` : ''}${m.owner ? ` · 执行人: ${m.owner}` : ''}`
-        + (pPairs.length ? `\n  实验参数：${pPairs.join(' | ')}` : '')
-        + (m.notes ? `\n  过程记录：${m.notes}` : '')
-        + (m.lessonsLearned ? `\n  复盘/避坑经验：${m.lessonsLearned}` : ''),
-      )
-    }
-
-    if (await upsertSingleKbChunk({
-      id: `project:${project.id}:execution`,
-      targetId: primaryTargetId,
-      entityType: 'project_note',
-      entityId: project.id,
-      sourceType: 'project_execution',
-      section: 'execution',
-      citationAnchor: `[项目实验:${project.code}]`,
-      title: `${project.code} · ${project.name}（实验进展与避坑复盘）`,
-      content: mLines.join('\n').slice(0, 12_000),
-      metadata: { projectId: project.id, code: project.code, milestoneCount: project.milestones.length, targetIds },
-    })) {
-      chunksUpserted++
-    }
-  }
-
-  // 4) 交付物清单 chunk
-  if (project.deliverables.length > 0) {
-    const dLines: string[] = [`项目 ${project.code}（${project.name}）交付物清单（共 ${project.deliverables.length} 项）：`]
-    for (const d of project.deliverables) {
-      const kLabel = KIND_LABEL[d.kind] ?? d.kind
-      const sLabel = DSTATUS_LABEL[d.status] ?? d.status
-      dLines.push(
-        `- [${kLabel} · ${sLabel}] ${d.title}${d.version ? ` (${d.version})` : ''}${d.deliveredAt ? ` · 交付于 ${d.deliveredAt}` : ''}${d.fileRef ? ` · ${d.fileRef.startsWith('local-dir://') ? `本地目录: ${d.fileRef.slice('local-dir://'.length)}` : `路径/链接: ${d.fileRef}`}` : ''}${d.notes ? `\n  说明：${d.notes}` : ''}`,
-      )
-    }
-    if (await upsertSingleKbChunk({
-      id: `project:${project.id}:delivery`,
-      targetId: primaryTargetId,
-      entityType: 'project_note',
-      entityId: project.id,
-      sourceType: 'project_delivery',
-      section: 'delivery',
-      citationAnchor: `[项目交付:${project.code}]`,
-      title: `${project.code} · ${project.name}（交付物与验收记录）`,
-      content: dLines.join('\n').slice(0, 8000),
-      metadata: { projectId: project.id, code: project.code, deliverableCount: project.deliverables.length, targetIds },
-    })) {
-      chunksUpserted++
-    }
-  }
-
-  return { chunksUpserted }
-}
-
-export interface ProjectGeniusServiceMeta {
-  serviceId: string
-  orderId: string
-  code: string
-  contractNo: string
-  name: string
-  category: string
-  status: string
-  sampleCount: number
-  sampleNames?: string[]
-  nodeCount: number
-  reportCount: number
-  updatedAt?: string
-  samples?: Array<{
-    sampleCode: string
-    sampleName: string
-    sampleType: string
-    concentration: string
-    volume: string
-    molecularWeight: string
-    bufferComposition: string
-    preFreezeStorage: string
-    longTermStorage: string
-    technicalGoal: string
-  }>
-  nodes?: Array<{
-    id: string
-    name: string
-    status: string
-    cycleDescription: string
-    cycleDays?: number | null
-    cycleIsWorkdays?: boolean
-    startedAt?: string
-    endedAt?: string
-    deadline?: string
-    plannedStartDate?: string
-    plannedDueDate?: string
-    actualStartDate?: string
-    actualDeliveredDate?: string
-    varianceDays?: number | null
-    deliverables: Array<{
-      id: string
-      name: string
-      status: string
-      category: string
-      description: string
-      submittedAt?: string
-      attachmentCount: number
-      attachments?: Array<{
-        id: string
-        fileName: string
-        filePath: string
-        fileSize: number
-        fileType: string
-        fileExtension: string
-        uploadedAt: string
-      }>
-      updatedAt: string
-    }>
-  }>
-  contract?: {
-    id: string
-    contractNo: string
-    companyName: string
-    unitName: string
-    customerName: string
-    salesName: string
-    operatorNames: string[]
-    totalAmount: string
-    currency: string
-    signDateStart: string
-    signDateEnd: string
-    status: string
-    serviceTypes: string
-    notes: string
-  } | null
-  molecularSieveRecords?: Array<{
-    id: string
-    title: string
-    columnType: string
-    buffer: string
-    flowRate: string
-    peakSummary: string
-    recordedAt: string
-    attachments: Array<{
-      id: string
-      fileName: string
-      filePath: string
-      fileSize: number
-      fileType: string
-      fileExtension: string
-      uploadedAt: string
-    }>
-  }>
-  cryoReports?: Array<{
-    id: string
-    prepDate: string
-    experimenter: string
-    boxCount: number
-    sampleCount: number
-  }>
-  reports?: Array<{
-    id: string
-    title: string
-    reportType: string
-    status: string
-    version: string
-    deliveredAt: string
-    summary: string
-    fileUrl: string
-  }>
-  feeds?: Array<{
-    id: string
-    message: string
-    actor: string
-    createdAt: string
-  }>
-}
-
-export type GeniusRiskAlertKind =
-  | 'lims_node_delayed'
-  | 'lims_due_collision'
-  | 'lims_anomaly_report'
-  | 'lims_stalled_service'
-
-export interface ProjectGeniusRiskAlert {
-  alertKey: string
-  kind: GeniusRiskAlertKind
-  severity: 'high' | 'medium'
-  serviceCode: string
-  title: string
-  detail: string
-  detectedAt: string
-  acknowledgedAt?: string | null
-}
-
-export interface ProjectGeniusMeta {
-  businessType?: string
-  projectType?: string
-  lastActivityAt?: string
-  services?: ProjectGeniusServiceMeta[]
-  riskAlerts?: ProjectGeniusRiskAlert[]
-}
 
 export async function listProjects(opts: { q?: string; stage?: string; priority?: string } = {}) {
   await ensureKbSchema()
@@ -1428,235 +1152,7 @@ export async function unlinkJobFromProject(projectId: string, jobId: string) {
 
 /* ---------------- 构建体（ProjectConstruct）CRUD ---------------- */
 
-export interface ConstructInput {
-  name: string
-  targetId?: string
-  range?: string
-  mutation?: string
-  vector?: string
-  tag?: string
-  host?: string
-  status?: string
-  expressionLevel?: string
-  solubility?: string
-  sequence?: string
-  notes?: string
-}
 
-export async function addProjectConstruct(projectId: string, input: ConstructInput) {
-  await ensureKbSchema()
-  const c = await db.projectConstruct.create({
-    data: {
-      projectId,
-      name: input.name.trim(),
-      targetId: input.targetId?.trim().toUpperCase() || null,
-      range: input.range?.trim() || null,
-      mutation: input.mutation?.trim() || null,
-      vector: input.vector?.trim() || null,
-      tag: input.tag?.trim() || null,
-      host: input.host?.trim() || null,
-      status: input.status || 'designing',
-      expressionLevel: input.expressionLevel?.trim() || null,
-      solubility: input.solubility?.trim() || null,
-      sequence: input.sequence?.replace(/\s+/g, '').toUpperCase() || null,
-      notes: input.notes?.trim() || null,
-    },
-  })
-  await db.projectActivity.create({
-    data: {
-      projectId,
-      action: 'construct_added',
-      detail: `新增构建体「${c.name}」（${c.host || '待定宿主'} · ${CONSTRUCT_STATUS_MAP[c.status] ?? c.status}），已同步知识库`,
-      actor: '成员',
-    },
-  })
-  await syncProjectToKb(projectId)
-  return c
-}
-
-export async function updateProjectConstruct(projectId: string, constructId: string, patch: Partial<ConstructInput>) {
-  await ensureKbSchema()
-  await db.projectConstruct.updateMany({
-    where: { id: constructId, projectId },
-    data: {
-      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
-      ...(patch.targetId !== undefined ? { targetId: patch.targetId?.trim().toUpperCase() || null } : {}),
-      ...(patch.range !== undefined ? { range: patch.range?.trim() || null } : {}),
-      ...(patch.mutation !== undefined ? { mutation: patch.mutation?.trim() || null } : {}),
-      ...(patch.vector !== undefined ? { vector: patch.vector?.trim() || null } : {}),
-      ...(patch.tag !== undefined ? { tag: patch.tag?.trim() || null } : {}),
-      ...(patch.host !== undefined ? { host: patch.host?.trim() || null } : {}),
-      ...(patch.status !== undefined ? { status: patch.status } : {}),
-      ...(patch.expressionLevel !== undefined ? { expressionLevel: patch.expressionLevel?.trim() || null } : {}),
-      ...(patch.solubility !== undefined ? { solubility: patch.solubility?.trim() || null } : {}),
-      ...(patch.notes !== undefined ? { notes: patch.notes?.trim() || null } : {}),
-    },
-  })
-  await syncProjectToKb(projectId)
-}
-
-export async function deleteProjectConstruct(projectId: string, constructId: string) {
-  await ensureKbSchema()
-  await db.projectConstruct.deleteMany({ where: { id: constructId, projectId } })
-  await syncProjectToKb(projectId)
-}
-
-/* ---------------- 实验节点（ProjectMilestone）CRUD ---------------- */
-
-export async function addProjectMilestone(
-  projectId: string,
-  input: {
-    stage: string
-    title: string
-    status?: string
-    owner?: string
-    params?: MilestoneParams
-    notes?: string
-    lessonsLearned?: string
-    recordedAt?: string
-  },
-) {
-  await ensureKbSchema()
-  const m = await db.projectMilestone.create({
-    data: {
-      projectId,
-      stage: STAGE_MAP[input.stage] ? input.stage : 'expression',
-      title: input.title.trim(),
-      status: input.status || 'in_progress',
-      owner: input.owner?.trim() || null,
-      paramsJson: input.params ? JSON.stringify(input.params) : null,
-      notes: input.notes?.trim() || null,
-      lessonsLearned: input.lessonsLearned?.trim() || null,
-      recordedAt: input.recordedAt || new Date().toISOString().slice(0, 10),
-    },
-  })
-  await db.projectActivity.create({
-    data: {
-      projectId,
-      action: 'milestone_added',
-      detail: `新增实验节点「${m.title}」（${STAGE_MAP[m.stage]?.label ?? m.stage} · ${MSTATUS_LABEL[m.status] ?? m.status}），已自动沉淀至知识库`,
-      actor: m.owner || '成员',
-    },
-  })
-  await syncProjectToKb(projectId)
-  if (m.status === 'blocked' || m.status === 'failed') {
-    await runProjectRetrospective(projectId, 'blocked_or_failed_milestone').catch(() => undefined)
-  }
-  return m
-}
-
-export async function updateProjectMilestone(
-  projectId: string,
-  milestoneId: string,
-  patch: {
-    stage?: string
-    title?: string
-    status?: string
-    owner?: string
-    params?: MilestoneParams
-    notes?: string
-    lessonsLearned?: string
-    recordedAt?: string
-  },
-) {
-  await ensureKbSchema()
-  await db.projectMilestone.updateMany({
-    where: { id: milestoneId, projectId },
-    data: {
-      ...(patch.stage !== undefined && STAGE_MAP[patch.stage] ? { stage: patch.stage } : {}),
-      ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
-      ...(patch.status !== undefined ? { status: patch.status } : {}),
-      ...(patch.owner !== undefined ? { owner: patch.owner?.trim() || null } : {}),
-      ...(patch.params !== undefined ? { paramsJson: JSON.stringify(patch.params) } : {}),
-      ...(patch.notes !== undefined ? { notes: patch.notes?.trim() || null } : {}),
-      ...(patch.lessonsLearned !== undefined ? { lessonsLearned: patch.lessonsLearned?.trim() || null } : {}),
-      ...(patch.recordedAt !== undefined ? { recordedAt: patch.recordedAt || null } : {}),
-    },
-  })
-  await syncProjectToKb(projectId)
-  if (patch.status === 'blocked' || patch.status === 'failed') {
-    await runProjectRetrospective(projectId, 'blocked_or_failed_milestone').catch(() => undefined)
-  }
-}
-
-export async function deleteProjectMilestone(projectId: string, milestoneId: string) {
-  await ensureKbSchema()
-  await db.projectMilestone.deleteMany({ where: { id: milestoneId, projectId } })
-  await syncProjectToKb(projectId)
-}
-
-/* ---------------- 交付物（ProjectDeliverable）CRUD ---------------- */
-
-export async function addProjectDeliverable(
-  projectId: string,
-  input: {
-    kind: string
-    title: string
-    version?: string
-    status?: string
-    fileRef?: string
-    notes?: string
-    deliveredAt?: string
-  },
-) {
-  await ensureKbSchema()
-  const d = await db.projectDeliverable.create({
-    data: {
-      projectId,
-      kind: input.kind || 'other',
-      title: input.title.trim(),
-      version: input.version?.trim() || 'v1.0',
-      status: input.status || 'draft',
-      fileRef: input.fileRef?.trim() || null,
-      notes: input.notes?.trim() || null,
-      deliveredAt: input.deliveredAt || (input.status === 'delivered' || input.status === 'accepted' ? new Date().toISOString().slice(0, 10) : null),
-    },
-  })
-  await db.projectActivity.create({
-    data: {
-      projectId,
-      action: 'deliverable_added',
-      detail: `新增交付物「${d.title}」(${KIND_LABEL[d.kind] ?? d.kind} · ${DSTATUS_LABEL[d.status] ?? d.status})`,
-      actor: '成员',
-    },
-  })
-  await syncProjectToKb(projectId)
-  return d
-}
-
-export async function updateProjectDeliverable(
-  projectId: string,
-  deliverableId: string,
-  patch: {
-    kind?: string
-    title?: string
-    version?: string
-    status?: string
-    fileRef?: string
-    notes?: string
-  },
-) {
-  await ensureKbSchema()
-  await db.projectDeliverable.updateMany({
-    where: { id: deliverableId, projectId },
-    data: {
-      ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
-      ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
-      ...(patch.version !== undefined ? { version: patch.version?.trim() || null } : {}),
-      ...(patch.status !== undefined ? { status: patch.status } : {}),
-      ...(patch.fileRef !== undefined ? { fileRef: patch.fileRef?.trim() || null } : {}),
-      ...(patch.notes !== undefined ? { notes: patch.notes?.trim() || null } : {}),
-      ...(patch.status === 'delivered' || patch.status === 'accepted' ? { deliveredAt: new Date().toISOString().slice(0, 10) } : {}),
-    },
-  })
-  await syncProjectToKb(projectId)
-}
-
-export async function deleteProjectDeliverable(projectId: string, deliverableId: string) {
-  await ensureKbSchema()
-  await db.projectDeliverable.deleteMany({ where: { id: deliverableId, projectId } })
-  await syncProjectToKb(projectId)
-}
 
 /* ---------------- 结构化客户进展汇报生成（Markdown） ---------------- */
 
