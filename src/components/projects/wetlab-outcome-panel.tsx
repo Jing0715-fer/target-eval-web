@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
+  Download,
   FlaskConical,
   LoaderCircle,
   Sparkles,
@@ -72,6 +75,8 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
+  const [exportingContract, setExportingContract] = useState(false)
+  const [copiedCurl, setCopiedCurl] = useState(false)
 
   // 表单字段
   const [stage, setStage] = useState<(typeof OUTCOME_STAGES)[number]>('cryo_screen')
@@ -118,6 +123,67 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
 
   function toggleFailure(key: FailureKey) {
     setFailureTaxonomy(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key].slice(0, 6)))
+  }
+
+  async function handleExportContract() {
+    if (exportingContract) return
+    setExportingContract(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(detail.id)}/outcome-contract`)
+      const data = await res.json()
+      if (!res.ok || !data?.ok) {
+        setError(data?.error || '导出先验契约 JSON 失败')
+        return
+      }
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      const safeCode = (detail.geniusCode || detail.code || detail.id).replace(/[^A-Za-z0-9._-]+/g, '-')
+      a.href = url
+      a.download = `${safeCode}-outcome-contract-v1.json`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      setSuccessMsg('已导出脱敏先验契约 JSON（可直接供 StructAgent / MolVision 初始化消费）')
+    } catch {
+      setError('导出先验契约 JSON 异常，请稍后重试')
+    } finally {
+      setExportingContract(false)
+    }
+  }
+
+  async function handleCopyIngestCurl() {
+    setError(null)
+    const origin = typeof window !== 'undefined' ? window.location.origin : ''
+    const projectCode = detail.geniusCode || detail.code
+    const firstTarget = detail.targetIds[0] || ''
+    const sampleBody = JSON.stringify({
+      schemaVersion: TARGET_OUTCOME_SCHEMA_VERSION,
+      sourceSystem: 'struct_agent',
+      projectCode,
+      externalRunId: `run-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-001`,
+      ...(firstTarget ? { targetId: firstTarget } : {}),
+      constructName: detail.constructs[0]?.name || 'WT',
+      stage: 'data_collect',
+      verdict: 'success',
+      finalResolutionA: 2.8,
+      particleCount: 180000,
+    })
+    const cmd = [
+      `curl -X POST "${origin}/api/integrations/outcomes/ingest"`,
+      '  -H "Content-Type: application/json"',
+      '  -H "Authorization: Bearer $INTEGRATION_API_TOKEN"',
+      `  -d '${sampleBody}'`,
+    ].join(' \\\n')
+    try {
+      await navigator.clipboard.writeText(cmd)
+      setCopiedCurl(true)
+      window.setTimeout(() => setCopiedCurl(false), 1800)
+    } catch {
+      setError('无法写入剪贴板，请检查浏览器权限')
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -214,18 +280,39 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setFormOpen(v => !v)
-            setError(null)
-          }}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#18181b] px-3 text-xs font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.16)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa]"
-        >
-          <FlaskConical className="size-3.5" />
-          回流湿实验 / 制样结果
-          {formOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleExportContract()}
+            disabled={exportingContract}
+            title="下载当前项目的脱敏构建体序列与本中心实测先验 JSON"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/80 bg-white px-2.5 text-[11.5px] font-medium text-foreground/85 transition hover:bg-[#f2f3f6] disabled:opacity-60 dark:bg-[#0d0f15] dark:hover:bg-[#1e222e]"
+          >
+            {exportingContract ? <LoaderCircle className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+            导出先验 JSON
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCopyIngestCurl()}
+            title="复制下游工具链回推 /api/integrations/outcomes/ingest 的标准 curl 示例"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/80 bg-white px-2.5 text-[11.5px] font-medium text-foreground/85 transition hover:bg-[#f2f3f6] dark:bg-[#0d0f15] dark:hover:bg-[#1e222e]"
+          >
+            {copiedCurl ? <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="size-3.5" />}
+            {copiedCurl ? '已复制 curl' : '复制回推示例'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFormOpen(v => !v)
+              setError(null)
+            }}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#18181b] px-3 text-xs font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.16)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa]"
+          >
+            <FlaskConical className="size-3.5" />
+            回流湿实验 / 制样结果
+            {formOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+          </button>
+        </div>
       </div>
 
       {/* 本中心实测先验卡片区 */}
