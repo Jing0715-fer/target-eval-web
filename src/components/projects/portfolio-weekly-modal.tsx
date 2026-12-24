@@ -7,6 +7,7 @@ import {
   Download,
   FileText,
   LoaderCircle,
+  Printer,
   RefreshCw,
   X,
 } from 'lucide-react'
@@ -26,9 +27,10 @@ export function PortfolioWeeklyModal({
 }) {
   const [rangeDays, setRangeDays] = useState(7)
   const [sanitizeForClient, setSanitizeForClient] = useState(true)
+  const [maskClientTargetPairing, setMaskClientTargetPairing] = useState(true)
   const [title, setTitle] = useState('')
   const [loading, setLoading] = useState(false)
-  const [downloading, setDownloading] = useState<'html' | 'md' | null>(null)
+  const [downloading, setDownloading] = useState<'html' | 'md' | 'pdf' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [report, setReport] = useState<PortfolioWeeklyReportResult | null>(null)
   const [copied, setCopied] = useState(false)
@@ -44,6 +46,7 @@ export function PortfolioWeeklyModal({
           ids: projectIds,
           rangeDays,
           sanitizeForClient,
+          maskClientTargetPairing,
           title: title.trim() || undefined,
           format: 'json',
         }),
@@ -59,12 +62,12 @@ export function PortfolioWeeklyModal({
     } finally {
       setLoading(false)
     }
-  }, [projectIds, rangeDays, sanitizeForClient, title])
+  }, [projectIds, rangeDays, sanitizeForClient, maskClientTargetPairing, title])
 
   useEffect(() => {
     if (!open) return
     void loadReport()
-  }, [open, rangeDays, sanitizeForClient]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, rangeDays, sanitizeForClient, maskClientTargetPairing]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open) return null
 
@@ -75,10 +78,11 @@ export function PortfolioWeeklyModal({
     setTimeout(() => setCopied(false), 1800)
   }
 
-  async function handleDownload(format: 'html' | 'md') {
+  async function handleDownload(format: 'html' | 'md' | 'pdf') {
     setDownloading(format)
     setError(null)
     try {
+      const isPdfPreview = format === 'pdf'
       const res = await fetch('/api/projects/portfolio-report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -86,8 +90,10 @@ export function PortfolioWeeklyModal({
           ids: projectIds,
           rangeDays,
           sanitizeForClient,
+          maskClientTargetPairing,
           title: title.trim() || undefined,
-          format,
+          format: isPdfPreview ? 'html' : format,
+          preview: isPdfPreview,
         }),
       })
       if (!res.ok) {
@@ -97,6 +103,11 @@ export function PortfolioWeeklyModal({
       }
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
+      if (isPdfPreview) {
+        window.open(url, '_blank', 'noopener,noreferrer')
+        setTimeout(() => URL.revokeObjectURL(url), 60_000)
+        return
+      }
       const a = document.createElement('a')
       a.href = url
       a.download = `portfolio-weekly-${new Date().toISOString().slice(0, 10)}.${format}`
@@ -165,6 +176,19 @@ export function PortfolioWeeklyModal({
               className="size-3.5 accent-indigo-600"
             />
             对外脱敏口径
+          </label>
+
+          <label
+            title="保密红线：汇总表中隐藏具体客户与具体靶点的一一对应关系"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200/85 bg-white px-2.5 py-1 text-[11px] text-foreground dark:border-white/10 dark:bg-white/[0.04]"
+          >
+            <input
+              type="checkbox"
+              checked={maskClientTargetPairing}
+              onChange={e => setMaskClientTargetPairing(e.target.checked)}
+              className="size-3.5 accent-indigo-600"
+            />
+            客户-靶点保密脱敏
           </label>
 
           <input
@@ -268,10 +292,19 @@ export function PortfolioWeeklyModal({
               type="button"
               disabled={!report || Boolean(downloading)}
               onClick={() => void handleDownload('html')}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#18181b] px-3.5 text-xs font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] transition hover:bg-[#27272a] disabled:opacity-50 dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa] dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200/85 bg-white px-3 text-xs font-medium transition hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04]"
             >
               {downloading === 'html' ? <LoaderCircle className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
-              导出 HTML 简报
+              下载 HTML
+            </button>
+            <button
+              type="button"
+              disabled={!report || Boolean(downloading)}
+              onClick={() => void handleDownload('pdf')}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#18181b] px-3.5 text-xs font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] transition hover:bg-[#27272a] disabled:opacity-50 dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa] dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]"
+            >
+              {downloading === 'pdf' ? <LoaderCircle className="size-3.5 animate-spin" /> : <Printer className="size-3.5" />}
+              打印 / 存 PDF
             </button>
           </div>
         </div>

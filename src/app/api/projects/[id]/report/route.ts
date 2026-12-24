@@ -33,6 +33,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     const mode = url.searchParams.get('mode')?.toLowerCase()
     const rangeDays = parseRangeDays(url.searchParams.get('rangeDays'))
     const sanitize = url.searchParams.get('sanitize') !== '0'
+    const preview = url.searchParams.get('preview') === '1' || url.searchParams.get('preview') === 'true'
 
     if (format === 'docx') {
       const docx = await buildProjectDocxBuffer(id)
@@ -44,6 +45,38 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
         status: 200,
         headers: {
           'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'Content-Disposition': `attachment; filename="${encodeURIComponent(filename)}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+          'Cache-Control': 'no-store',
+        },
+      })
+    }
+
+    if (format === 'md' || format === 'markdown') {
+      const today = new Date().toISOString().slice(0, 10)
+      if (mode === 'client_weekly') {
+        const weekly = await buildClientWeeklyReport(id, { rangeDays, sanitizeForClient: sanitize })
+        if (!weekly) {
+          return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
+        }
+        const filename = `${weekly.code}-客户进展周报-${today}.md`
+        return new NextResponse(weekly.markdown, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/markdown; charset=utf-8',
+            'Content-Disposition': `attachment; filename="${encodeURIComponent(filename)}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+            'Cache-Control': 'no-store',
+          },
+        })
+      }
+      const rep = await buildProjectMarkdownReport(id)
+      if (!rep) {
+        return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
+      }
+      const filename = `${rep.code}-项目进展报告-${today}.md`
+      return new NextResponse(rep.markdown, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
           'Content-Disposition': `attachment; filename="${encodeURIComponent(filename)}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
           'Cache-Control': 'no-store',
         },
@@ -63,13 +96,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
         stageLabel: weekly.stageLabel,
         progress: weekly.progress,
         markdown: weekly.markdown,
+        stats: weekly.stats,
+        sanitized: sanitize,
       })
       const filename = `${weekly.code}-客户进展周报-${new Date().toISOString().slice(0, 10)}.html`
       return new NextResponse(html, {
         status: 200,
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
-          'Content-Disposition': `attachment; filename="${encodeURIComponent(filename)}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+          'Content-Disposition': `${preview ? 'inline' : 'attachment'}; filename="${encodeURIComponent(filename)}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
           'Cache-Control': 'no-store',
         },
       })
@@ -138,6 +173,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         stageLabel: weekly.stageLabel,
         progress: weekly.progress,
         markdown: body.markdown?.trim() || weekly.markdown,
+        stats: weekly.stats,
+        sanitized: body.sanitizeForClient !== false,
       })
       return new NextResponse(html, {
         status: 200,

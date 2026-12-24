@@ -320,8 +320,7 @@ function inlineMdToHtml(s: string): string {
     .replace(/`([^`]+)`/g, '<code>$1</code>')
 }
 
-/** 将结构化 Markdown 周报渲染为独立的精美 HTML 客户简报（可直接发给客户或打印为 PDF） */
-export function renderClientWeeklyHtml(opts: {
+export interface ClientWeeklyHtmlOptions {
   code: string
   name: string
   clientOrg?: string | null
@@ -329,17 +328,34 @@ export function renderClientWeeklyHtml(opts: {
   stageLabel: string
   progress: number
   markdown: string
-}): string {
+  /** 可选：顶部 KPI 概览带数据 */
+  stats?: {
+    constructCount?: number
+    milestoneCount?: number
+    deliverableCount?: number
+    geniusServiceCount?: number
+    customKpis?: Array<{ label: string; value: string; hint?: string }>
+  }
+  /** 可选：文档副标题，默认「客户进展周报」 */
+  documentSubtitle?: string
+  /** 可选：是否处于对外脱敏模式，用于页头徽标展示 */
+  sanitized?: boolean
+  /** 可选：是否在顶部显示打印/另存 PDF 工具条（打印时自动隐藏），默认 true */
+  showPrintToolbar?: boolean
+}
+
+/** 将结构化 Markdown 周报渲染为 A4 打印就绪的 Linear × Benchling 风格 HTML 客户简报 */
+export function renderClientWeeklyHtml(opts: ClientWeeklyHtmlOptions): string {
   const lines = opts.markdown.split(/\r?\n/)
   const htmlParts: string[] = []
-  let inList = false
+  let listTag: 'ul' | 'ol' | null = null
   let inTable = false
   let tableHeaderDone = false
 
   const closeList = () => {
-    if (inList) {
-      htmlParts.push('</ul>')
-      inList = false
+    if (listTag) {
+      htmlParts.push(`</${listTag}>`)
+      listTag = null
     }
   }
   const closeTable = () => {
@@ -389,7 +405,7 @@ export function renderClientWeeklyHtml(opts: {
 
     if (trimmed.startsWith('# ')) {
       closeList()
-      // 主标题已展示在顶部品牌 Banner 中，跳过重复 H1
+      // 主标题已展示在顶部页头中，跳过重复 H1
       continue
     }
     if (trimmed.startsWith('## ')) {
@@ -408,11 +424,22 @@ export function renderClientWeeklyHtml(opts: {
       continue
     }
     if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-      if (!inList) {
+      if (listTag !== 'ul') {
+        closeList()
         htmlParts.push('<ul>')
-        inList = true
+        listTag = 'ul'
       }
       htmlParts.push(`<li>${inlineMdToHtml(trimmed.slice(2))}</li>`)
+      continue
+    }
+    const olMatch = trimmed.match(/^\d+\.\s+(.+)$/)
+    if (olMatch) {
+      if (listTag !== 'ol') {
+        closeList()
+        htmlParts.push('<ol>')
+        listTag = 'ol'
+      }
+      htmlParts.push(`<li>${inlineMdToHtml(olMatch[1])}</li>`)
       continue
     }
 
@@ -422,172 +449,407 @@ export function renderClientWeeklyHtml(opts: {
   closeList()
   closeTable()
 
+  const clampedProgress = Math.max(0, Math.min(100, Math.round(opts.progress)))
+  const subtitle = opts.documentSubtitle?.trim() || '客户进展周报'
+  const showToolbar = opts.showPrintToolbar !== false
+
+  const kpiItems: Array<{ label: string; value: string; hint?: string }> =
+    opts.stats?.customKpis && opts.stats.customKpis.length > 0
+      ? opts.stats.customKpis.slice(0, 4)
+      : opts.stats
+        ? [
+            { label: '当前进度', value: `${clampedProgress}%`, hint: opts.stageLabel },
+            { label: '构建体设计', value: `${opts.stats.constructCount ?? 0}`, hint: '有效构建体' },
+            { label: '本期关键节点', value: `${opts.stats.milestoneCount ?? 0}`, hint: '实验里程碑' },
+            {
+              label: '交付与 LIMS',
+              value: `${opts.stats.deliverableCount ?? 0} / ${opts.stats.geniusServiceCount ?? 0}`,
+              hint: '交付物 / 关联服务',
+            },
+          ]
+        : []
+
+  const kpiGridHtml =
+    kpiItems.length > 0
+      ? `<section class="kpi-grid">${kpiItems
+          .map(
+            item => `<div class="kpi-card">
+          <div class="kpi-label">${escapeHtml(item.label)}</div>
+          <div class="kpi-value">${escapeHtml(item.value)}</div>
+          ${item.hint ? `<div class="kpi-hint">${escapeHtml(item.hint)}</div>` : ''}
+        </div>`,
+          )
+          .join('')}</section>`
+      : ''
+
+  const sanitizedBadgeHtml =
+    opts.sanitized === true
+      ? '<span class="pill pill-safe">对外脱敏版</span>'
+      : opts.sanitized === false
+        ? '<span class="pill pill-internal">内部完整版</span>'
+        : ''
+
+  const toolbarHtml = showToolbar
+    ? `<div class="print-toolbar">
+    <div class="toolbar-left">
+      <span class="toolbar-brand">TargetEval Studio</span>
+      <span class="toolbar-sep">·</span>
+      <span class="toolbar-code">${escapeHtml(opts.code)}</span>
+      ${sanitizedBadgeHtml}
+    </div>
+    <button type="button" class="print-btn" onclick="window.print()">打印 / 另存为 PDF</button>
+  </div>`
+    : ''
+
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>${escapeHtml(opts.code)} · ${escapeHtml(opts.name)} — 客户进展周报</title>
+<title>${escapeHtml(opts.code)} · ${escapeHtml(opts.name)} — ${escapeHtml(subtitle)}</title>
 <style>
-  :root { color-scheme: light; }
+  :root {
+    color-scheme: light;
+    --ink: #0f172a;
+    --ink-muted: #475569;
+    --ink-subtle: #64748b;
+    --border: #e2e8f0;
+    --surface: #f8fafc;
+    --cobalt: #2563eb;
+    --cobalt-soft: #eff6ff;
+    --cobalt-border: #bfdbfe;
+  }
   * { box-sizing: border-box; }
+  @page {
+    size: A4;
+    margin: 14mm 12mm;
+  }
   body {
     margin: 0;
-    padding: 32px 20px 48px;
-    background: #f4f6fb;
-    color: #0f172a;
+    padding: 24px 16px 48px;
+    background: #f1f5f9;
+    color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 14px;
-    line-height: 1.7;
+    font-size: 13.5px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
   }
-  .page {
-    max-width: 900px;
-    margin: 0 auto;
+  .print-toolbar {
+    max-width: 860px;
+    margin: 0 auto 14px;
+    padding: 10px 16px;
     background: #ffffff;
-    border-radius: 18px;
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.08);
-    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   }
-  .hero {
-    position: relative;
-    padding: 28px 34px 24px;
-    background: linear-gradient(135deg, #312e81 0%, #4338ca 52%, #0d9488 100%);
-    color: #ffffff;
-  }
-  .hero-badge {
-    display: inline-flex;
+  .toolbar-left {
+    display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .toolbar-brand {
+    font-weight: 700;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .toolbar-sep { color: #cbd5e1; }
+  .toolbar-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    color: var(--cobalt);
+    font-weight: 600;
+  }
+  .print-btn {
+    appearance: none;
+    border: 1px solid #1d4ed8;
+    background: var(--cobalt);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .print-btn:hover { background: #1d4ed8; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.16);
     font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.04em;
+    line-height: 1.4;
   }
-  .hero h1 {
-    margin: 12px 0 6px;
-    font-size: 22px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
+  .pill-safe {
+    background: #ecfdf5;
+    color: #047857;
+    border: 1px solid #a7f3d0;
   }
-  .hero-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 14px;
-    font-size: 12.5px;
-    opacity: 0.92;
+  .pill-internal {
+    background: #fffbeb;
+    color: #b45309;
+    border: 1px solid #fde68a;
   }
-  .progress-wrap {
-    margin-top: 16px;
+  .page {
+    max-width: 860px;
+    margin: 0 auto;
+    background: #ffffff;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--cobalt);
+    box-shadow: 0 8px 24px -12px rgba(15, 23, 42, 0.08);
+    overflow: hidden;
+  }
+  .doc-header {
+    padding: 24px 32px 20px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  }
+  .doc-eyebrow {
     display: flex;
     align-items: center;
-    gap: 12px;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .doc-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--cobalt-soft);
+    border: 1px solid var(--cobalt-border);
+    color: #1d4ed8;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .doc-header h1 {
+    margin: 0 0 10px;
+    font-size: 21px;
+    font-weight: 700;
+    color: var(--ink);
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+  }
+  .doc-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .doc-meta strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .progress-wrap {
+    margin-top: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
   .progress-track {
     flex: 1;
-    height: 7px;
+    height: 6px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.22);
+    background: #e2e8f0;
     overflow: hidden;
   }
   .progress-fill {
     height: 100%;
     border-radius: 999px;
-    background: #5eead4;
+    background: var(--cobalt);
+  }
+  .progress-val {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--cobalt);
+    font-variant-numeric: tabular-nums;
+    min-width: 36px;
+    text-align: right;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    padding: 16px 32px 0;
+    break-inside: avoid;
+  }
+  .kpi-card {
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .kpi-label {
+    font-size: 11px;
+    color: var(--ink-subtle);
+    font-weight: 500;
+  }
+  .kpi-value {
+    margin-top: 3px;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+  }
+  .kpi-hint {
+    margin-top: 2px;
+    font-size: 10.5px;
+    color: var(--ink-subtle);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .content {
-    padding: 28px 34px 36px;
+    padding: 20px 32px 32px;
   }
   h2 {
-    margin: 26px 0 12px;
+    margin: 22px 0 10px;
     padding-bottom: 6px;
-    border-bottom: 1px solid #e2e8f0;
-    font-size: 16px;
+    border-bottom: 1px solid var(--border);
+    font-size: 15px;
     font-weight: 700;
-    color: #1e293b;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    break-after: avoid;
   }
   h2:first-child { margin-top: 4px; }
   h3 {
-    margin: 16px 0 8px;
-    font-size: 14px;
+    margin: 14px 0 6px;
+    font-size: 13.5px;
     font-weight: 600;
-    color: #334155;
+    color: #1e293b;
+    break-after: avoid;
   }
-  p { margin: 8px 0; color: #334155; }
-  ul { margin: 8px 0 12px; padding-left: 20px; color: #334155; }
-  li { margin: 5px 0; }
+  p { margin: 7px 0; color: #334155; }
+  ul, ol { margin: 7px 0 12px; padding-left: 20px; color: #334155; }
+  li { margin: 4px 0; }
   code {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 12px;
-    padding: 2px 6px;
-    border-radius: 6px;
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 5px;
     background: #f1f5f9;
-    color: #4338ca;
+    border: 1px solid #e2e8f0;
+    color: #1d4ed8;
   }
   .callout {
-    margin: 12px 0 18px;
-    padding: 12px 16px;
-    border-left: 3px solid #4f46e5;
-    border-radius: 0 10px 10px 0;
-    background: #f8fafc;
-    color: #334155;
-    font-size: 13px;
+    margin: 10px 0 16px;
+    padding: 10px 14px;
+    border: 1px solid var(--cobalt-border);
+    border-left: 3px solid var(--cobalt);
+    border-radius: 6px;
+    background: var(--cobalt-soft);
+    color: #1e293b;
+    font-size: 12.5px;
+    break-inside: avoid;
   }
-  .table-wrap { overflow-x: auto; margin: 12px 0 16px; }
+  .table-wrap {
+    overflow-x: auto;
+    margin: 10px 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12.5px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
   th, td {
-    border: 1px solid #e2e8f0;
-    padding: 8px 11px;
+    border-bottom: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    padding: 7px 10px;
     text-align: left;
     vertical-align: top;
   }
+  th:last-child, td:last-child { border-right: none; }
+  tbody tr:last-child td { border-bottom: none; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
   th {
-    background: #f8fafc;
+    background: var(--surface);
     font-weight: 600;
     color: #334155;
+    white-space: nowrap;
   }
   .footer {
-    padding: 14px 34px;
-    border-top: 1px solid #e2e8f0;
-    background: #f8fafc;
+    padding: 12px 32px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
     display: flex;
     justify-content: space-between;
+    align-items: center;
+    gap: 12px;
     font-size: 11px;
-    color: #64748b;
+    color: var(--ink-subtle);
+  }
+  @media (max-width: 680px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .doc-header, .kpi-grid, .content, .footer { padding-left: 18px; padding-right: 18px; }
   }
   @media print {
-    body { background: #ffffff; padding: 0; }
-    .page { border: none; box-shadow: none; border-radius: 0; }
+    body {
+      background: #ffffff;
+      padding: 0;
+      font-size: 11.5pt;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .print-toolbar { display: none !important; }
+    .page {
+      max-width: none;
+      border: none;
+      border-top: 2.5px solid var(--cobalt);
+      box-shadow: none;
+      border-radius: 0;
+    }
+    .doc-header { padding: 14px 4px 14px; background: #ffffff; }
+    .kpi-grid { padding: 12px 4px 0; }
+    .content { padding: 14px 4px 16px; }
+    .footer { padding: 10px 4px 0; background: #ffffff; }
+    .table-wrap { overflow: visible; }
   }
 </style>
 </head>
 <body>
+  ${toolbarHtml}
   <div class="page">
-    <header class="hero">
-      <div class="hero-badge">TargetEval Studio · 客户进展周报</div>
+    <header class="doc-header">
+      <div class="doc-eyebrow">
+        <span class="doc-badge">TargetEval Studio · ${escapeHtml(subtitle)}</span>
+        ${sanitizedBadgeHtml}
+      </div>
       <h1>${escapeHtml(opts.name)}</h1>
-      <div class="hero-meta">
-        <span>编号：${escapeHtml(opts.code)}</span>
-        ${opts.clientOrg ? `<span>单位：${escapeHtml(opts.clientOrg)}</span>` : ''}
-        <span>周期：${escapeHtml(opts.periodLabel)}</span>
-        <span>阶段：${escapeHtml(opts.stageLabel)}</span>
+      <div class="doc-meta">
+        <span>编号：<strong>${escapeHtml(opts.code)}</strong></span>
+        ${opts.clientOrg ? `<span>单位：<strong>${escapeHtml(opts.clientOrg)}</strong></span>` : ''}
+        <span>周期：<strong>${escapeHtml(opts.periodLabel)}</strong></span>
+        <span>阶段：<strong>${escapeHtml(opts.stageLabel)}</strong></span>
       </div>
       <div class="progress-wrap">
-        <div class="progress-track"><div class="progress-fill" style="width:${Math.max(0, Math.min(100, opts.progress))}%"></div></div>
-        <span style="font-size:12px;font-weight:700;">${opts.progress}%</span>
+        <div class="progress-track"><div class="progress-fill" style="width:${clampedProgress}%"></div></div>
+        <span class="progress-val">${clampedProgress}%</span>
       </div>
     </header>
+    ${kpiGridHtml}
     <main class="content">
       ${htmlParts.join('\n')}
     </main>
     <footer class="footer">
-      <span>TargetEval Studio · Precision Biotech CRO</span>
+      <span>TargetEval Studio · Structural Biology CRO</span>
       <span>生成时间：${new Date().toLocaleString('zh-CN')}</span>
     </footer>
   </div>

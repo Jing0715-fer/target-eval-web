@@ -868,7 +868,7 @@ export function ProjectReportModal({
     }
   }
 
-  async function handleDownloadHtml() {
+  async function handleExportHtml(mode: 'download' | 'preview') {
     if (!projectId || !markdown || exportingHtml) return
     setExportingHtml(true)
     try {
@@ -884,19 +884,24 @@ export function ProjectReportModal({
         }),
       })
       if (!res.ok) {
-        setError('导出 HTML 简报失败')
+        setError(mode === 'preview' ? '打开 A4 打印预览失败' : '导出 HTML 简报失败')
         return
       }
       const html = await res.text()
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
       const url = URL.createObjectURL(blob)
+      if (mode === 'preview') {
+        window.open(url, '_blank', 'noopener,noreferrer')
+        setTimeout(() => URL.revokeObjectURL(url), 60_000)
+        return
+      }
       const a = document.createElement('a')
       a.href = url
       a.download = `${projectCode}-客户进展周报-${new Date().toISOString().slice(0, 10)}.html`
       a.click()
       URL.revokeObjectURL(url)
     } catch {
-      setError('导出 HTML 请求异常')
+      setError(mode === 'preview' ? '打开打印预览请求异常' : '导出 HTML 请求异常')
     } finally {
       setExportingHtml(false)
     }
@@ -962,7 +967,7 @@ export function ProjectReportModal({
             </button>
             <button
               type="button"
-              onClick={() => void handleDownloadHtml()}
+              onClick={() => void handleExportHtml('download')}
               disabled={exportingHtml || loading || !markdown}
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/[0.07] px-2.5 text-[11.5px] font-medium text-indigo-700 transition hover:bg-indigo-500/15 disabled:opacity-45 dark:text-indigo-300"
             >
@@ -987,11 +992,13 @@ export function ProjectReportModal({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 text-[11.5px] font-medium text-muted-foreground transition hover:bg-slate-50 hover:text-foreground dark:border-white/10 dark:bg-white/[0.05]"
+              onClick={() => void handleExportHtml('preview')}
+              disabled={exportingHtml || loading || !markdown}
+              title="在新标签页打开 A4 排版简报，支持一键打印或另存为 PDF"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 text-[11.5px] font-medium text-muted-foreground transition hover:bg-slate-50 hover:text-foreground disabled:opacity-45 dark:border-white/10 dark:bg-white/[0.05]"
             >
               <Printer className="size-3" />
-              PDF
+              A4 PDF
             </button>
             <button
               type="button"

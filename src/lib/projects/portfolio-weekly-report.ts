@@ -11,6 +11,8 @@ import type { ProjectDetail } from './service'
 export interface PortfolioWeeklyOptions {
   rangeDays?: number
   sanitizeForClient?: boolean
+  /** 对外汇总保密脱敏：隐藏项目明细表中的客户单位列，防止具体客户与具体靶点名称直接配对 */
+  maskClientTargetPairing?: boolean
   title?: string
 }
 
@@ -36,6 +38,8 @@ export interface PortfolioWeeklyReportResult {
   title: string
   periodLabel: string
   generatedAt: string
+  sanitizedForClient: boolean
+  maskedClientTargetPairing: boolean
   stats: {
     projectCount: number
     activeCount: number
@@ -92,6 +96,7 @@ export function formatPortfolioWeeklyReport(
 ): PortfolioWeeklyReportResult {
   const rangeDays = typeof opts.rangeDays === 'number' && opts.rangeDays >= 0 ? opts.rangeDays : 7
   const sanitize = opts.sanitizeForClient !== false
+  const maskClientTargetPairing = opts.maskClientTargetPairing === true
   const now = new Date()
   const today = now.toISOString().slice(0, 10)
   const cutoffMs = rangeDays > 0 ? now.getTime() - rangeDays * 24 * 60 * 60 * 1000 : 0
@@ -181,10 +186,17 @@ export function formatPortfolioWeeklyReport(
 
   const avgProgress = details.length > 0 ? Math.round(progressSum / details.length) : 0
 
+  const distinctClientCount = new Set(
+    details.map(d => d.clientOrg?.trim()).filter((v): v is string => Boolean(v)),
+  ).size
+  const confidentialityTag = maskClientTargetPairing
+    ? '　|　**保密脱敏**：已分离客户单位与靶点明细'
+    : ''
+
   const lines: string[] = [
     `# ${title}`,
     ``,
-    `> **汇报周期**：${periodLabel}　|　**涵盖项目**：**${details.length}** 个（进行中 **${activeCount}** / 已交付 **${deliveredCount}** / 暂停 **${pausedCount}**）　|　**平均进度**：**${avgProgress}%**`,
+    `> **汇报周期**：${periodLabel}　|　**涵盖项目**：**${details.length}** 个（进行中 **${activeCount}** / 已交付 **${deliveredCount}** / 暂停 **${pausedCount}**）　|　**平均进度**：**${avgProgress}%**${confidentialityTag}`,
     ``,
     `## 一、全局概览`,
     ``,
@@ -208,9 +220,24 @@ export function formatPortfolioWeeklyReport(
     lines.push(ownerBreakdown.map(o => `- **${o.owner}**：${o.count} 个项目`).join('\n'), ``)
   }
 
+  if (maskClientTargetPairing && distinctClientCount > 0) {
+    lines.push(`### 合作单位概览（脱敏聚合）`, ``)
+    lines.push(`- 本期涵盖 **${distinctClientCount}** 家合作单位（为保障项目保密要求，明细表中已隐去客户与具体靶点的对应关系）。`, ``)
+  }
+
   lines.push(`## 二、项目进展明细`, ``)
   if (items.length === 0) {
     lines.push(`暂无符合条件的项目。`, ``)
+  } else if (maskClientTargetPairing) {
+    lines.push(`| 编号 | 项目名称 | 合作方 | 负责人 | 阶段 | 优先级 | 进度 | 本期节点 | 交付物 |`)
+    lines.push(`| --- | --- | --- | --- | --- | --- | --- | --- | --- |`)
+    for (const item of items) {
+      const flag = item.hasBlockedOrFailed ? '（含风险）' : ''
+      lines.push(
+        `| \`${cleanCell(item.code)}\` | ${cleanCell(item.name)}${flag} | 保密脱敏 | ${cleanCell(item.owner || '未指派')} | ${cleanCell(item.stageLabel)} | ${PRIORITY_LABEL[item.priority] ?? item.priority} | ${item.progress}% | ${item.milestoneCountInWindow} | ${item.deliverableAcceptedCount}/${item.deliverableTotalCount} |`,
+      )
+    }
+    lines.push(``)
   } else {
     lines.push(`| 编号 | 项目名称 | 客户 | 负责人 | 阶段 | 优先级 | 进度 | 本期节点 | 交付物 |`)
     lines.push(`| --- | --- | --- | --- | --- | --- | --- | --- | --- |`)
@@ -239,6 +266,8 @@ export function formatPortfolioWeeklyReport(
     title,
     periodLabel,
     generatedAt: now.toISOString(),
+    sanitizedForClient: sanitize,
+    maskedClientTargetPairing: maskClientTargetPairing,
     stats: {
       projectCount: details.length,
       activeCount,
@@ -267,5 +296,15 @@ export function renderPortfolioWeeklyHtml(report: PortfolioWeeklyReportResult): 
     stageLabel: `进行中 ${report.stats.activeCount} · 已交付 ${report.stats.deliveredCount}`,
     progress: report.stats.avgProgress,
     markdown: report.markdown,
+    documentSubtitle: '跨项目周报汇总',
+    sanitized: report.sanitizedForClient || report.maskedClientTargetPairing,
+    stats: {
+      customKpis: [
+        { label: '涵盖项目', value: `${report.stats.projectCount}`, hint: `进行中 ${report.stats.activeCount} / 已交付 ${report.stats.deliveredCount}` },
+        { label: '平均进度', value: `${report.stats.avgProgress}%`, hint: `高优先 ${report.stats.highPriorityCount} 项` },
+        { label: '本期关键节点', value: `${report.stats.milestoneCountInWindow}`, hint: `含风险项目 ${report.stats.riskProjectCount} 个` },
+        { label: '交付物达成', value: `${report.stats.deliverableAcceptedCount}/${report.stats.deliverableTotalCount}`, hint: '已交付或已验收' },
+      ],
+    },
   })
 }

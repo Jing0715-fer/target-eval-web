@@ -17,6 +17,8 @@ export async function POST(req: Request) {
       ids?: unknown
       rangeDays?: unknown
       sanitizeForClient?: unknown
+      maskClientTargetPairing?: unknown
+      preview?: unknown
       title?: unknown
       format?: unknown
     }
@@ -49,12 +51,15 @@ export async function POST(req: Request) {
     const rawRange = Number(body.rangeDays)
     const rangeDays = Number.isFinite(rawRange) && rawRange >= 0 ? Math.min(365, Math.floor(rawRange)) : 7
     const sanitizeForClient = body.sanitizeForClient !== false
+    const maskClientTargetPairing = body.maskClientTargetPairing === true
+    const preview = body.preview === true
     const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : undefined
     const format = typeof body.format === 'string' ? body.format.trim().toLowerCase() : 'json'
 
     const report = formatPortfolioWeeklyReport(details, {
       rangeDays,
       sanitizeForClient,
+      maskClientTargetPairing,
       title,
     })
 
@@ -65,7 +70,7 @@ export async function POST(req: Request) {
         status: 200,
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
-          'Content-Disposition': `attachment; filename="portfolio-weekly-${dateStr}.html"`,
+          'Content-Disposition': `${preview ? 'inline' : 'attachment'}; filename="portfolio-weekly-${dateStr}.html"`,
         },
       })
     }
