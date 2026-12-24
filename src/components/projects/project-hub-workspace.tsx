@@ -57,6 +57,7 @@ import { ConstructsTab } from '@/components/projects/constructs-tab'
 import { MilestonesTab } from '@/components/projects/milestones-tab'
 import { WetlabOutcomePanel } from '@/components/projects/wetlab-outcome-panel'
 import { DeliverablesTab } from '@/components/projects/deliverables-tab'
+import { DecisionReplayPanel } from '@/components/projects/decision-replay-panel'
 import { TimelineTab } from '@/components/projects/timeline-tab'
 import type {
   AvailableJobOption,
@@ -593,7 +594,7 @@ export function ProjectHubWorkspace() {
           <button
             type="button"
             onClick={() => setFormModalMode('create')}
-            className="inline-flex h-7.5 items-center gap-1 rounded-md bg-[#18181b] px-3 text-[12px] font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.2),inset_0_1px_0_rgba(255,255,255,0.14)] transition-all hover:bg-[#27272a] active:translate-y-[0.5px] dark:bg-[#4c6ef5] dark:shadow-[0_1px_3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.22)] dark:hover:bg-[#5c7cfa]"
+            className="inline-flex h-7.5 items-center gap-1 rounded-lg bg-gradient-to-b from-[#4f46e5] to-[#3b5bdb] px-3 text-[12px] font-medium text-white shadow-[0_1px_3px_rgba(59,91,219,0.38),inset_0_1px_0_rgba(255,255,255,0.22)] transition-all hover:brightness-110 active:translate-y-[0.5px] dark:from-[#6366f1] dark:to-[#4f46e5] dark:shadow-[0_2px_10px_rgba(79,70,229,0.42),inset_0_1px_0_rgba(255,255,255,0.24)]"
           >
             <Plus className="size-3.5" />
             新建项目
@@ -601,8 +602,8 @@ export function ProjectHubWorkspace() {
         </div>
       }
     >
-      <div className="flex min-h-[calc(100dvh-3rem)] flex-col">
-      <main className="mx-auto w-full max-w-[1720px] flex-1 space-y-4 px-4 py-4 sm:px-6 lg:px-7">
+      <div className="flex min-h-[calc(100dvh-2.875rem)] flex-col">
+      <main className="mx-auto w-full max-w-[1880px] flex-1 space-y-3 px-3.5 py-3 sm:px-5 lg:px-6">
         {notice && (
           <div className="flex items-center justify-between rounded-lg border border-emerald-200/80 bg-emerald-50/75 px-3.5 py-2 text-xs text-emerald-800 shadow-[0_1px_2px_rgba(16,24,40,0.03)] dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
             <span>{notice}</span>
@@ -612,172 +613,100 @@ export function ProjectHubWorkspace() {
           </div>
         )}
 
-        {/* 顶部 4 阶段单行精密指标摘要条（Linear × Stripe Tactile Metric Strip） */}
-        <section className="grid grid-cols-2 divide-y divide-black/[0.06] overflow-hidden rounded-xl bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_0_0_1px_rgba(16,24,40,0.06)] lg:grid-cols-4 lg:divide-x lg:divide-y-0 dark:divide-white/[0.065] dark:bg-[#151821] dark:shadow-[0_1px_3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] dark:ring-1 dark:ring-white/[0.08]">
+        {/* 顶部压缩单行 4 阶段状态胶囊条（高密度大屏监控布局，大幅释放首屏看板空间） */}
+        <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <button
             type="button"
             onClick={() => setLifecycleScope(prev => (prev === 'lead' ? 'all' : 'lead'))}
+            title="意向线索 · 商机跟进与一键评估"
             className={cn(
-              'group relative flex flex-col justify-between gap-2.5 px-5 py-3.5 text-left transition-colors',
+              'group relative flex h-10 items-center justify-between gap-2 rounded-xl px-3.5 text-left transition-all',
               lifecycleScope === 'lead'
-                ? 'bg-[#f8f9fc] dark:bg-[#5c7cfa]/[0.08]'
-                : funnelStats.leads > 0
-                  ? 'hover:bg-[#fafafa] dark:bg-gradient-to-b dark:from-amber-400/[0.04] dark:to-transparent dark:hover:from-amber-400/[0.07]'
-                  : 'hover:bg-[#fafafa] dark:hover:bg-white/[0.025]',
+                ? 'bg-[#eef2ff]/90 shadow-[0_1px_3px_rgba(59,91,219,0.12)] ring-1 ring-inset ring-[#3b5bdb]/50 dark:bg-[#1a2547]/80 dark:ring-[#6366f1]/60'
+                : 'bg-white/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-inset ring-slate-900/[0.065] hover:bg-white hover:ring-slate-900/[0.12] dark:bg-[#141c2b]/90 dark:shadow-none dark:ring-slate-400/[0.14] dark:hover:bg-[#182235]',
             )}
           >
-            {lifecycleScope === 'lead' && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px] bg-[#3b5bdb] dark:bg-[#5c7cfa]" />}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className={cn(
-                  'flex size-5.5 shrink-0 items-center justify-center rounded-md ring-1 ring-inset transition-colors',
-                  lifecycleScope === 'lead' || funnelStats.leads > 0
-                    ? 'bg-amber-50 text-amber-600 ring-amber-500/15 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25'
-                    : 'bg-[#f4f5f7] text-[#8b92a2] ring-black/[0.04] group-hover:text-[#52525b] dark:bg-white/[0.05] dark:text-zinc-500 dark:ring-white/[0.06]',
-                )}>
-                  <Sparkles className="size-3" />
-                </span>
-                <span className="truncate text-[12px] font-medium text-[#3f3f46] dark:text-zinc-300">意向线索</span>
-              </div>
+            <div className="flex min-w-0 items-center gap-2">
+              <Sparkles className={cn('size-3.5 shrink-0', lifecycleScope === 'lead' || funnelStats.leads > 0 ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500')} />
+              <span className={cn('truncate text-[12.5px] font-medium', lifecycleScope === 'lead' ? 'text-[#3b5bdb] dark:text-indigo-200' : 'text-slate-700 dark:text-slate-300')}>意向线索</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
               {funnelStats.followUpDue > 0 && (
-                <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-inset ring-amber-600/15 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25">
+                <span className="rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300">
                   {funnelStats.followUpDue} 待跟进
                 </span>
               )}
-            </div>
-            <div className="flex items-baseline justify-between gap-3">
-              <span
-                className={cn(
-                  'shrink-0 font-mono text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums',
-                  funnelStats.leads > 0 ? 'text-[#09090b] dark:text-zinc-50' : 'text-[#c8ccd4] dark:text-zinc-700',
-                )}
-              >
+              <span className={cn('font-mono text-[13px] font-semibold tabular-nums', funnelStats.leads > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400 dark:text-slate-600')}>
                 {funnelStats.leads}
               </span>
-              <span className="truncate text-[11px] text-[#9ca3af] dark:text-zinc-500">商机跟进 · 一键评估</span>
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => setLifecycleScope(prev => (prev === 'evaluating' ? 'all' : 'evaluating'))}
+            title="靶点评估中 · 可行性报告与方案确认"
             className={cn(
-              'group relative flex flex-col justify-between gap-2.5 px-5 py-3.5 text-left transition-colors',
+              'group relative flex h-10 items-center justify-between gap-2 rounded-xl px-3.5 text-left transition-all',
               lifecycleScope === 'evaluating'
-                ? 'bg-[#f8f9fc] dark:bg-[#5c7cfa]/[0.08]'
-                : funnelStats.evaluating > 0
-                  ? 'hover:bg-[#fafafa] dark:bg-gradient-to-b dark:from-violet-400/[0.05] dark:to-transparent dark:hover:from-violet-400/[0.08]'
-                  : 'hover:bg-[#fafafa] dark:hover:bg-white/[0.025]',
+                ? 'bg-[#eef2ff]/90 shadow-[0_1px_3px_rgba(59,91,219,0.12)] ring-1 ring-inset ring-[#3b5bdb]/50 dark:bg-[#1a2547]/80 dark:ring-[#6366f1]/60'
+                : 'bg-white/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-inset ring-slate-900/[0.065] hover:bg-white hover:ring-slate-900/[0.12] dark:bg-[#141c2b]/90 dark:shadow-none dark:ring-slate-400/[0.14] dark:hover:bg-[#182235]',
             )}
           >
-            {lifecycleScope === 'evaluating' && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px] bg-[#3b5bdb] dark:bg-[#5c7cfa]" />}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className={cn(
-                  'flex size-5.5 shrink-0 items-center justify-center rounded-md ring-1 ring-inset transition-colors',
-                  lifecycleScope === 'evaluating' || funnelStats.evaluating > 0
-                    ? 'bg-violet-50 text-violet-600 ring-violet-500/15 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-400/25'
-                    : 'bg-[#f4f5f7] text-[#8b92a2] ring-black/[0.04] group-hover:text-[#52525b] dark:bg-white/[0.05] dark:text-zinc-500 dark:ring-white/[0.06]',
-                )}>
-                  <Microscope className="size-3" />
-                </span>
-                <span className="truncate text-[12px] font-medium text-[#3f3f46] dark:text-zinc-300">靶点评估中</span>
-              </div>
+            <div className="flex min-w-0 items-center gap-2">
+              <Microscope className={cn('size-3.5 shrink-0', lifecycleScope === 'evaluating' || funnelStats.evaluating > 0 ? 'text-violet-500 dark:text-violet-400' : 'text-slate-400 dark:text-slate-500')} />
+              <span className={cn('truncate text-[12.5px] font-medium', lifecycleScope === 'evaluating' ? 'text-[#3b5bdb] dark:text-indigo-200' : 'text-slate-700 dark:text-slate-300')}>靶点评估</span>
             </div>
-            <div className="flex items-baseline justify-between gap-3">
-              <span
-                className={cn(
-                  'shrink-0 font-mono text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums',
-                  funnelStats.evaluating > 0 ? 'text-[#09090b] dark:text-zinc-50' : 'text-[#c8ccd4] dark:text-zinc-700',
-                )}
-              >
-                {funnelStats.evaluating}
-              </span>
-              <span className="truncate text-[11px] text-[#9ca3af] dark:text-zinc-500">可行性报告与方案确认</span>
-            </div>
+            <span className={cn('font-mono text-[13px] font-semibold tabular-nums', funnelStats.evaluating > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400 dark:text-slate-600')}>
+              {funnelStats.evaluating}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => setLifecycleScope(prev => (prev === 'active' ? 'all' : 'active'))}
+            title="在研执行中 · 构建 · 表达纯化 · 负染制样 · 电镜解析"
             className={cn(
-              'group relative flex flex-col justify-between gap-2.5 px-5 py-3.5 text-left transition-colors',
-              lifecycleScope === 'active'
-                ? 'bg-[#f8f9fc] dark:bg-[#5c7cfa]/[0.1]'
-                : funnelStats.active > 0
-                  ? 'hover:bg-[#fafafa] dark:bg-gradient-to-b dark:from-[#5c7cfa]/[0.06] dark:to-transparent dark:hover:from-[#5c7cfa]/[0.09]'
-                  : 'hover:bg-[#fafafa] dark:hover:bg-white/[0.025]',
+              'group relative flex h-10 items-center justify-between gap-2 rounded-xl px-3.5 text-left transition-all',
+              lifecycleScope === 'active' || (lifecycleScope === 'all' && funnelStats.active > 0)
+                ? 'bg-[#eef2ff]/90 shadow-[0_2px_8px_-2px_rgba(59,91,219,0.16)] ring-1 ring-inset ring-[#3b5bdb]/45 dark:bg-[#1a2547]/85 dark:shadow-[0_2px_12px_-2px_rgba(99,102,241,0.28)] dark:ring-[#6366f1]/60'
+                : 'bg-white/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-inset ring-slate-900/[0.065] hover:bg-white hover:ring-slate-900/[0.12] dark:bg-[#141c2b]/90 dark:shadow-none dark:ring-slate-400/[0.14] dark:hover:bg-[#182235]',
             )}
           >
-            {lifecycleScope === 'active' && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px] bg-[#3b5bdb] dark:bg-[#5c7cfa]" />}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className={cn(
-                  'flex size-5.5 shrink-0 items-center justify-center rounded-md ring-1 ring-inset transition-colors',
-                  lifecycleScope === 'active' || funnelStats.active > 0
-                    ? 'bg-[#eef2ff] text-[#3b5bdb] ring-[#3b5bdb]/15 dark:bg-[#5c7cfa]/18 dark:text-[#91a7ff] dark:ring-[#5c7cfa]/30'
-                    : 'bg-[#f4f5f7] text-[#8b92a2] ring-black/[0.04] group-hover:text-[#52525b] dark:bg-white/[0.05] dark:text-zinc-500 dark:ring-white/[0.06]',
-                )}>
-                  <FlaskConical className="size-3" />
-                </span>
-                <span className="truncate text-[12px] font-medium text-[#3f3f46] dark:text-zinc-200">在研执行中</span>
-              </div>
+            <div className="flex min-w-0 items-center gap-2">
+              <FlaskConical className={cn('size-3.5 shrink-0', lifecycleScope === 'active' || funnelStats.active > 0 ? 'text-[#3b5bdb] dark:text-[#818cf8]' : 'text-slate-400 dark:text-slate-500')} />
+              <span className={cn('truncate text-[12.5px] font-semibold', lifecycleScope === 'active' || funnelStats.active > 0 ? 'text-[#2b44b8] dark:text-indigo-200' : 'text-slate-700 dark:text-slate-300')}>在研执行中</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className={cn('font-mono text-[13px] font-semibold tabular-nums', funnelStats.active > 0 ? 'text-[#2b44b8] dark:text-white' : 'text-slate-400 dark:text-slate-600')}>
+                {funnelStats.active}
+              </span>
               {riskCounts.overdue > 0 && (
-                <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-600 ring-1 ring-inset ring-rose-600/15 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-400/25">
+                <span className="rounded-full bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 ring-1 ring-inset ring-rose-500/25 dark:bg-rose-500/20 dark:text-rose-300 dark:ring-rose-400/35">
                   {riskCounts.overdue} 风险
                 </span>
               )}
-            </div>
-            <div className="flex items-baseline justify-between gap-3">
-              <span
-                className={cn(
-                  'shrink-0 font-mono text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums',
-                  funnelStats.active > 0 ? 'text-[#09090b] dark:text-white' : 'text-[#c8ccd4] dark:text-zinc-700',
-                )}
-              >
-                {funnelStats.active}
-              </span>
-              <span className="truncate text-[11px] text-[#9ca3af] dark:text-zinc-500">构建 · 表达纯化 · 制样解析</span>
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => setLifecycleScope(prev => (prev === 'delivered' ? 'all' : 'delivered'))}
+            title="已交付结题 · 客户门户与复盘回写知识库"
             className={cn(
-              'group relative flex flex-col justify-between gap-2.5 px-5 py-3.5 text-left transition-colors',
+              'group relative flex h-10 items-center justify-between gap-2 rounded-xl px-3.5 text-left transition-all',
               lifecycleScope === 'delivered'
-                ? 'bg-[#f8f9fc] dark:bg-[#5c7cfa]/[0.08]'
-                : funnelStats.delivered > 0
-                  ? 'hover:bg-[#fafafa] dark:bg-gradient-to-b dark:from-emerald-400/[0.05] dark:to-transparent dark:hover:from-emerald-400/[0.08]'
-                  : 'hover:bg-[#fafafa] dark:hover:bg-white/[0.025]',
+                ? 'bg-[#eef2ff]/90 shadow-[0_1px_3px_rgba(59,91,219,0.12)] ring-1 ring-inset ring-[#3b5bdb]/50 dark:bg-[#1a2547]/80 dark:ring-[#6366f1]/60'
+                : 'bg-white/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-inset ring-slate-900/[0.065] hover:bg-white hover:ring-slate-900/[0.12] dark:bg-[#141c2b]/90 dark:shadow-none dark:ring-slate-400/[0.14] dark:hover:bg-[#182235]',
             )}
           >
-            {lifecycleScope === 'delivered' && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px] bg-[#3b5bdb] dark:bg-[#5c7cfa]" />}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className={cn(
-                  'flex size-5.5 shrink-0 items-center justify-center rounded-md ring-1 ring-inset transition-colors',
-                  lifecycleScope === 'delivered' || funnelStats.delivered > 0
-                    ? 'bg-emerald-50 text-emerald-600 ring-emerald-500/15 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-400/25'
-                    : 'bg-[#f4f5f7] text-[#8b92a2] ring-black/[0.04] group-hover:text-[#52525b] dark:bg-white/[0.05] dark:text-zinc-500 dark:ring-white/[0.06]',
-                )}>
-                  <CheckCircle2 className="size-3" />
-                </span>
-                <span className="truncate text-[12px] font-medium text-[#3f3f46] dark:text-zinc-300">已交付结题</span>
-              </div>
+            <div className="flex min-w-0 items-center gap-2">
+              <CheckCircle2 className={cn('size-3.5 shrink-0', lifecycleScope === 'delivered' || funnelStats.delivered > 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500')} />
+              <span className={cn('truncate text-[12.5px] font-medium', lifecycleScope === 'delivered' ? 'text-[#3b5bdb] dark:text-indigo-200' : 'text-slate-700 dark:text-slate-300')}>已交付结题</span>
             </div>
-            <div className="flex items-baseline justify-between gap-3">
-              <span
-                className={cn(
-                  'shrink-0 font-mono text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums',
-                  funnelStats.delivered > 0 ? 'text-[#09090b] dark:text-zinc-50' : 'text-[#c8ccd4] dark:text-zinc-700',
-                )}
-              >
-                {funnelStats.delivered}
-              </span>
-              <span className="truncate text-[11px] text-[#9ca3af] dark:text-zinc-500">客户门户 · 复盘回写知识库</span>
-            </div>
+            <span className={cn('font-mono text-[13px] font-semibold tabular-nums', funnelStats.delivered > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400 dark:text-slate-600')}>
+              {funnelStats.delivered}
+            </span>
           </button>
         </section>
 
@@ -810,10 +739,10 @@ export function ProjectHubWorkspace() {
               value={searchQ}
               onChange={e => setSearchQ(e.target.value)}
               placeholder="搜编号、项目、客户、BD、靶点…"
-              className="h-8 w-full rounded-lg bg-white pr-8 pl-8 text-xs text-[#09090b] shadow-[0_1px_2px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.08)] outline-none transition-shadow placeholder:text-[#9ca3af] focus:shadow-[0_0_0_2px_rgba(59,91,219,0.22),0_0_0_1px_#3b5bdb] dark:bg-[#151821] dark:text-zinc-100 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:ring-1 dark:ring-white/[0.08] dark:placeholder:text-zinc-500 dark:focus:ring-[#5c7cfa]"
+              className="h-8 w-full rounded-lg bg-white pr-8 pl-8 text-xs text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_0_0_1px_rgba(15,23,42,0.08)] outline-none transition-shadow placeholder:text-slate-400 focus:shadow-[0_0_0_2px_rgba(59,91,219,0.22),0_0_0_1px_#3b5bdb] dark:bg-[#141c2b] dark:text-slate-100 dark:shadow-none dark:ring-1 dark:ring-slate-400/[0.15] dark:placeholder:text-slate-500 dark:focus:ring-[#6366f1]"
             />
             {!searchQ && (
-              <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded bg-black/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[#8b92a2] dark:bg-white/[0.07] dark:text-zinc-400">/</kbd>
+              <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded bg-slate-900/[0.045] px-1.5 py-0.5 font-mono text-[10px] text-slate-400 dark:bg-white/[0.07] dark:text-slate-400">/</kbd>
             )}
           </div>
 
@@ -821,28 +750,28 @@ export function ProjectHubWorkspace() {
             <select
               value={stageFilter}
               onChange={e => setStageFilter(e.target.value)}
-              className="h-8 cursor-pointer appearance-none rounded-lg bg-white pr-7 pl-2.5 text-xs font-medium text-[#3f3f46] shadow-[0_1px_2px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.08)] outline-none transition-colors hover:bg-[#fafafa] dark:bg-[#151821] dark:text-zinc-200 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:ring-1 dark:ring-white/[0.08] dark:hover:bg-[#1a1e2a]"
+              className="h-8 cursor-pointer appearance-none rounded-lg bg-white pr-7 pl-2.5 text-xs font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_0_0_1px_rgba(15,23,42,0.08)] outline-none transition-colors hover:bg-slate-50 dark:bg-[#141c2b] dark:text-slate-200 dark:shadow-none dark:ring-1 dark:ring-slate-400/[0.15] dark:hover:bg-[#182235]"
             >
               <option value="">细分阶段</option>
               {PROJECT_STAGES.map(s => (
                 <option key={s.key} value={s.key}>{s.label}</option>
               ))}
             </select>
-            <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-[#8b92a2] dark:text-zinc-500" />
+            <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
           </div>
 
           <div className="relative">
             <select
               value={priorityFilter}
               onChange={e => setPriorityFilter(e.target.value)}
-              className="h-8 cursor-pointer appearance-none rounded-lg bg-white pr-7 pl-2.5 text-xs font-medium text-[#3f3f46] shadow-[0_1px_2px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.08)] outline-none transition-colors hover:bg-[#fafafa] dark:bg-[#151821] dark:text-zinc-200 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:ring-1 dark:ring-white/[0.08] dark:hover:bg-[#1a1e2a]"
+              className="h-8 cursor-pointer appearance-none rounded-lg bg-white pr-7 pl-2.5 text-xs font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_0_0_1px_rgba(15,23,42,0.08)] outline-none transition-colors hover:bg-slate-50 dark:bg-[#141c2b] dark:text-slate-200 dark:shadow-none dark:ring-1 dark:ring-slate-400/[0.15] dark:hover:bg-[#182235]"
             >
               <option value="">优先级</option>
               {PRIORITY_OPTIONS.map(p => (
                 <option key={p.key} value={p.key}>{p.label}</option>
               ))}
             </select>
-            <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-[#8b92a2] dark:text-zinc-500" />
+            <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
           </div>
 
           {riskCounts.all > 0 && (
@@ -852,14 +781,14 @@ export function ProjectHubWorkspace() {
               className={cn(
                 'inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-all',
                 riskFilter || riskBarOpen
-                  ? 'bg-amber-50 text-amber-800 shadow-[0_1px_2px_rgba(217,119,6,0.08),0_0_0_1px_rgba(217,119,6,0.3)] dark:bg-amber-500/15 dark:text-amber-300 dark:shadow-none dark:ring-1 dark:ring-amber-500/40'
-                  : 'bg-white text-[#3f3f46] shadow-[0_1px_2px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.08)] hover:bg-[#fafafa] dark:bg-[#151821] dark:text-zinc-200 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:ring-1 dark:ring-white/[0.08] dark:hover:bg-[#1a1e2a]',
+                  ? 'bg-amber-500/15 text-amber-800 ring-1 ring-inset ring-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200 dark:ring-amber-400/45'
+                  : 'bg-amber-50/75 text-amber-800 ring-1 ring-inset ring-amber-500/25 hover:bg-amber-50 dark:bg-amber-500/12 dark:text-amber-300 dark:ring-amber-400/25 dark:hover:bg-amber-500/18',
               )}
               title="展开或收起风险预警细分筛选"
             >
-              <AlertTriangle className="size-3.5 shrink-0 text-amber-500" />
+              <AlertTriangle className="size-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
               <span>风险预警</span>
-              <span className="rounded-full bg-amber-500/12 px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">{riskCounts.all}</span>
+              <span className="rounded-full bg-amber-500/18 px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-amber-800 dark:bg-amber-400/20 dark:text-amber-200">{riskCounts.all}</span>
             </button>
           )}
 
@@ -974,7 +903,7 @@ export function ProjectHubWorkspace() {
                 </div>
               )}
             </div>
-            <div className="inline-flex rounded-lg bg-black/[0.045] p-0.5 ring-1 ring-inset ring-black/[0.04] dark:bg-[#11131a] dark:ring-white/[0.07]">
+            <div className="inline-flex rounded-lg bg-slate-900/[0.045] p-0.5 ring-1 ring-inset ring-slate-900/[0.05] dark:bg-[#101726] dark:ring-slate-400/[0.12]">
               {([
                 ['kanban', '看板', LayoutGrid],
                 ['list', '列表', List],
@@ -995,8 +924,8 @@ export function ProjectHubWorkspace() {
                   className={cn(
                     'inline-flex h-7 items-center gap-1 rounded-[6px] px-2.5 text-xs font-medium whitespace-nowrap transition-all',
                     viewMode === key
-                      ? 'bg-white text-[#09090b] shadow-[0_1px_2px_rgba(16,24,40,0.08),0_0_0_1px_rgba(16,24,40,0.05)] dark:bg-[#1f2432] dark:text-white dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]'
-                      : 'text-[#71717a] hover:text-[#09090b] dark:text-zinc-400 dark:hover:text-zinc-200',
+                      ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08),0_0_0_1px_rgba(15,23,42,0.05)] dark:bg-[#1e293b] dark:text-white dark:shadow-[0_1px_3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]'
+                      : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200',
                   )}
                 >
                   <Icon className="size-3.5" />
@@ -1296,12 +1225,15 @@ export function ProjectHubWorkspace() {
                   )}
 
                   {detailTab === 'timeline' && (
-                    <TimelineTab
-                      detail={detail}
-                      availableJobs={availableJobs}
-                      onDetailUpdated={handleDetailUpdated}
-                      onSelectProject={handleSelectProject}
-                    />
+                    <>
+                      <DecisionReplayPanel detail={detail} />
+                      <TimelineTab
+                        detail={detail}
+                        availableJobs={availableJobs}
+                        onDetailUpdated={handleDetailUpdated}
+                        onSelectProject={handleSelectProject}
+                      />
+                    </>
                   )}
                 </div>
               )}
