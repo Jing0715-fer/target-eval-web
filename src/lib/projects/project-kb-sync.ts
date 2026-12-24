@@ -4,7 +4,7 @@
  */
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
-import { safeJson, upsertSingleKbChunk } from '@/lib/kb/chunk-utils'
+import { safeJson, upsertKbChunksBatch, type UpsertChunkInput } from '@/lib/kb/chunk-utils'
 import { readProjectLeadMeta } from './lead-meta'
 import {
   CONSTRUCT_STATUS_MAP,
@@ -46,8 +46,8 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
     if (exists) primaryTargetId = exists.id
   }
 
-  let chunksUpserted = 0
   const stageLabel = STAGE_MAP[project.stage]?.label ?? project.stage
+  const drafts: UpsertChunkInput[] = []
 
   // 1) 项目总览 chunk
   const overviewLines = [
@@ -70,7 +70,7 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
     project.summary ? `\n【项目背景与目标】\n${project.summary}` : '',
   ].filter(Boolean)
 
-  if (await upsertSingleKbChunk({
+  drafts.push({
     id: `project:${project.id}:overview`,
     targetId: primaryTargetId,
     entityType: 'project_note',
@@ -81,9 +81,7 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
     title: `${project.code} · ${project.name}（项目总览 · ${stageLabel}）`,
     content: overviewLines.join('\n'),
     metadata: { projectId: project.id, code: project.code, stage: project.stage, targetIds, jobIds },
-  })) {
-    chunksUpserted++
-  }
+  })
 
   // 2) 构建体矩阵 chunk（Constructs）
   if (project.constructs.length > 0) {
@@ -101,7 +99,7 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
       ].filter(Boolean)
       cLines.push(`- [${st}] ${c.name}${c.targetId ? ` (${c.targetId})` : ''}：${attrs.join(' | ') || '基础设计'}${c.notes ? `\n  结论/备注：${c.notes}` : ''}`)
     }
-    if (await upsertSingleKbChunk({
+    drafts.push({
       id: `project:${project.id}:constructs`,
       targetId: primaryTargetId,
       entityType: 'project_note',
@@ -112,9 +110,7 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
       title: `${project.code} · ${project.name}（构建体设计与筛选结果）`,
       content: cLines.join('\n').slice(0, 10_000),
       metadata: { projectId: project.id, code: project.code, constructCount: project.constructs.length, targetIds },
-    })) {
-      chunksUpserted++
-    }
+    })
   }
 
   // 3) 实验进展与踩坑复盘 chunk
@@ -143,7 +139,7 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
       )
     }
 
-    if (await upsertSingleKbChunk({
+    drafts.push({
       id: `project:${project.id}:execution`,
       targetId: primaryTargetId,
       entityType: 'project_note',
@@ -154,9 +150,7 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
       title: `${project.code} · ${project.name}（实验进展与避坑复盘）`,
       content: mLines.join('\n').slice(0, 12_000),
       metadata: { projectId: project.id, code: project.code, milestoneCount: project.milestones.length, targetIds },
-    })) {
-      chunksUpserted++
-    }
+    })
   }
 
   // 4) 交付物清单 chunk
@@ -169,7 +163,7 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
         `- [${kLabel} · ${sLabel}] ${d.title}${d.version ? ` (${d.version})` : ''}${d.deliveredAt ? ` · 交付于 ${d.deliveredAt}` : ''}${d.fileRef ? ` · ${d.fileRef.startsWith('local-dir://') ? `本地目录: ${d.fileRef.slice('local-dir://'.length)}` : `路径/链接: ${d.fileRef}`}` : ''}${d.notes ? `\n  说明：${d.notes}` : ''}`,
       )
     }
-    if (await upsertSingleKbChunk({
+    drafts.push({
       id: `project:${project.id}:delivery`,
       targetId: primaryTargetId,
       entityType: 'project_note',
@@ -180,10 +174,9 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
       title: `${project.code} · ${project.name}（交付物与验收记录）`,
       content: dLines.join('\n').slice(0, 8000),
       metadata: { projectId: project.id, code: project.code, deliverableCount: project.deliverables.length, targetIds },
-    })) {
-      chunksUpserted++
-    }
+    })
   }
 
+  const chunksUpserted = await upsertKbChunksBatch(drafts)
   return { chunksUpserted }
 }

@@ -34,7 +34,16 @@ export async function GET() {
   try {
     await ensureKbSchema()
     const rows = await db.project.findMany({
-      include: {
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        owner: true,
+        stage: true,
+        priority: true,
+        dueDate: true,
+        deliveredAt: true,
+        unreadChanges: true,
         milestones: { select: { status: true } },
       },
       orderBy: [{ updatedAt: 'desc' }],

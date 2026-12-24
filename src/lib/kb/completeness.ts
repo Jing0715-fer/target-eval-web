@@ -67,41 +67,54 @@ export async function getKbCompletenessMatrix(opts: { targetId?: string; limit?:
   const limit = Math.min(100, Math.max(1, opts.limit ?? 50))
   const tid = opts.targetId?.trim().toUpperCase() || undefined
 
-  const targets = await db.kbTarget.findMany({
-    where: tid ? { id: tid } : undefined,
-    orderBy: { updatedAt: 'desc' },
-    take: limit,
-    select: {
-      id: true,
-      uniprotId: true,
-      proteinName: true,
-      _count: { select: { structures: true, literatures: true } },
-    },
-  })
+  // 单条窄列 SQL 获取靶点与 Profile 标记，再并行聚合结构/文献计数与 KbChunk 索引扫描（命中 KbChunk_targetId_sourceType_idx）
+  const targets = await db.$queryRawUnsafe<Array<{
+    id: string
+    uniprotId: string | null
+    proteinName: string
+    hasProfile: number
+  }>>(
+    tid
+      ? `SELECT "id", "uniprotId", "proteinName",
+           (CASE WHEN ("functionText" IS NOT NULL AND "functionText" != '') OR ("featuresJson" IS NOT NULL AND "featuresJson" != '') THEN 1 ELSE 0 END) AS hasProfile
+         FROM "KbTarget" WHERE "id" = ? LIMIT 1`
+      : `SELECT "id", "uniprotId", "proteinName",
+           (CASE WHEN ("functionText" IS NOT NULL AND "functionText" != '') OR ("featuresJson" IS NOT NULL AND "featuresJson" != '') THEN 1 ELSE 0 END) AS hasProfile
+         FROM "KbTarget" ORDER BY "updatedAt" DESC LIMIT ?`,
+    tid ?? limit,
+  )
 
   const targetIds = targets.map(t => t.id)
-  const [chunkGroups, profileFlags] = targetIds.length > 0
+  const placeholders = targetIds.map(() => '?').join(',')
+  const [chunkPairs, structRows, litRows] = targetIds.length > 0
     ? await Promise.all([
-        db.kbChunk.groupBy({
-          by: ['targetId', 'sourceType'],
-          where: { targetId: { in: targetIds } },
-          _count: { id: true },
-        }),
-        db.$queryRawUnsafe<Array<{ id: string; hasProfile: number }>>(
-          `SELECT id, (CASE WHEN (functionText IS NOT NULL AND functionText != '') OR (featuresJson IS NOT NULL AND featuresJson != '') THEN 1 ELSE 0 END) AS hasProfile FROM "KbTarget" WHERE id IN (${targetIds.map(() => '?').join(',')})`,
+        db.$queryRawUnsafe<Array<{ targetId: string; sourceType: string }>>(
+          `SELECT DISTINCT "targetId", "sourceType" FROM "KbChunk" WHERE "targetId" IN (${placeholders})`,
           ...targetIds,
-        ).catch(() => []),
+        ),
+        db.$queryRawUnsafe<Array<{ targetId: string }>>(
+          `SELECT DISTINCT "targetId" FROM "KbTargetStructure" WHERE "targetId" IN (${placeholders})`,
+          ...targetIds,
+        ),
+        db.$queryRawUnsafe<Array<{ targetId: string }>>(
+          `SELECT DISTINCT "targetId" FROM "KbTargetLiterature" WHERE "targetId" IN (${placeholders})`,
+          ...targetIds,
+        ),
       ])
-    : [[], []]
+    : [[], [], []]
 
-  const hasProfileSet = new Set<string>(profileFlags.filter(r => Number(r.hasProfile) === 1).map(r => r.id))
+  const hasStructSet = new Set(structRows.map(r => r.targetId))
+  const hasLitSet = new Set(litRows.map(r => r.targetId))
 
   const chunkTypesByTarget = new Map<string, Set<string>>()
-  for (const g of chunkGroups) {
+  for (const g of chunkPairs) {
     if (!g.targetId) continue
-    const set = chunkTypesByTarget.get(g.targetId) ?? new Set<string>()
+    let set = chunkTypesByTarget.get(g.targetId)
+    if (!set) {
+      set = new Set<string>()
+      chunkTypesByTarget.set(g.targetId, set)
+    }
     set.add(g.sourceType)
-    chunkTypesByTarget.set(g.targetId, set)
   }
 
   const globalCovered: Record<DataSourceKey, number> = {
@@ -120,11 +133,11 @@ export async function getKbCompletenessMatrix(opts: { targetId?: string; limit?:
   const items: TargetCompletenessRow[] = targets.map(t => {
     const types = chunkTypesByTarget.get(t.id) ?? new Set<string>()
     const sources: Record<DataSourceKey, boolean> = {
-      uniprot: Boolean(t.uniprotId && (hasProfileSet.has(t.id) || types.has('uniprot_profile'))),
-      pdb: t._count.structures > 0 || types.has('pdb_conditions'),
+      uniprot: Boolean(t.uniprotId && (Number(t.hasProfile) === 1 || types.has('uniprot_profile'))),
+      pdb: hasStructSet.has(t.id) || types.has('pdb_conditions'),
       emdb: types.has('emdb_map'),
       pdbe_kb: types.has('pdbe_kb_sites'),
-      pubmed: t._count.literatures > 0 || types.has('pubmed_abstract'),
+      pubmed: hasLitSet.has(t.id) || types.has('pubmed_abstract'),
       pmc_methods: types.has('pmc_methods') || types.has('europe_pmc_methods'),
       chembl: types.has('chembl_ligands'),
       alphafold: types.has('alphafold_domains'),

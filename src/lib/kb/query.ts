@@ -9,10 +9,13 @@
  */
 import { db } from '@/lib/db'
 import { ensureKbSchema } from './schema-init'
-import { computeEmbeddingsIfConfigured } from './ingest'
 import { getRawLakeStats } from './raw-lake'
 import { normalizeHostOrganisms, normalizeMethod, medianOf } from './normalize'
 import { buildExpandedFtsQuery, extractSearchTokens, scoreChunkByTokens } from './search-tokenize'
+
+const globalForKbQuery = globalThis as unknown as {
+  __kbGlobalAggCache?: { value: Awaited<ReturnType<typeof computeAggregateKbMetrics>>; expiresAt: number } | null
+}
 
 function safeJson<T>(s: string | null | undefined, fallback: T): T {
   if (!s) return fallback
@@ -104,11 +107,28 @@ export async function queryKbStructures(filter: KbStructureFilter) {
   const limit = Math.min(100, Math.max(1, filter.limit ?? 30))
 
   const scopedPdbIds = filter.pdbIds?.map(x => x.trim().toUpperCase()).filter(Boolean)
+  const methodNorm = filter.method?.trim().toLowerCase()
+  const hostNorm = filter.hostOrganism?.trim().toLowerCase()
+  const ligNorm = filter.ligand?.trim().toLowerCase()
+  const ligTerms = ligNorm ? expandLigandAliases(ligNorm) : []
+
+  // 将分辨率与常见实验方法过滤下推至 SQLite，避免先加载 500 条大 JSON 后再在 JS 丢弃
+  const structureWhere: Record<string, unknown> = {}
+  if (filter.maxResolution != null) {
+    structureWhere.resolution = { lte: filter.maxResolution }
+  }
+  if (methodNorm === 'xray') {
+    structureWhere.method = { contains: 'X-RAY' }
+  } else if (methodNorm === 'nmr') {
+    structureWhere.method = { contains: 'NMR' }
+  }
+
   const links = await db.kbTargetStructure.findMany({
     where: {
       ...(filter.targetId ? { targetId: filter.targetId.toUpperCase() } : {}),
       ...(scopedPdbIds && scopedPdbIds.length > 0 ? { pdbId: { in: scopedPdbIds } } : {}),
       ...(filter.directOnly ? { isDirect: true } : {}),
+      ...(Object.keys(structureWhere).length > 0 ? { structure: structureWhere } : {}),
     },
     include: {
       structure: {
@@ -119,11 +139,6 @@ export async function queryKbStructures(filter: KbStructureFilter) {
     },
     take: 500,
   })
-
-  const methodNorm = filter.method?.trim().toLowerCase()
-  const hostNorm = filter.hostOrganism?.trim().toLowerCase()
-  const ligNorm = filter.ligand?.trim().toLowerCase()
-  const ligTerms = ligNorm ? expandLigandAliases(ligNorm) : []
 
   const matched = links
     .map(l => {
@@ -335,8 +350,12 @@ export async function searchKbChunks(params: KbSearchParams) {
     })
   }
 
-  // 3) 可选向量召回融合（若配置了 Embedding 且库内存在向量）
-  const qEmbed = await computeEmbeddingsIfConfigured([q])
+  // 3) 可选向量召回融合（仅配置 Embedding 时按需懒加载 ingest 模块）
+  let qEmbed: { model: string; vectors: number[][] } | null = null
+  if (process.env.KB_EMBEDDING_BASE_URL?.trim() && process.env.KB_EMBEDDING_MODEL?.trim()) {
+    const { computeEmbeddingsIfConfigured } = await import('./ingest')
+    qEmbed = await computeEmbeddingsIfConfigured([q])
+  }
   if (qEmbed?.vectors[0]) {
     const qVec = qEmbed.vectors[0]
     const embeddedRows = await db.kbChunk.findMany({
@@ -416,54 +435,106 @@ export async function searchKbChunks(params: KbSearchParams) {
   return { mode, items }
 }
 
-/** 获取知识库总览统计（实体计数 + Raw Data Lake 磁盘占用） */
+/** 获取知识库总览统计（单条 SQL 聚合 8 项计数 + Raw Data Lake 缓存统计） */
 export async function getKbStats() {
   const { fts5 } = await ensureKbSchema()
-  const [targets, structures, ligands, literature, methodsLiterature, notes, chunks, embeddedChunks, rawLake] = await Promise.all([
-    db.kbTarget.count(),
-    db.kbStructure.count(),
-    db.kbLigand.count(),
-    db.kbLiterature.count(),
-    db.kbLiterature.count({ where: { pmcStatus: 'ok' } }),
-    db.kbProjectNote.count(),
-    db.kbChunk.count(),
-    db.kbChunk.count({ where: { embeddingModel: { not: null } } }),
+  const [countRows, rawLake] = await Promise.all([
+    db.$queryRawUnsafe<Array<{
+      targets: number | bigint
+      structures: number | bigint
+      ligands: number | bigint
+      literature: number | bigint
+      methodsLiterature: number | bigint
+      notes: number | bigint
+      chunks: number | bigint
+      embeddedChunks: number | bigint
+    }>>(
+      `SELECT
+        (SELECT COUNT(*) FROM "KbTarget") AS targets,
+        (SELECT COUNT(*) FROM "KbStructure") AS structures,
+        (SELECT COUNT(*) FROM "KbLigand") AS ligands,
+        (SELECT COUNT(*) FROM "KbLiterature") AS literature,
+        (SELECT COUNT(*) FROM "KbLiterature" WHERE "pmcStatus" = 'ok') AS methodsLiterature,
+        (SELECT COUNT(*) FROM "KbProjectNote") AS notes,
+        (SELECT COUNT(*) FROM "KbChunk") AS chunks,
+        (SELECT COUNT(*) FROM "KbChunk" WHERE "embeddingModel" IS NOT NULL) AS embeddedChunks`,
+    ),
     getRawLakeStats(),
   ])
+  const c = countRows[0]
   return {
     fts5Enabled: fts5,
     embeddingConfigured: Boolean(process.env.KB_EMBEDDING_BASE_URL && process.env.KB_EMBEDDING_MODEL),
-    counts: { targets, structures, ligands, literature, methodsLiterature, notes, chunks, embeddedChunks },
+    counts: {
+      targets: Number(c?.targets ?? 0),
+      structures: Number(c?.structures ?? 0),
+      ligands: Number(c?.ligands ?? 0),
+      literature: Number(c?.literature ?? 0),
+      methodsLiterature: Number(c?.methodsLiterature ?? 0),
+      notes: Number(c?.notes ?? 0),
+      chunks: Number(c?.chunks ?? 0),
+      embeddedChunks: Number(c?.embeddedChunks ?? 0),
+    },
     rawLake,
   }
 }
 
-/** 跨靶点或单靶点结构化聚合统计（按标准表达宿主、方法、分辨率档位、高频配体分组） */
-export async function aggregateKbMetrics(opts: { targetId?: string; pdbIds?: string[]; directOnly?: boolean } = {}) {
+async function computeAggregateKbMetrics(opts: { targetId?: string; pdbIds?: string[]; directOnly?: boolean } = {}) {
   await ensureKbSchema()
   const tid = opts.targetId?.trim().toUpperCase() || undefined
   const scopedPdbIds = opts.pdbIds?.map(x => x.trim().toUpperCase()).filter(Boolean)
-  const links = await db.kbTargetStructure.findMany({
-    where: {
-      ...(tid ? { targetId: tid } : {}),
-      ...(scopedPdbIds && scopedPdbIds.length > 0 ? { pdbId: { in: scopedPdbIds } } : {}),
-      ...(opts.directOnly ? { isDirect: true } : {}),
-    },
-    include: {
-      structure: {
-        include: {
-          ligands: { include: { ligand: { select: { compId: true, name: true } } } },
-        },
-      },
-    },
-  })
+
+  // 仅查询聚合所需的 6 个窄列（跳过 crystallizationJson / emInfoJson / assembliesJson / title 等大字段）
+  const whereClauses: string[] = []
+  const sqlParams: unknown[] = []
+  if (tid) {
+    whereClauses.push(`ts."targetId" = ?`)
+    sqlParams.push(tid)
+  }
+  if (scopedPdbIds && scopedPdbIds.length > 0) {
+    whereClauses.push(`ts."pdbId" IN (${scopedPdbIds.map(() => '?').join(',')})`)
+    sqlParams.push(...scopedPdbIds)
+  }
+  if (opts.directOnly) {
+    whereClauses.push(`ts."isDirect" = 1`)
+  }
+  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : ''
+
+  const [structRows, ligandRows] = await Promise.all([
+    db.$queryRawUnsafe<Array<{
+      targetId: string
+      pdbId: string
+      method: string | null
+      resolution: number | null
+      hostOrganismsJson: string | null
+      mutationsJson: string | null
+    }>>(
+      `SELECT ts."targetId", s."pdbId", s."method", s."resolution", s."hostOrganismsJson", s."mutationsJson"
+       FROM "KbTargetStructure" ts
+       INNER JOIN "KbStructure" s ON s."pdbId" = ts."pdbId"
+       ${whereSql}`,
+      ...sqlParams,
+    ),
+    db.$queryRawUnsafe<Array<{ pdbId: string; compId: string; name: string | null }>>(
+      `SELECT sl."pdbId", l."compId", l."name"
+       FROM "KbStructureLigand" sl
+       INNER JOIN "KbLigand" l ON l."compId" = sl."compId"`,
+    ),
+  ])
+
+  const ligandsByPdb = new Map<string, Array<{ compId: string; name: string | null }>>()
+  for (const lr of ligandRows) {
+    const arr = ligandsByPdb.get(lr.pdbId)
+    if (arr) arr.push({ compId: lr.compId, name: lr.name })
+    else ligandsByPdb.set(lr.pdbId, [{ compId: lr.compId, name: lr.name }])
+  }
 
   // 按 pdbId 去重（同一 PDB 可能关联多个靶点）
   const targetSet = new Set<string>()
-  const pdbMap = new Map<string, (typeof links)[number]['structure']>()
-  for (const l of links) {
-    targetSet.add(l.targetId)
-    if (!pdbMap.has(l.pdbId)) pdbMap.set(l.pdbId, l.structure)
+  const pdbMap = new Map<string, (typeof structRows)[number]>()
+  for (const r of structRows) {
+    targetSet.add(r.targetId)
+    if (!pdbMap.has(r.pdbId)) pdbMap.set(r.pdbId, r)
   }
 
   const byMethodMap = new Map<string, {
@@ -493,7 +564,8 @@ export async function aggregateKbMetrics(opts: { targetId?: string; pdbIds?: str
     const m = normalizeMethod(s.method)
     const hosts = normalizeHostOrganisms(safeJson<string[]>(s.hostOrganismsJson, []))
     const mutations = safeJson<string[]>(s.mutationsJson, [])
-    const hasLig = s.ligands.length > 0
+    const sLigands = ligandsByPdb.get(s.pdbId) ?? []
+    const hasLig = sLigands.length > 0
     const hasMut = mutations.length > 0
 
     const mEntry = byMethodMap.get(m) ?? { count: 0, resolutions: [], withLigand: 0, withMutation: 0 }
@@ -521,10 +593,10 @@ export async function aggregateKbMetrics(opts: { targetId?: string; pdbIds?: str
     else if (s.resolution <= 4.0) resBuckets['3.0-4.0Å']++
     else resBuckets['>4.0Å']++
 
-    for (const sl of s.ligands) {
-      const prev = ligandCounts.get(sl.ligand.compId) ?? { compId: sl.ligand.compId, name: sl.ligand.name, count: 0 }
+    for (const sl of sLigands) {
+      const prev = ligandCounts.get(sl.compId) ?? { compId: sl.compId, name: sl.name, count: 0 }
       prev.count++
-      ligandCounts.set(sl.ligand.compId, prev)
+      ligandCounts.set(sl.compId, prev)
     }
   }
 
@@ -558,6 +630,22 @@ export async function aggregateKbMetrics(opts: { targetId?: string; pdbIds?: str
       .sort((a, b) => b.count - a.count)
       .slice(0, 15),
   }
+}
+
+/** 跨靶点或单靶点结构化聚合统计（全库无参视图带 20s 内存缓存，避免筛选高频重复聚合） */
+export async function aggregateKbMetrics(opts: { targetId?: string; pdbIds?: string[]; directOnly?: boolean; forceFresh?: boolean } = {}) {
+  const isGlobal = !opts.targetId && (!opts.pdbIds || opts.pdbIds.length === 0) && !opts.directOnly
+  if (isGlobal && !opts.forceFresh) {
+    const cached = globalForKbQuery.__kbGlobalAggCache
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value
+    }
+  }
+  const result = await computeAggregateKbMetrics(opts)
+  if (isGlobal) {
+    globalForKbQuery.__kbGlobalAggCache = { value: result, expiresAt: Date.now() + 20_000 }
+  }
+  return result
 }
 
 /** 多靶点并排结构化对比矩阵（传入 2–10 个 UniProt ID/基因名/蛋白名；为空时默认对比库内结构数最多的前 8 个靶点） */

@@ -139,3 +139,94 @@ export async function upsertSingleKbChunk(input: UpsertChunkInput): Promise<bool
   }
   return true
 }
+
+/** 批量幂等写入多个 KbChunk：1 次 findMany 预校验 contentSha，未变更切块零写库开销 */
+export async function upsertKbChunksBatch(inputs: UpsertChunkInput[]): Promise<number> {
+  const valid = inputs
+    .map(inp => ({ ...inp, content: inp.content.trim() }))
+    .filter(inp => inp.content.length > 0)
+  if (valid.length === 0) return 0
+
+  const { fts5 } = await ensureKbSchema()
+  const withSha = valid.map(inp => ({
+    ...inp,
+    contentSha: sha32(`${inp.title}\n${inp.content}`),
+  }))
+
+  const existingRows = await db.kbChunk.findMany({
+    where: { id: { in: withSha.map(x => x.id) } },
+    select: { id: true, contentSha: true },
+  })
+  const shaById = new Map(existingRows.map(r => [r.id, r.contentSha]))
+  const dirty = withSha.filter(x => shaById.get(x.id) !== x.contentSha)
+  if (dirty.length === 0) return 0
+
+  let embModel: string | null = null
+  let embVectors: number[][] = []
+  if (process.env.KB_EMBEDDING_BASE_URL?.trim() && process.env.KB_EMBEDDING_MODEL?.trim()) {
+    const { computeEmbeddingsIfConfigured } = await import('./ingest')
+    const emb = await computeEmbeddingsIfConfigured(
+      dirty.map(d => `${d.title}\n${d.content.slice(0, 2000)}`),
+    )
+    if (emb) {
+      embModel = emb.model
+      embVectors = emb.vectors
+    }
+  }
+
+  for (let i = 0; i < dirty.length; i++) {
+    const item = dirty[i]
+    const embeddingJson = embVectors[i] ? JSON.stringify(embVectors[i]) : null
+    const embeddingModel = embVectors[i] ? embModel : null
+    await db.kbChunk.upsert({
+      where: { id: item.id },
+      create: {
+        id: item.id,
+        targetId: item.targetId,
+        entityType: item.entityType,
+        entityId: item.entityId,
+        sourceType: item.sourceType,
+        section: item.section ?? null,
+        citationAnchor: item.citationAnchor,
+        title: item.title,
+        content: item.content,
+        metadataJson: item.metadata ? JSON.stringify(item.metadata) : null,
+        embeddingJson,
+        embeddingModel,
+        contentSha: item.contentSha,
+      },
+      update: {
+        targetId: item.targetId,
+        title: item.title,
+        content: item.content,
+        metadataJson: item.metadata ? JSON.stringify(item.metadata) : null,
+        embeddingJson,
+        embeddingModel,
+        contentSha: item.contentSha,
+      },
+    })
+  }
+
+  if (fts5) {
+    try {
+      const dirtyIds = dirty.map(d => d.id)
+      await db.$executeRawUnsafe(
+        `DELETE FROM "KbChunkFts" WHERE "chunkId" IN (${dirtyIds.map(() => '?').join(',')})`,
+        ...dirtyIds,
+      )
+      for (const item of dirty) {
+        await db.$executeRawUnsafe(
+          `INSERT INTO "KbChunkFts" ("chunkId", "targetId", "sourceType", "citationAnchor", "title", "content") VALUES (?, ?, ?, ?, ?, ?)`,
+          item.id,
+          item.targetId ?? '',
+          item.sourceType,
+          item.citationAnchor,
+          item.title,
+          item.content,
+        )
+      }
+    } catch { /* ignore FTS sync failure */ }
+  }
+
+  return dirty.length
+}

@@ -110,11 +110,13 @@ type RawLakeStatsResult = {
 }
 
 const RAW_LAKE_STATS_TTL_MS = 60_000
-let rawLakeStatsCache: { data: RawLakeStatsResult; ts: number } | null = null
-let rawLakeStatsInflight: Promise<RawLakeStatsResult> | null = null
+const globalForRawLake = globalThis as unknown as {
+  __rawLakeStatsCache?: { data: RawLakeStatsResult; ts: number } | null
+  __rawLakeStatsInflight?: Promise<RawLakeStatsResult> | null
+}
 
 export function invalidateRawLakeStatsCache(): void {
-  rawLakeStatsCache = null
+  globalForRawLake.__rawLakeStatsCache = null
 }
 
 async function computeRawLakeStats(): Promise<RawLakeStatsResult> {
@@ -156,22 +158,26 @@ async function computeRawLakeStats(): Promise<RawLakeStatsResult> {
   return { totalFiles, totalBytes, bySource }
 }
 
-/** 统计 Raw Data Lake 各数据源归档文件数与总字节数（60s 内存缓存 + 并发 stat，避免 Windows NTFS 串行扫盘阻塞） */
+/** 统计 Raw Data Lake 各数据源归档文件数与总字节数（globalThis 60s 缓存 + 并发 stat，避免跨路由重复扫盘） */
 export async function getRawLakeStats(opts?: { force?: boolean }): Promise<RawLakeStatsResult> {
   const now = Date.now()
-  if (!opts?.force && rawLakeStatsCache && now - rawLakeStatsCache.ts < RAW_LAKE_STATS_TTL_MS) {
-    return rawLakeStatsCache.data
+  if (
+    !opts?.force &&
+    globalForRawLake.__rawLakeStatsCache &&
+    now - globalForRawLake.__rawLakeStatsCache.ts < RAW_LAKE_STATS_TTL_MS
+  ) {
+    return globalForRawLake.__rawLakeStatsCache.data
   }
-  if (rawLakeStatsInflight) return rawLakeStatsInflight
-  rawLakeStatsInflight = computeRawLakeStats()
+  if (globalForRawLake.__rawLakeStatsInflight) return globalForRawLake.__rawLakeStatsInflight
+  globalForRawLake.__rawLakeStatsInflight = computeRawLakeStats()
     .then(data => {
-      rawLakeStatsCache = { data, ts: Date.now() }
+      globalForRawLake.__rawLakeStatsCache = { data, ts: Date.now() }
       return data
     })
     .finally(() => {
-      rawLakeStatsInflight = null
+      globalForRawLake.__rawLakeStatsInflight = null
     })
-  return rawLakeStatsInflight
+  return globalForRawLake.__rawLakeStatsInflight
 }
 
 /** 列出某数据源在 Raw Data Lake 中所有已归档的实体 ID */
