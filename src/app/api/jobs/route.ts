@@ -15,22 +15,29 @@ import type { JobSummary, JobStatus } from '@/lib/eval/types'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-let lastOrphanReapAt = 0
+const globalForJobsReap = globalThis as unknown as { __lastOrphanReapAt?: number }
 
 export async function GET(req: Request) {
   const owner = getOwner(req)
   await ensurePinnedColumns().catch(() => undefined)
   const now = Date.now()
-  if (now - lastOrphanReapAt > 60_000) {
-    lastOrphanReapAt = now
-    await reapOrphanJobs().catch(() => undefined)
+  if (now - (globalForJobsReap.__lastOrphanReapAt ?? 0) > 60_000) {
+    globalForJobsReap.__lastOrphanReapAt = now
+    // 孤儿任务清扫异步后台执行，避免阻塞列表查询热路径
+    void reapOrphanJobs().catch(() => undefined)
   }
 
-  // v1.14：查出当前用户所有合并报告包含的 jobIds，这些子作业不单独展示
-  const batchReports = await db.batchReport.findMany({
-    where: ownerListFilter(owner),
-    select: { jobIds: true },
-  })
+  // 并行拉取合并报告 jobIds 与已关联项目映射，减少串行查询开销
+  const [batchReports, projects] = await Promise.all([
+    db.batchReport.findMany({
+      where: ownerListFilter(owner),
+      select: { jobIds: true },
+    }),
+    db.project.findMany({
+      where: { jobIdsJson: { not: null } },
+      select: { id: true, code: true, name: true, stage: true, jobIdsJson: true },
+    }),
+  ])
   const excludedJobIds = new Set<string>()
   for (const br of batchReports) {
     try {
@@ -40,21 +47,18 @@ export async function GET(req: Request) {
   }
 
   const rows = await db.evaluationJob.findMany({
-    where: { ...ownerListFilter(owner), id: { notIn: [...excludedJobIds] } },
+    where: {
+      ...ownerListFilter(owner),
+      ...(excludedJobIds.size > 0 ? { id: { notIn: [...excludedJobIds] } } : {}),
+    },
     orderBy: { createdAt: 'desc' },
     take: 20,
     select: { id: true, status: true, title: true, uniprotId: true, summary: true, pinned: true, createdAt: true },
   })
 
   // P6-3：反查已关联这些评估任务的项目（双向联动徽标）
-  let linkedByJobId = new Map<string, LinkedProjectBadge[]>()
-  if (rows.length > 0) {
-    const projects = await db.project.findMany({
-      where: { jobIdsJson: { not: null } },
-      select: { id: true, code: true, name: true, stage: true, jobIdsJson: true },
-    })
-    linkedByJobId = buildLinkedProjectsByJobId(projects, rows.map(r => r.id))
-  }
+  const linkedByJobId: Map<string, LinkedProjectBadge[]> =
+    rows.length > 0 ? buildLinkedProjectsByJobId(projects, rows.map(r => r.id)) : new Map()
 
   const list = rows.map(r => {
     let summary: JobSummary | null = null

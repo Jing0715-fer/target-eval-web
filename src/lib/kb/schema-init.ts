@@ -7,7 +7,37 @@
  */
 import { db } from '@/lib/db'
 
-let kbSchemaEnsured: Promise<{ fts5: boolean }> | null = null
+const globalForKbSchema = globalThis as unknown as {
+  __kbSchemaEnsured?: Promise<{ fts5: boolean }> | null
+}
+
+const EXPECTED_TABLES = [
+  'KbTarget',
+  'KbStructure',
+  'KbTargetStructure',
+  'KbLigand',
+  'KbStructureLigand',
+  'KbLiterature',
+  'KbTargetLiterature',
+  'KbProjectNote',
+  'KbChunk',
+  'KbChunkFts',
+  'Project',
+  'ProjectMilestone',
+  'ProjectDeliverable',
+  'ProjectActivity',
+  'ProjectConstruct',
+  'KbChatSession',
+  'KbChatMessage',
+  'CenterSetting',
+  'AuditLog',
+  'BeamtimeSlot',
+] as const
+
+const EXPECTED_PERF_INDEXES = [
+  'Project_geniusServiceId_idx',
+  'KbChunk_entityId_sourceType_idx',
+] as const
 
 const KB_DDL_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS "KbTarget" (
@@ -178,6 +208,7 @@ const KB_DDL_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS "KbChunk_entityType_entityId_idx" ON "KbChunk"("entityType", "entityId")`,
   `CREATE INDEX IF NOT EXISTS "KbChunk_contentSha_idx" ON "KbChunk"("contentSha")`,
   `CREATE INDEX IF NOT EXISTS "KbChunk_embeddingModel_idx" ON "KbChunk"("embeddingModel")`,
+  `CREATE INDEX IF NOT EXISTS "KbChunk_entityId_sourceType_idx" ON "KbChunk"("entityId", "sourceType")`,
 
   `CREATE TABLE IF NOT EXISTS "Project" (
     "id" TEXT NOT NULL PRIMARY KEY,
@@ -210,6 +241,7 @@ const KB_DDL_STATEMENTS: string[] = [
   `CREATE UNIQUE INDEX IF NOT EXISTS "Project_code_key" ON "Project"("code")`,
   `CREATE INDEX IF NOT EXISTS "Project_stage_idx" ON "Project"("stage")`,
   `CREATE INDEX IF NOT EXISTS "Project_updatedAt_idx" ON "Project"("updatedAt")`,
+  `CREATE INDEX IF NOT EXISTS "Project_geniusServiceId_idx" ON "Project"("geniusServiceId")`,
 
   `CREATE TABLE IF NOT EXISTS "ProjectMilestone" (
     "id" TEXT NOT NULL PRIMARY KEY,
@@ -346,13 +378,45 @@ const KB_DDL_STATEMENTS: string[] = [
 ]
 
 export function ensureKbSchema(): Promise<{ fts5: boolean }> {
-  if (!kbSchemaEnsured) {
-    kbSchemaEnsured = (async () => {
-      for (const sql of KB_DDL_STATEMENTS) {
-        await db.$executeRawUnsafe(sql)
+  if (!globalForKbSchema.__kbSchemaEnsured) {
+    globalForKbSchema.__kbSchemaEnsured = (async () => {
+      // 快速路径：先用 1 次 sqlite_master 查询检测表与关键索引是否已就绪，避免每次冷启动执行 44 条串行 DDL
+      const existingMaster = await db
+        .$queryRawUnsafe<Array<{ type: unknown; name: unknown }>>(
+          `SELECT "type", "name" FROM sqlite_master WHERE "type" IN ('table', 'index')`,
+        )
+        .catch(() => [])
+      const existingTables = new Set(
+        existingMaster.filter(r => String(r.type) === 'table').map(r => String(r.name)),
+      )
+      const existingIndexes = new Set(
+        existingMaster.filter(r => String(r.type) === 'index').map(r => String(r.name)),
+      )
+
+      const allTablesPresent = EXPECTED_TABLES.every(t => existingTables.has(t))
+      const allPerfIndexesPresent = EXPECTED_PERF_INDEXES.every(idx => existingIndexes.has(idx))
+
+      if (!allTablesPresent) {
+        for (const sql of KB_DDL_STATEMENTS) {
+          await db.$executeRawUnsafe(sql)
+        }
+      } else if (!allPerfIndexesPresent) {
+        await db.$executeRawUnsafe(
+          `CREATE INDEX IF NOT EXISTS "Project_geniusServiceId_idx" ON "Project"("geniusServiceId")`,
+        )
+        await db.$executeRawUnsafe(
+          `CREATE INDEX IF NOT EXISTS "KbChunk_entityId_sourceType_idx" ON "KbChunk"("entityId", "sourceType")`,
+        )
       }
-      // 自愈补列：已存在的本地 SQLite 升级时自动补齐 KbLiterature PMC Methods 字段
-      const litCols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("KbLiterature")`)
+
+      // 并行检查 4 张表的增量列，缺列时才执行 ALTER TABLE
+      const [litCols, prjCols, tgtCols, pcCols] = await Promise.all([
+        db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("KbLiterature")`),
+        db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("Project")`),
+        db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("KbTarget")`),
+        db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("ProjectConstruct")`),
+      ])
+
       const litColSet = new Set(litCols.map(c => String(c.name)))
       const litMigrations: Array<[string, string]> = [
         ['methodsFull', 'TEXT'],
@@ -365,8 +429,7 @@ export function ensureKbSchema(): Promise<{ fts5: boolean }> {
           await db.$executeRawUnsafe(`ALTER TABLE "KbLiterature" ADD COLUMN "${col}" ${colType}`)
         }
       }
-      // 自愈补列：已存在的本地 SQLite 升级时自动补齐 Project Genius LIMS 绑定字段
-      const prjCols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("Project")`)
+
       const prjColSet = new Set(prjCols.map(c => String(c.name)))
       const prjMigrations: Array<[string, string]> = [
         ['geniusServiceId', 'TEXT'],
@@ -384,22 +447,22 @@ export function ensureKbSchema(): Promise<{ fts5: boolean }> {
           await db.$executeRawUnsafe(`ALTER TABLE "Project" ADD COLUMN "${col}" ${colType}`)
         }
       }
-      // 自愈补列：KbTarget.experienceWeightsJson（Phase 14 复盘闭环经验权重）
-      const tgtCols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("KbTarget")`)
+
       const tgtColSet = new Set(tgtCols.map(c => String(c.name)))
       if (!tgtColSet.has('experienceWeightsJson')) {
         await db.$executeRawUnsafe(`ALTER TABLE "KbTarget" ADD COLUMN "experienceWeightsJson" TEXT`)
       }
-            // 自愈补列：ProjectConstruct.sequence（Phase 8）
-      const pcCols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("ProjectConstruct")`)
+
       const pcColSet = new Set(pcCols.map(c => String(c.name)))
       if (!pcColSet.has('sequence')) {
         await db.$executeRawUnsafe(`ALTER TABLE "ProjectConstruct" ADD COLUMN "sequence" TEXT`)
       }
-      let fts5 = false
-      try {
-        await db.$executeRawUnsafe(
-          `CREATE VIRTUAL TABLE IF NOT EXISTS "KbChunkFts" USING fts5(
+
+      let fts5 = existingTables.has('KbChunkFts')
+      if (!fts5) {
+        try {
+          await db.$executeRawUnsafe(
+            `CREATE VIRTUAL TABLE IF NOT EXISTS "KbChunkFts" USING fts5(
             "chunkId" UNINDEXED,
             "targetId" UNINDEXED,
             "sourceType" UNINDEXED,
@@ -408,17 +471,18 @@ export function ensureKbSchema(): Promise<{ fts5: boolean }> {
             "content",
             tokenize = 'unicode61'
           )`,
-        )
-        fts5 = true
-      } catch {
-        // 极少数 SQLite 构建未启用 FTS5 时自动回落 LIKE 检索
-        fts5 = false
+          )
+          fts5 = true
+        } catch {
+          // 极少数 SQLite 构建未启用 FTS5 时自动回落 LIKE 检索
+          fts5 = false
+        }
       }
       return { fts5 }
     })().catch((err: unknown) => {
-      kbSchemaEnsured = null
+      globalForKbSchema.__kbSchemaEnsured = null
       throw err
     })
   }
-  return kbSchemaEnsured
+  return globalForKbSchema.__kbSchemaEnsured
 }

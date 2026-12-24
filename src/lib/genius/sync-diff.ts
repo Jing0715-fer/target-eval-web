@@ -84,6 +84,7 @@ export interface GeniusSyncDiff {
     fillCount: number
     advanceCount: number
     totalNewItems: number
+    newReportCount: number
     hasChanges: boolean
   }
 }
@@ -350,6 +351,7 @@ export async function computeGeniusSyncDiff(
   const advanceCount = fieldChanges.filter(f => f.kind === 'advance').length
   const totalNewItems =
     newTargets.length + newConstructs.length + newMilestones.length + newDeliverables.length
+  const newReportCount = newDeliverables.filter(d => d.source === 'report').length
 
   return {
     projectId: existing.id,
@@ -368,6 +370,7 @@ export async function computeGeniusSyncDiff(
       fillCount,
       advanceCount,
       totalNewItems,
+      newReportCount,
       hasChanges: fieldChanges.length > 0 || totalNewItems > 0,
     },
   }

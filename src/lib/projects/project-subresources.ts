@@ -4,7 +4,6 @@
  */
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
-import { runProjectRetrospective } from './retrospective'
 import { syncProjectToKb } from './project-kb-sync'
 import {
   CONSTRUCT_STATUS_MAP,
@@ -34,7 +33,16 @@ export interface ConstructInput {
   notes?: string
 }
 
-export async function addProjectConstruct(projectId: string, input: ConstructInput) {
+export interface SubresourceWriteOptions {
+  /** 批量导入/Genius 同步场景跳过单条写库后的重复 syncProjectToKb，由外层统一同步一次 */
+  skipKbSync?: boolean
+}
+
+export async function addProjectConstruct(
+  projectId: string,
+  input: ConstructInput,
+  opts?: SubresourceWriteOptions,
+) {
   await ensureKbSchema()
   const c = await db.projectConstruct.create({
     data: {
@@ -61,7 +69,9 @@ export async function addProjectConstruct(projectId: string, input: ConstructInp
       actor: '成员',
     },
   })
-  await syncProjectToKb(projectId)
+  if (!opts?.skipKbSync) {
+    await syncProjectToKb(projectId)
+  }
   return c
 }
 
@@ -106,6 +116,7 @@ export async function addProjectMilestone(
     lessonsLearned?: string
     recordedAt?: string
   },
+  opts?: SubresourceWriteOptions,
 ) {
   await ensureKbSchema()
   const m = await db.projectMilestone.create({
@@ -129,8 +140,11 @@ export async function addProjectMilestone(
       actor: m.owner || '成员',
     },
   })
-  await syncProjectToKb(projectId)
+  if (!opts?.skipKbSync) {
+    await syncProjectToKb(projectId)
+  }
   if (m.status === 'blocked' || m.status === 'failed') {
+    const { runProjectRetrospective } = await import('./retrospective')
     await runProjectRetrospective(projectId, 'blocked_or_failed_milestone').catch(() => undefined)
   }
   return m
@@ -166,6 +180,7 @@ export async function updateProjectMilestone(
   })
   await syncProjectToKb(projectId)
   if (patch.status === 'blocked' || patch.status === 'failed') {
+    const { runProjectRetrospective } = await import('./retrospective')
     await runProjectRetrospective(projectId, 'blocked_or_failed_milestone').catch(() => undefined)
   }
 }
@@ -189,6 +204,7 @@ export async function addProjectDeliverable(
     notes?: string
     deliveredAt?: string
   },
+  opts?: SubresourceWriteOptions,
 ) {
   await ensureKbSchema()
   const d = await db.projectDeliverable.create({
@@ -211,7 +227,9 @@ export async function addProjectDeliverable(
       actor: '成员',
     },
   })
-  await syncProjectToKb(projectId)
+  if (!opts?.skipKbSync) {
+    await syncProjectToKb(projectId)
+  }
   return d
 }
 

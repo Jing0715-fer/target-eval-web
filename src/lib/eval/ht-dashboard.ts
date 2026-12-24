@@ -1461,7 +1461,9 @@ function scoreTone(n: number): string {
 
 // ── v2.71：生成进度持久化（running 期间前端轮询展示）──────────────────────────
 
-let htProgressColumnEnsured: Promise<void> | null = null
+const globalForHtProgress = globalThis as unknown as {
+  __htProgressColumnEnsured?: Promise<void> | null
+}
 
 /** v2.71：HtDashboard.progress 列自愈（幂等，进程内缓存一次）。
  *  与 ensureImportedReportTable 同一模式：本地部署拉新版后通常不跑 db:push —
@@ -1469,18 +1471,18 @@ let htProgressColumnEnsured: Promise<void> | null = null
  *  抛 P2021，看板列表/状态轮询/zip 打包全部 404。首次使用前 PRAGMA 检查补列
  *  （列已存在时零开销；失败清缓存允许重试）。 */
 export function ensureHtDashboardProgressColumn(): Promise<void> {
-  if (!htProgressColumnEnsured) {
-    htProgressColumnEnsured = (async () => {
+  if (!globalForHtProgress.__htProgressColumnEnsured) {
+    globalForHtProgress.__htProgressColumnEnsured = (async () => {
       const cols = await db.$queryRawUnsafe<Array<{ name: unknown }>>('PRAGMA table_info("HtDashboard")')
       if (!cols.some(c => c.name === 'progress')) {
         await db.$executeRawUnsafe('ALTER TABLE "HtDashboard" ADD COLUMN "progress" TEXT')
       }
     })().catch((err: unknown) => {
-      htProgressColumnEnsured = null // 本次失败不缓存 — 下次调用重试
+      globalForHtProgress.__htProgressColumnEnsured = null // 本次失败不缓存 — 下次调用重试
       throw err
     })
   }
-  return htProgressColumnEnsured
+  return globalForHtProgress.__htProgressColumnEnsured
 }
 
 /** v2.76：进度文本编码 — 「#P{pct}# 阶段文本」存 progress 列（GET 状态轮询解析为

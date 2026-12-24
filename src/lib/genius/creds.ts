@@ -14,6 +14,12 @@ export interface GeniusStoredCreds {
 
 const CREDS_FILE = path.join(process.cwd(), 'db', 'genius-credentials.json')
 
+const globalForCreds = globalThis as unknown as {
+  __geniusCredsCache?: { mtimeMs: number; value: GeniusStoredCreds | null; checkedAt: number }
+}
+
+const CREDS_STAT_TTL_MS = 2000
+
 export async function saveGeniusCreds(creds: {
   baseUrl: string
   token?: string
@@ -28,22 +34,42 @@ export async function saveGeniusCreds(creds: {
   await fs.mkdir(path.dirname(CREDS_FILE), { recursive: true })
   await fs.writeFile(CREDS_FILE, JSON.stringify(payload, null, 2), { mode: 0o600 })
   await fs.chmod(CREDS_FILE, 0o600).catch(() => undefined)
+  const st = await fs.stat(CREDS_FILE).catch(() => null)
+  globalForCreds.__geniusCredsCache = {
+    mtimeMs: st?.mtimeMs ?? Date.now(),
+    value: payload,
+    checkedAt: Date.now(),
+  }
   return payload
 }
 
 export async function readGeniusCreds(): Promise<GeniusStoredCreds | null> {
+  const now = Date.now()
+  const cached = globalForCreds.__geniusCredsCache
+  if (cached && now - cached.checkedAt < CREDS_STAT_TTL_MS) {
+    return cached.value
+  }
   try {
+    const st = await fs.stat(CREDS_FILE)
+    if (cached && cached.mtimeMs === st.mtimeMs) {
+      cached.checkedAt = now
+      return cached.value
+    }
     const raw = await fs.readFile(CREDS_FILE, 'utf-8')
     const parsed = JSON.parse(raw) as GeniusStoredCreds
-    if (!parsed || typeof parsed.baseUrl !== 'string' || !parsed.baseUrl.trim()) return null
-    return parsed
+    const value =
+      parsed && typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() ? parsed : null
+    globalForCreds.__geniusCredsCache = { mtimeMs: st.mtimeMs, value, checkedAt: now }
+    return value
   } catch {
+    globalForCreds.__geniusCredsCache = { mtimeMs: -1, value: null, checkedAt: now }
     return null
   }
 }
 
 export async function clearGeniusCreds(): Promise<void> {
   await fs.rm(CREDS_FILE, { force: true }).catch(() => undefined)
+  globalForCreds.__geniusCredsCache = { mtimeMs: -1, value: null, checkedAt: Date.now() }
 }
 
 export function maskSecret(secret?: string): string {

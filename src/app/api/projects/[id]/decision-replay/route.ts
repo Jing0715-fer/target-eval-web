@@ -21,26 +21,27 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   try {
     await ensureKbSchema()
     const { id } = await ctx.params
-    const detail = await getProjectDetail(id)
+    const [detail, outcomeChunks] = await Promise.all([
+      getProjectDetail(id),
+      db.kbChunk.findMany({
+        where: {
+          entityId: id,
+          sourceType: 'project_outcome',
+        },
+        orderBy: { updatedAt: 'asc' },
+        take: 30,
+        select: {
+          id: true,
+          title: true,
+          content: true,
+          metadataJson: true,
+          updatedAt: true,
+        },
+      }),
+    ])
     if (!detail) {
       return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
     }
-
-    const outcomeChunks = await db.kbChunk.findMany({
-      where: {
-        entityId: detail.id,
-        sourceType: 'project_outcome',
-      },
-      orderBy: { updatedAt: 'asc' },
-      take: 30,
-      select: {
-        id: true,
-        title: true,
-        content: true,
-        metadataJson: true,
-        updatedAt: true,
-      },
-    })
 
     const replay = buildProjectDecisionReplay({
       id: detail.id,

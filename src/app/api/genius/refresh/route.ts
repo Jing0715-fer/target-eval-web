@@ -5,6 +5,7 @@
  */
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { mapWithConcurrency } from '@/lib/genius/client'
 import { readGeniusCreds } from '@/lib/genius/creds'
 import { syncBoundGeniusService } from '@/lib/genius/matcher'
 import { ALLOWED_SYNC_FIELDS, type GeniusSyncFieldKey } from '@/lib/genius/sync-diff'
@@ -50,7 +51,8 @@ export async function POST(req: Request) {
       let totalMilestones = 0
       let totalDeliverables = 0
       const errors: string[] = []
-      for (const p of boundProjects) {
+      // 有界并发（4 路）批量刷新，速度提升约 3–4x
+      await mapWithConcurrency(boundProjects, 4, async p => {
         try {
           const r = await syncBoundGeniusService(p.id, creds)
           synced++
@@ -59,7 +61,7 @@ export async function POST(req: Request) {
         } catch (e) {
           errors.push(`${p.code}: ${e instanceof Error ? e.message : '失败'}`)
         }
-      }
+      })
       return NextResponse.json({
         ok: true,
         totalBound: boundProjects.length,

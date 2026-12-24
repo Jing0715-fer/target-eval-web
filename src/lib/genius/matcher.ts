@@ -18,7 +18,7 @@ import {
   addProjectMilestone,
   createProject,
   getProjectDetail,
-  linkJobToProject,
+  linkJobsToProject,
   syncProjectToKb,
   type ProjectGeniusMeta,
   type ProjectGeniusServiceMeta,
@@ -26,7 +26,9 @@ import {
 import {
   fetchGeniusExperimentProjectBundle,
   fetchGeniusServiceBundle,
+  mapWithConcurrency,
   type GeniusConnConfig,
+  type GeniusExperimentProjectBundle,
   type GeniusServiceBundle,
   type GeniusServiceSummary,
 } from './client'
@@ -215,20 +217,24 @@ async function mergeServiceBundleIntoProject(
     const prepTitle = `[Genius] 样品准备与制样信息 (${bundle.code})`
     if (!state.existingMilestoneTitles.has(prepTitle)) {
       const s0 = bundle.samples[0]
-      await addProjectMilestone(projectId, {
-        stage: bundle.suggestedStage,
-        title: prepTitle,
-        status: 'succeeded',
-        owner: bundle.owner || 'Genius LIMS',
-        params: s0
-          ? {
-              buffer: s0.bufferComposition || undefined,
-              yieldMgPerL: s0.concentration || undefined,
-              constructRange: bundle.samples.map(x => x.sampleName).filter(Boolean).slice(0, 4).join(', ') || undefined,
-            }
-          : undefined,
-        notes: bundle.preparationSummary,
-      })
+      await addProjectMilestone(
+        projectId,
+        {
+          stage: bundle.suggestedStage,
+          title: prepTitle,
+          status: 'succeeded',
+          owner: bundle.owner || 'Genius LIMS',
+          params: s0
+            ? {
+                buffer: s0.bufferComposition || undefined,
+                yieldMgPerL: s0.concentration || undefined,
+                constructRange: bundle.samples.map(x => x.sampleName).filter(Boolean).slice(0, 4).join(', ') || undefined,
+              }
+            : undefined,
+          notes: bundle.preparationSummary,
+        },
+        { skipKbSync: true },
+      )
       state.existingMilestoneTitles.add(prepTitle)
       milestonesAdded++
     }
@@ -247,11 +253,15 @@ async function mergeServiceBundleIntoProject(
       sm.preFreezeStorage ? `冻前保存：${sm.preFreezeStorage}` : '',
       sm.sampleCode ? `样品号：${sm.sampleCode}` : '',
     ].filter(Boolean)
-    await addProjectConstruct(projectId, {
-      name: cname,
-      status: 'purified',
-      notes: notesParts.join(' · ') || '同步自 Genius 样品制备单',
-    })
+    await addProjectConstruct(
+      projectId,
+      {
+        name: cname,
+        status: 'purified',
+        notes: notesParts.join(' · ') || '同步自 Genius 样品制备单',
+      },
+      { skipKbSync: true },
+    )
     state.existingConstructNames.add(cname.toLowerCase())
     constructsAdded++
   }
@@ -277,20 +287,24 @@ async function mergeServiceBundleIntoProject(
       const fileRef = firstAtt?.filePath
         ? `/api/genius/file?path=${encodeURIComponent(firstAtt.filePath)}&name=${encodeURIComponent(firstAtt.fileName)}`
         : undefined
-      await addProjectDeliverable(projectId, {
-        kind,
-        title: delivTitle,
-        version: 'v1.0',
-        status,
-        fileRef,
-        notes: [
-          node.name ? `所属步骤：${node.name}` : '',
-          nd.category ? `分类：${nd.category}` : '',
-          firstAtt ? `附件：${firstAtt.fileName}` : (nd.attachmentCount > 0 ? `附件 ${nd.attachmentCount} 个` : ''),
-          nd.description || node.cycleDescription,
-        ].filter(Boolean).join(' · '),
-        deliveredAt: status === 'delivered' ? (nd.submittedAt || nd.updatedAt || undefined) : undefined,
-      })
+      await addProjectDeliverable(
+        projectId,
+        {
+          kind,
+          title: delivTitle,
+          version: 'v1.0',
+          status,
+          fileRef,
+          notes: [
+            node.name ? `所属步骤：${node.name}` : '',
+            nd.category ? `分类：${nd.category}` : '',
+            firstAtt ? `附件：${firstAtt.fileName}` : (nd.attachmentCount > 0 ? `附件 ${nd.attachmentCount} 个` : ''),
+            nd.description || node.cycleDescription,
+          ].filter(Boolean).join(' · '),
+          deliveredAt: status === 'delivered' ? (nd.submittedAt || nd.updatedAt || undefined) : undefined,
+        },
+        { skipKbSync: true },
+      )
       state.existingDelivKeys.add(key)
       deliverablesAdded++
     }
@@ -301,46 +315,62 @@ async function mergeServiceBundleIntoProject(
     const title = `[Genius] ${feed.message.slice(0, 64)}`
     const key = `${title}|${feed.createdAt || ''}`
     if (state.existingMilestoneKeys.has(key)) continue
-    await addProjectMilestone(projectId, {
-      stage: bundle.suggestedStage,
-      title,
-      status: 'succeeded',
-      owner: feed.actor || bundle.owner || 'Genius LIMS',
-      notes: feed.message,
-      recordedAt: feed.createdAt || undefined,
-    })
+    await addProjectMilestone(
+      projectId,
+      {
+        stage: bundle.suggestedStage,
+        title,
+        status: 'succeeded',
+        owner: feed.actor || bundle.owner || 'Genius LIMS',
+        notes: feed.message,
+        recordedAt: feed.createdAt || undefined,
+      },
+      { skipKbSync: true },
+    )
     state.existingMilestoneKeys.add(key)
     milestonesAdded++
   }
 
-  // 5) 交付报告 + 深度参数解析（适配 content.data 与 metadata.samples）
-  for (const rep of bundle.reports.slice(0, 15)) {
+  // 5) 交付报告 + 并行深度参数解析（适配 content.data 与 metadata.samples）
+  const newReports = bundle.reports.slice(0, 15).filter(rep => {
+    const delivTitle = `[Genius] ${rep.title}`
+    return !state.existingDelivKeys.has(`${delivTitle}|${rep.version}`)
+  })
+  const reportsToParse = newReports.filter(r => r.id).slice(0, Math.max(0, state.parsedBudget))
+  state.parsedBudget = Math.max(0, state.parsedBudget - reportsToParse.length)
+  const parsedEntries = await mapWithConcurrency(reportsToParse, 4, async rep => {
+    const parsed = await fetchAndParseGeniusReport(creds, rep.id)
+    return [rep.id, parsed] as const
+  })
+  const parsedMap = new Map(parsedEntries)
+
+  for (const rep of newReports) {
     const delivTitle = `[Genius] ${rep.title}`
     const key = `${delivTitle}|${rep.version}`
     if (state.existingDelivKeys.has(key)) continue
 
     let parsedSummaryNote = ''
-    if (rep.id && state.parsedBudget > 0) {
-      state.parsedBudget--
-      const parsed = await fetchAndParseGeniusReport(creds, rep.id)
-      if (parsed) {
-        const paramCount = Object.values(parsed.params).filter(Boolean).length
-        if (paramCount > 0 || parsed.highlights.length > 0) {
-          reportsParsed++
-          const paramBrief = [
-            parsed.params.host ? `宿主 ${parsed.params.host}` : '',
-            parsed.params.detergent ? `去垢剂 ${parsed.params.detergent}` : '',
-            parsed.params.buffer ? `缓冲液 ${parsed.params.buffer}` : '',
-            parsed.params.gridType ? `载网 ${parsed.params.gridType}` : '',
-            parsed.params.resolutionA ? `分辨率 ${parsed.params.resolutionA}Å` : '',
-            parsed.params.yieldMgPerL ? `产率/浓度 ${parsed.params.yieldMgPerL}` : '',
-          ].filter(Boolean).join(' | ')
-          parsedSummaryNote = paramBrief ? `自动解析参数：${paramBrief}` : ''
+    const parsed = rep.id ? parsedMap.get(rep.id) : null
+    if (parsed) {
+      const paramCount = Object.values(parsed.params).filter(Boolean).length
+      if (paramCount > 0 || parsed.highlights.length > 0) {
+        reportsParsed++
+        const paramBrief = [
+          parsed.params.host ? `宿主 ${parsed.params.host}` : '',
+          parsed.params.detergent ? `去垢剂 ${parsed.params.detergent}` : '',
+          parsed.params.buffer ? `缓冲液 ${parsed.params.buffer}` : '',
+          parsed.params.gridType ? `载网 ${parsed.params.gridType}` : '',
+          parsed.params.resolutionA ? `分辨率 ${parsed.params.resolutionA}Å` : '',
+          parsed.params.yieldMgPerL ? `产率/浓度 ${parsed.params.yieldMgPerL}` : '',
+        ].filter(Boolean).join(' | ')
+        parsedSummaryNote = paramBrief ? `自动解析参数：${paramBrief}` : ''
 
-          const parsedMilestoneTitle = `[Genius 报告解析] ${rep.title}`
-          const mKey = `${parsedMilestoneTitle}|${rep.deliveredAt || ''}`
-          if (!state.existingMilestoneKeys.has(mKey)) {
-            await addProjectMilestone(projectId, {
+        const parsedMilestoneTitle = `[Genius 报告解析] ${rep.title}`
+        const mKey = `${parsedMilestoneTitle}|${rep.deliveredAt || ''}`
+        if (!state.existingMilestoneKeys.has(mKey)) {
+          await addProjectMilestone(
+            projectId,
+            {
               stage: bundle.suggestedStage,
               title: parsedMilestoneTitle,
               status: 'succeeded',
@@ -352,10 +382,11 @@ async function mergeServiceBundleIntoProject(
                 rep.summary || '',
               ].filter(Boolean).join('\n'),
               recordedAt: rep.deliveredAt || undefined,
-            })
-            state.existingMilestoneKeys.add(mKey)
-            milestonesAdded++
-          }
+            },
+            { skipKbSync: true },
+          )
+          state.existingMilestoneKeys.add(mKey)
+          milestonesAdded++
         }
       }
     }
@@ -365,17 +396,21 @@ async function mergeServiceBundleIntoProject(
       : /raw|原始/i.test(`${rep.reportType} ${rep.title}`)
         ? 'raw_em_data'
         : 'protein_qc'
-    await addProjectDeliverable(projectId, {
-      kind,
-      title: delivTitle,
-      version: rep.version,
-      status: /deliver|complet/i.test(rep.status) ? 'delivered' : 'ready',
-      fileRef: rep.fileUrl || undefined,
-      notes: [rep.summary || `同步自 Genius LIMS（${rep.reportType || '交付报告'}）`, parsedSummaryNote]
-        .filter(Boolean)
-        .join(' · '),
-      deliveredAt: rep.deliveredAt || undefined,
-    })
+    await addProjectDeliverable(
+      projectId,
+      {
+        kind,
+        title: delivTitle,
+        version: rep.version,
+        status: /deliver|complet/i.test(rep.status) ? 'delivered' : 'ready',
+        fileRef: rep.fileUrl || undefined,
+        notes: [rep.summary || `同步自 Genius LIMS（${rep.reportType || '交付报告'}）`, parsedSummaryNote]
+          .filter(Boolean)
+          .join(' · '),
+        deliveredAt: rep.deliveredAt || undefined,
+      },
+      { skipKbSync: true },
+    )
     state.existingDelivKeys.add(key)
     deliverablesAdded++
   }
@@ -389,11 +424,13 @@ export async function syncBoundGeniusExperimentProject(
   creds: GeniusConnConfig,
   experimentProjectId: string,
   applyOpts?: GeniusSyncApplyOptions,
+  preloadedBundle?: GeniusExperimentProjectBundle,
 ): Promise<{ project: Awaited<ReturnType<typeof getProjectDetail>>; stats: GeniusSyncStats }> {
-  const existing = await getProjectDetail(projectId)
+  const [existing, epBundle] = await Promise.all([
+    getProjectDetail(projectId),
+    preloadedBundle ? Promise.resolve(preloadedBundle) : fetchGeniusExperimentProjectBundle(creds, experimentProjectId),
+  ])
   if (!existing) throw new Error('目标项目不存在')
-
-  const epBundle = await fetchGeniusExperimentProjectBundle(creds, experimentProjectId)
 
   const state = {
     existingMilestoneTitles: new Set(existing.milestones.map(m => m.title)),
@@ -429,19 +466,23 @@ export async function syncBoundGeniusExperimentProject(
       const seqNote = t.expressionSequence
         ? `序列长度：${t.expressionSequence.length} aa（前 40 aa：${t.expressionSequence.slice(0, 40)}…）`
         : ''
-      await addProjectConstruct(projectId, {
-        name: cname,
-        targetId: t.uniprotId || undefined,
-        vector: t.expressionVector || undefined,
-        host: t.expressionSystem || undefined,
-        status: 'designing',
-        sequence: t.expressionSequence || undefined,
-        notes: [
-          t.proteinType ? `蛋白类型：${t.proteinType}` : '',
-          seqNote,
-          `同步自 Genius 研发项目 ${epBundle.code}`,
-        ].filter(Boolean).join(' · '),
-      })
+      await addProjectConstruct(
+        projectId,
+        {
+          name: cname,
+          targetId: t.uniprotId || undefined,
+          vector: t.expressionVector || undefined,
+          host: t.expressionSystem || undefined,
+          status: 'designing',
+          sequence: t.expressionSequence || undefined,
+          notes: [
+            t.proteinType ? `蛋白类型：${t.proteinType}` : '',
+            seqNote,
+            `同步自 Genius 研发项目 ${epBundle.code}`,
+          ].filter(Boolean).join(' · '),
+        },
+        { skipKbSync: true },
+      )
       state.existingConstructNames.add(cname.toLowerCase())
       constructsAdded++
     }
@@ -561,9 +602,12 @@ export async function syncBoundGeniusExperimentProject(
     },
   })
 
-  await syncProjectToKb(projectId)
-  await indexProjectGeniusToKb(projectId, { includeCachedFiles: true, fetchRemoteReports: false }).catch(() => undefined)
-  const project = await getProjectDetail(projectId)
+  // 知识库同步与详情读取并行，文件附件深度索引转入后台异步执行以缩短刷新响应时间
+  const [, project] = await Promise.all([
+    syncProjectToKb(projectId),
+    getProjectDetail(projectId),
+  ])
+  void indexProjectGeniusToKb(projectId, { includeCachedFiles: true, fetchRemoteReports: false }).catch(() => undefined)
   return {
     project,
     stats: {
@@ -723,9 +767,11 @@ export async function syncBoundGeniusService(
     },
   })
 
-  await syncProjectToKb(projectId)
-  await indexProjectGeniusToKb(projectId, { includeCachedFiles: true, fetchRemoteReports: false }).catch(() => undefined)
-  const project = await getProjectDetail(projectId)
+  const [, project] = await Promise.all([
+    syncProjectToKb(projectId),
+    getProjectDetail(projectId),
+  ])
+  void indexProjectGeniusToKb(projectId, { includeCachedFiles: true, fetchRemoteReports: false }).catch(() => undefined)
 
   return {
     project,
@@ -747,6 +793,8 @@ export async function importOrSyncGeniusExperimentProject(
   const epKey = `ep:${experimentProjectId}`
   let projectId = targetProjectId?.trim() || ''
 
+  let preloadedBundle: GeniusExperimentProjectBundle | undefined
+
   if (!projectId) {
     const existing = await db.project.findFirst({
       where: { geniusServiceId: epKey },
@@ -755,7 +803,9 @@ export async function importOrSyncGeniusExperimentProject(
     if (existing) {
       projectId = existing.id
     } else {
-      const epBundle = await fetchGeniusExperimentProjectBundle(creds, experimentProjectId, { maxServices: 0 })
+      // 一次拉取完整研发项目与服务包并复用到后续同步，避免新建项目时对远端重复拉取 2 次
+      const epBundle = await fetchGeniusExperimentProjectBundle(creds, experimentProjectId)
+      preloadedBundle = epBundle
       const methodGoal = epBundle.projectType === 'electron_microscopy' || epBundle.emMethods.length > 0
         ? `Cryo-EM${epBundle.targetResolutionA ? ` (${epBundle.targetResolutionA}Å)` : ''}`
         : '蛋白表达纯化 / 结构解析'
@@ -781,7 +831,7 @@ export async function importOrSyncGeniusExperimentProject(
     }
   }
 
-  return syncBoundGeniusExperimentProject(projectId, creds, experimentProjectId)
+  return syncBoundGeniusExperimentProject(projectId, creds, experimentProjectId, undefined, preloadedBundle)
 }
 
 /**
@@ -825,7 +875,7 @@ export async function autoLinkLocalEvalJobsForProject(projectId: string): Promis
     select: { id: true, uniprotId: true, title: true, summary: true },
   })
 
-  let linked = 0
+  const matchedJobIds: string[] = []
   for (const j of jobs) {
     if (alreadyLinked.has(j.id)) continue
     let matched = false
@@ -858,11 +908,12 @@ export async function autoLinkLocalEvalJobsForProject(projectId: string): Promis
       }
     }
     if (matched) {
-      await linkJobToProject(projectId, j.id).catch(() => undefined)
+      matchedJobIds.push(j.id)
       alreadyLinked.add(j.id)
-      linked++
-      if (linked >= 10) break
+      if (matchedJobIds.length >= 10) break
     }
   }
-  return linked
+  if (matchedJobIds.length === 0) return 0
+  const res = await linkJobsToProject(projectId, matchedJobIds).catch(() => null)
+  return res?.linkedCount ?? 0
 }

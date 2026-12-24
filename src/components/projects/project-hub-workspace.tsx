@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 import {
   Bell,
@@ -18,37 +19,44 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { StudioShell } from '@/components/layout/studio-shell'
-import { KbChatDrawer, type KbActiveJobScope } from '@/components/eval/kb-chat-drawer'
+import type { KbActiveJobScope } from '@/components/eval/kb-chat-drawer'
 import { AppFooter } from '@/components/eval/app-footer'
-import { ProjectFormModal, ProjectReportModal, type ProjectFormValues } from '@/components/projects/project-modals'
-import { PortfolioWeeklyModal } from '@/components/projects/portfolio-weekly-modal'
-import { RiskRadarModal } from '@/components/projects/risk-radar-modal'
+import type { ProjectFormValues } from '@/components/projects/project-modals'
 import { ProjectBatchBar } from '@/components/projects/project-batch-bar'
 import { useProjectBatchActions } from '@/components/projects/use-project-batch-actions'
 import { useProjectWorkspaceData } from '@/components/projects/use-project-workspace-data'
 import { ProjectWorkspaceToolbar } from '@/components/projects/project-workspace-toolbar'
-import { GeniusSyncModal } from '@/components/projects/genius-sync-modal'
-import { GeniusInboxDrawer } from '@/components/projects/genius-inbox-drawer'
-import { WorkloadView } from '@/components/projects/workload-view'
-import { GanttView } from '@/components/projects/gantt-view'
-import { AnalyticsView } from '@/components/projects/analytics-view'
-import { GeniusLiveTab } from '@/components/projects/genius-live-tab'
-import { GeniusFilePreviewModal, type PreviewFileTarget } from '@/components/projects/genius-file-preview-modal'
+import type { PreviewFileTarget } from '@/components/projects/genius-file-preview-modal'
 import { ProjectTableView } from '@/components/projects/project-table-view'
-import { GeniusScheduleModal, ProjectShareModal } from '@/components/projects/share-schedule-modals'
 import { ProjectKanbanView, type KanbanSwimlaneMode } from '@/components/projects/project-kanban-view'
 import { ProjectSidebarList } from '@/components/projects/project-sidebar-list'
 import { ProjectDetailHeader } from '@/components/projects/project-detail-header'
 import { SmartActionRibbon } from '@/components/projects/smart-action-ribbon'
-import { ConstructsTab } from '@/components/projects/constructs-tab'
-import { MilestonesTab } from '@/components/projects/milestones-tab'
-import { WetlabOutcomePanel } from '@/components/projects/wetlab-outcome-panel'
-import { DeliverablesTab } from '@/components/projects/deliverables-tab'
-import { DecisionReplayPanel } from '@/components/projects/decision-replay-panel'
-import { TimelineTab } from '@/components/projects/timeline-tab'
+import { GeniusLiveTab } from '@/components/projects/genius-live-tab'
 import type { ProjectDetail, ProjectViewMode } from '@/components/projects/types'
 import type { ProjectGeniusServiceMeta } from '@/lib/projects/service'
 import { PROJECT_ROLES, type ProjectRole } from '@/lib/projects/role'
+
+// 按需代码分割：重型弹窗、抽屉、非常驻视图与子标签组件仅在触发时加载，显著降低首页与详情首屏开销
+const KbChatDrawer = dynamic(() => import('@/components/eval/kb-chat-drawer').then(m => m.KbChatDrawer), { ssr: false })
+const ProjectFormModal = dynamic(() => import('@/components/projects/project-modals').then(m => m.ProjectFormModal), { ssr: false })
+const ProjectReportModal = dynamic(() => import('@/components/projects/project-modals').then(m => m.ProjectReportModal), { ssr: false })
+const PortfolioWeeklyModal = dynamic(() => import('@/components/projects/portfolio-weekly-modal').then(m => m.PortfolioWeeklyModal), { ssr: false })
+const RiskRadarModal = dynamic(() => import('@/components/projects/risk-radar-modal').then(m => m.RiskRadarModal), { ssr: false })
+const GeniusSyncModal = dynamic(() => import('@/components/projects/genius-sync-modal').then(m => m.GeniusSyncModal), { ssr: false })
+const GeniusInboxDrawer = dynamic(() => import('@/components/projects/genius-inbox-drawer').then(m => m.GeniusInboxDrawer), { ssr: false })
+const GeniusFilePreviewModal = dynamic(() => import('@/components/projects/genius-file-preview-modal').then(m => m.GeniusFilePreviewModal), { ssr: false })
+const GeniusScheduleModal = dynamic(() => import('@/components/projects/share-schedule-modals').then(m => m.GeniusScheduleModal), { ssr: false })
+const ProjectShareModal = dynamic(() => import('@/components/projects/share-schedule-modals').then(m => m.ProjectShareModal), { ssr: false })
+const WorkloadView = dynamic(() => import('@/components/projects/workload-view').then(m => m.WorkloadView), { ssr: false })
+const GanttView = dynamic(() => import('@/components/projects/gantt-view').then(m => m.GanttView), { ssr: false })
+const AnalyticsView = dynamic(() => import('@/components/projects/analytics-view').then(m => m.AnalyticsView), { ssr: false })
+const ConstructsTab = dynamic(() => import('@/components/projects/constructs-tab').then(m => m.ConstructsTab), { ssr: false })
+const MilestonesTab = dynamic(() => import('@/components/projects/milestones-tab').then(m => m.MilestonesTab), { ssr: false })
+const WetlabOutcomePanel = dynamic(() => import('@/components/projects/wetlab-outcome-panel').then(m => m.WetlabOutcomePanel), { ssr: false })
+const DeliverablesTab = dynamic(() => import('@/components/projects/deliverables-tab').then(m => m.DeliverablesTab), { ssr: false })
+const DecisionReplayPanel = dynamic(() => import('@/components/projects/decision-replay-panel').then(m => m.DecisionReplayPanel), { ssr: false })
+const TimelineTab = dynamic(() => import('@/components/projects/timeline-tab').then(m => m.TimelineTab), { ssr: false })
 
 export function ProjectHubWorkspace() {
   const router = useRouter()
@@ -106,6 +114,7 @@ export function ProjectHubWorkspace() {
     detail,
     setDetail,
     detailLoading,
+    detailHydrating,
     detailTab,
     setDetailTab,
     availableJobs,
@@ -117,6 +126,7 @@ export function ProjectHubWorkspace() {
     batchRefreshing,
     loadProjects,
     loadDetail,
+    prefetchProject,
     handleSelectProject: rawSelectProject,
     handleDetailUpdated,
     handleBatchRefreshGenius,
@@ -179,8 +189,8 @@ export function ProjectHubWorkspace() {
       setSelectedId(null)
       setDetail(null)
     },
-    onReloadProjects: () => void loadProjects(),
-    onReloadDetail: id => void loadDetail(id),
+    onReloadProjects: () => void loadProjects({ silent: true }),
+    onReloadDetail: id => void loadDetail(id, { preserveTab: true, forceFresh: true }),
     onNotice: setNotice,
   })
 
@@ -425,6 +435,7 @@ export function ProjectHubWorkspace() {
                 <ProjectKanbanView
                   projects={filteredProjects}
                   onSelect={handleSelectProject}
+                  onPrefetch={prefetchProject}
                   onQuickEval={p => router.push(`/eval?projectId=${encodeURIComponent(p.id)}`)}
                   onQuickCreate={() => setFormModalMode('create')}
                   swimlaneMode={kanbanSwimlaneMode}
@@ -436,6 +447,7 @@ export function ProjectHubWorkspace() {
                   projects={filteredProjects}
                   staleDaysThreshold={staleDaysThreshold}
                   onSelect={handleSelectProject}
+                  onPrefetch={prefetchProject}
                   batchMode={batchMode}
                   selectedIds={batchSelectedIds}
                   onToggleSelect={handleToggleBatchSelect}
@@ -446,6 +458,7 @@ export function ProjectHubWorkspace() {
                   projects={filteredProjects}
                   selectedId={selectedId}
                   onSelect={handleSelectProject}
+                  onPrefetch={prefetchProject}
                   batchMode={batchMode}
                   selectedIds={batchSelectedIds}
                   onToggleSelect={handleToggleBatchSelect}
@@ -487,6 +500,13 @@ export function ProjectHubWorkspace() {
                       onProjectUpdated={handleDetailUpdated}
                     />
 
+                    {detailHydrating ? (
+                      <div className="flex items-center justify-center gap-2 rounded-xl bg-[#f8f9fb] py-10 text-xs text-muted-foreground ring-1 ring-black/[0.045] dark:bg-[#0d0f15] dark:ring-white/[0.06]">
+                        <LoaderCircle className="size-3.5 animate-spin text-primary" />
+                        正在加载构建体、实验节点与交付明细…
+                      </div>
+                    ) : (
+                      <>
                     <SmartActionRibbon
                       detail={detail}
                       onOpenTroubleshoot={() => {
@@ -508,6 +528,7 @@ export function ProjectHubWorkspace() {
                         geniusServiceId={detail.geniusServiceId}
                         selectedServiceCode={selectedServiceCode}
                         onSelectServiceCode={setSelectedServiceCode}
+                        onPreviewFile={setPreviewFile}
                         refreshingServiceId={refreshingServiceId}
                         refreshingAll={refreshingDetail}
                         onRefreshAll={async () => {
@@ -602,6 +623,8 @@ export function ProjectHubWorkspace() {
                         />
                       </>
                     )}
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -609,163 +632,181 @@ export function ProjectHubWorkspace() {
           </div>
         </main>
 
-        <ProjectFormModal
-          open={formModalMode !== null}
-          mode={formModalMode === 'edit' ? 'edit' : 'create'}
-          submitting={submitting}
-          initial={
-            formModalMode === 'edit' && detail
-              ? {
-                  name: detail.name,
-                  clientOrg: detail.clientOrg ?? '',
-                  clientContact: detail.clientContact ?? '',
-                  owner: detail.owner ?? '',
-                  methodGoal: detail.methodGoal ?? 'Cryo-EM',
-                  priority: detail.priority,
-                  stage: detail.stage,
-                  targetIds: detail.targetIds.join(', '),
-                  startDate: detail.startDate ?? '',
-                  dueDate: detail.dueDate ?? '',
-                  geniusCode: detail.geniusCode ?? '',
-                  summary: detail.summary ?? '',
-                  bdOwner: detail.leadMeta?.bdOwner ?? '',
-                  leadSource: detail.leadMeta?.leadSource ?? '',
-                  estimatedBudget: detail.leadMeta?.estimatedBudget ?? '',
-                  winProbability: detail.leadMeta?.winProbability != null ? String(detail.leadMeta.winProbability) : '50',
-                  nextFollowUpAt: detail.leadMeta?.nextFollowUpAt ?? '',
-                  leadNotes: detail.leadMeta?.leadNotes ?? '',
-                }
-              : formModalMode === 'create_lead'
-                ? { stage: 'lead', priority: 'normal', winProbability: '50' }
-                : { stage: 'evaluating', priority: 'normal' }
-          }
-          onClose={() => setFormModalMode(null)}
-          onSubmit={handleProjectFormSubmit}
-          onOpenGeniusConfig={() => {
-            setFormModalMode(null)
-            setGeniusModalOpen(true)
-          }}
-        />
+        {formModalMode !== null && (
+          <ProjectFormModal
+            open
+            mode={formModalMode === 'edit' ? 'edit' : 'create'}
+            submitting={submitting}
+            initial={
+              formModalMode === 'edit' && detail
+                ? {
+                    name: detail.name,
+                    clientOrg: detail.clientOrg ?? '',
+                    clientContact: detail.clientContact ?? '',
+                    owner: detail.owner ?? '',
+                    methodGoal: detail.methodGoal ?? 'Cryo-EM',
+                    priority: detail.priority,
+                    stage: detail.stage,
+                    targetIds: detail.targetIds.join(', '),
+                    startDate: detail.startDate ?? '',
+                    dueDate: detail.dueDate ?? '',
+                    geniusCode: detail.geniusCode ?? '',
+                    summary: detail.summary ?? '',
+                    bdOwner: detail.leadMeta?.bdOwner ?? '',
+                    leadSource: detail.leadMeta?.leadSource ?? '',
+                    estimatedBudget: detail.leadMeta?.estimatedBudget ?? '',
+                    winProbability: detail.leadMeta?.winProbability != null ? String(detail.leadMeta.winProbability) : '50',
+                    nextFollowUpAt: detail.leadMeta?.nextFollowUpAt ?? '',
+                    leadNotes: detail.leadMeta?.leadNotes ?? '',
+                  }
+                : formModalMode === 'create_lead'
+                  ? { stage: 'lead', priority: 'normal', winProbability: '50' }
+                  : { stage: 'evaluating', priority: 'normal' }
+            }
+            onClose={() => setFormModalMode(null)}
+            onSubmit={handleProjectFormSubmit}
+            onOpenGeniusConfig={() => {
+              setFormModalMode(null)
+              setGeniusModalOpen(true)
+            }}
+          />
+        )}
 
-        <ProjectReportModal
-          open={reportModalOpen}
-          projectId={detail?.id ?? null}
-          projectCode={detail?.code ?? ''}
-          projectName={detail?.name ?? ''}
-          onClose={() => setReportModalOpen(false)}
-          onPublished={() => {
-            if (detail?.id) void loadDetail(detail.id)
-            void loadProjects()
-          }}
-        />
+        {reportModalOpen && (
+          <ProjectReportModal
+            open
+            projectId={detail?.id ?? null}
+            projectCode={detail?.code ?? ''}
+            projectName={detail?.name ?? ''}
+            onClose={() => setReportModalOpen(false)}
+            onPublished={() => {
+              if (detail?.id) void loadDetail(detail.id, { preserveTab: true, forceFresh: true })
+              void loadProjects({ silent: true })
+            }}
+          />
+        )}
 
-        <PortfolioWeeklyModal
-          open={portfolioWeeklyOpen}
-          projectIds={
-            batchMode && batchSelectedIds.size > 0
-              ? filteredProjects.filter(p => batchSelectedIds.has(p.id)).map(p => p.id)
-              : filteredProjects.map(p => p.id)
-          }
-          scopeLabel={
-            batchMode && batchSelectedIds.size > 0
-              ? `已选 ${filteredProjects.filter(p => batchSelectedIds.has(p.id)).length} 个项目`
-              : `当前筛选全部 ${filteredProjects.length} 个项目`
-          }
-          onClose={() => setPortfolioWeeklyOpen(false)}
-        />
+        {portfolioWeeklyOpen && (
+          <PortfolioWeeklyModal
+            open
+            projectIds={
+              batchMode && batchSelectedIds.size > 0
+                ? filteredProjects.filter(p => batchSelectedIds.has(p.id)).map(p => p.id)
+                : filteredProjects.map(p => p.id)
+            }
+            scopeLabel={
+              batchMode && batchSelectedIds.size > 0
+                ? `已选 ${filteredProjects.filter(p => batchSelectedIds.has(p.id)).length} 个项目`
+                : `当前筛选全部 ${filteredProjects.length} 个项目`
+            }
+            onClose={() => setPortfolioWeeklyOpen(false)}
+          />
+        )}
 
-        <RiskRadarModal
-          open={riskRadarOpen}
-          staleDaysThreshold={staleDaysThreshold}
-          onClose={() => setRiskRadarOpen(false)}
-          onSelectProject={handleSelectProject}
-        />
+        {riskRadarOpen && (
+          <RiskRadarModal
+            open
+            staleDaysThreshold={staleDaysThreshold}
+            onClose={() => setRiskRadarOpen(false)}
+            onSelectProject={handleSelectProject}
+          />
+        )}
 
-        <GeniusSyncModal
-          open={geniusModalOpen}
-          activeProjectId={detail?.id ?? null}
-          activeProjectLabel={detail ? `${detail.code} · ${detail.name}` : null}
-          role={role}
-          onClose={() => setGeniusModalOpen(false)}
-          onSynced={(proj, msgText) => {
-            const pd = proj as ProjectDetail
-            setNotice(msgText)
-            setSelectedId(pd.id)
-            setDetail(pd)
-            void loadProjects()
-          }}
-        />
+        {geniusModalOpen && (
+          <GeniusSyncModal
+            open
+            activeProjectId={detail?.id ?? null}
+            activeProjectLabel={detail ? `${detail.code} · ${detail.name}` : null}
+            role={role}
+            onClose={() => setGeniusModalOpen(false)}
+            onSynced={(proj, msgText) => {
+              const pd = proj as ProjectDetail
+              handleDetailUpdated(pd, msgText)
+              setSelectedId(pd.id)
+            }}
+          />
+        )}
 
-        <ProjectShareModal
-          open={shareModalOpen}
-          projectId={detail?.id ?? null}
-          projectCode={detail?.code ?? ''}
-          projectName={detail?.name ?? ''}
-          shareToken={detail?.shareToken}
-          hasSharePasscode={detail?.hasSharePasscode}
-          shareExpiresAt={detail?.shareExpiresAt}
-          role={role}
-          actor={actorName}
-          onClose={() => setShareModalOpen(false)}
-          onUpdated={msg => {
-            setNotice(msg)
-            if (detail?.id) void loadDetail(detail.id)
-            void loadProjects()
-          }}
-        />
+        {shareModalOpen && (
+          <ProjectShareModal
+            open
+            projectId={detail?.id ?? null}
+            projectCode={detail?.code ?? ''}
+            projectName={detail?.name ?? ''}
+            shareToken={detail?.shareToken}
+            hasSharePasscode={detail?.hasSharePasscode}
+            shareExpiresAt={detail?.shareExpiresAt}
+            role={role}
+            actor={actorName}
+            onClose={() => setShareModalOpen(false)}
+            onUpdated={msg => {
+              setNotice(msg)
+              if (detail?.id) void loadDetail(detail.id, { preserveTab: true, forceFresh: true })
+              void loadProjects({ silent: true })
+            }}
+          />
+        )}
 
-        <GeniusScheduleModal
-          open={scheduleModalOpen}
-          role={role}
-          onClose={() => setScheduleModalOpen(false)}
-          onSynced={msg => {
-            setNotice(msg)
-            void loadProjects()
-            if (detail?.id) void loadDetail(detail.id)
-            fetch('/api/genius/schedule')
-              .then(r => r.json())
-              .then(data => {
-                if (data?.ok && data.schedule) setScheduleEnabled(Boolean(data.schedule.enabled))
-              })
-              .catch(() => undefined)
-          }}
-        />
+        {scheduleModalOpen && (
+          <GeniusScheduleModal
+            open
+            role={role}
+            onClose={() => setScheduleModalOpen(false)}
+            onSynced={msg => {
+              setNotice(msg)
+              void loadProjects({ silent: true })
+              if (detail?.id) void loadDetail(detail.id, { preserveTab: true, forceFresh: true })
+              fetch('/api/genius/schedule')
+                .then(r => r.json())
+                .then(data => {
+                  if (data?.ok && data.schedule) setScheduleEnabled(Boolean(data.schedule.enabled))
+                })
+                .catch(() => undefined)
+            }}
+          />
+        )}
 
         <div className="mt-auto">
           <AppFooter />
         </div>
       </div>
 
-      <KbChatDrawer
-        open={chatOpen}
-        onOpenChange={setChatOpen}
-        activeJob={chatScope}
-        onClearActiveJob={() => setChatScope(null)}
-      />
+      {chatOpen && (
+        <KbChatDrawer
+          open
+          onOpenChange={setChatOpen}
+          activeJob={chatScope}
+          onClearActiveJob={() => setChatScope(null)}
+        />
+      )}
 
-      <GeniusInboxDrawer
-        open={inboxOpen}
-        onClose={() => setInboxOpen(false)}
-        onOpenProject={(projectId, initialTab) => {
-          void handleSelectProject(projectId)
-          if (initialTab) setDetailTab(initialTab)
-        }}
-        onOpenSchedule={() => setScheduleModalOpen(true)}
-        onUnreadCleared={cleared => {
-          if (cleared === 'all') {
-            setProjects(prev => prev.map(p => ({ ...p, unreadChanges: 0 })))
-            setNotice('已将全部 Genius 未读同步变更标为已读')
-          } else {
-            const idSet = new Set(cleared)
-            setProjects(prev => prev.map(p => (idSet.has(p.id) ? { ...p, unreadChanges: 0 } : p)))
-          }
-        }}
-        onAdvanceStage={async (projectId, nextStage) => {
-          await handleStageChange(projectId, nextStage)
-        }}
-      />
+      {inboxOpen && (
+        <GeniusInboxDrawer
+          open
+          onClose={() => setInboxOpen(false)}
+          onOpenProject={(projectId, initialTab) => {
+            void handleSelectProject(projectId)
+            if (initialTab) setDetailTab(initialTab)
+          }}
+          onOpenSchedule={() => setScheduleModalOpen(true)}
+          onUnreadCleared={cleared => {
+            if (cleared === 'all') {
+              setProjects(prev => prev.map(p => ({ ...p, unreadChanges: 0 })))
+              setNotice('已将全部 Genius 未读同步变更标为已读')
+            } else {
+              const idSet = new Set(cleared)
+              setProjects(prev => prev.map(p => (idSet.has(p.id) ? { ...p, unreadChanges: 0 } : p)))
+            }
+          }}
+          onAdvanceStage={async (projectId, nextStage) => {
+            await handleStageChange(projectId, nextStage)
+          }}
+        />
+      )}
 
-      <GeniusFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
+      {previewFile && (
+        <GeniusFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
+      )}
     </StudioShell>
   )
 }

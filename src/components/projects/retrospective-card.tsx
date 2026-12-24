@@ -13,6 +13,7 @@ import type {
   KbTargetExperienceWeights,
   ProjectRetrospectiveCard,
 } from '@/lib/projects/retrospective'
+import { getSubpanelCache, invalidateSubpanelCachePrefix, setSubpanelCache } from './detail-subpanel-cache'
 import { cn } from '@/lib/utils'
 
 const OUTCOME_STYLE: Record<string, { label: string; cls: string }> = {
@@ -36,28 +37,60 @@ export function RetrospectiveCard({
   const [syncing, setSyncing] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
 
-  const loadSnapshot = useCallback(async () => {
-    setLoading(true)
-    setLoadError(null)
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/retrospective`)
-        .then(r => r.json())
-        .catch(() => null)
-      if (res?.ok && res.card) {
-        setCard(res.card)
-        setCalibrations(res.targetCalibrations ?? [])
+  const loadSnapshot = useCallback(
+    async (opts?: { signal?: AbortSignal; forceFresh?: boolean }) => {
+      const cacheKey = `retro:${projectId}`
+      const cached = !opts?.forceFresh
+        ? getSubpanelCache<{
+            card: ProjectRetrospectiveCard
+            calibrations: Array<{ targetId: string; weights: KbTargetExperienceWeights }>
+          }>(cacheKey, 60_000)
+        : null
+
+      if (cached) {
+        setCard(cached.data.card)
+        setCalibrations(cached.data.calibrations)
+        setLoading(false)
+        setLoadError(null)
+        if (cached.fresh) return
       } else {
-        setLoadError(res?.error || '复盘数据加载失败')
+        setLoading(true)
+        setLoadError(null)
       }
-    } catch (e) {
-      setLoadError(e instanceof Error ? e.message : '复盘数据请求异常')
-    } finally {
-      setLoading(false)
-    }
-  }, [projectId])
+
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/retrospective`, {
+          signal: opts?.signal,
+        })
+          .then(r => r.json())
+          .catch(() => null)
+        if (opts?.signal?.aborted) return
+        if (res?.ok && res.card) {
+          const payload = {
+            card: res.card as ProjectRetrospectiveCard,
+            calibrations: (res.targetCalibrations ?? []) as Array<{ targetId: string; weights: KbTargetExperienceWeights }>,
+          }
+          setSubpanelCache(cacheKey, payload)
+          setCard(payload.card)
+          setCalibrations(payload.calibrations)
+        } else if (!cached) {
+          setLoadError(res?.error || '复盘数据加载失败')
+        }
+      } catch (e) {
+        if (!opts?.signal?.aborted && !cached) {
+          setLoadError(e instanceof Error ? e.message : '复盘数据请求异常')
+        }
+      } finally {
+        if (!opts?.signal?.aborted) setLoading(false)
+      }
+    },
+    [projectId],
+  )
 
   useEffect(() => {
-    void loadSnapshot()
+    const ac = new AbortController()
+    void loadSnapshot({ signal: ac.signal })
+    return () => ac.abort()
   }, [loadSnapshot])
 
   async function handleRunRetrospective() {
@@ -69,11 +102,12 @@ export function RetrospectiveCard({
         method: 'POST',
       }).then(r => r.json())
       if (res?.ok && res.card) {
+        invalidateSubpanelCachePrefix(`retro:${projectId}`)
         setCard(res.card)
         const msg = `已生成结构化复盘卡并入库知识库${res.targetsUpdated ? `，同步回写 ${res.targetsUpdated} 个 KbTarget 经验权重` : ''}`
         setFeedback(msg)
         onSyncNotice?.(msg)
-        await loadSnapshot()
+        await loadSnapshot({ forceFresh: true })
       } else {
         setFeedback(res?.error || '复盘写入失败')
       }

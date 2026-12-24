@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import type { ProjectDetail } from './types'
 import type { ProjectDecisionReplay, ReplayNodeKind } from '@/lib/projects/decision-replay'
+import { getSubpanelCache, setSubpanelCache } from './detail-subpanel-cache'
 import { cn } from '@/lib/utils'
 
 const NODE_STYLE: Record<ReplayNodeKind, { dot: string; badge: string }> = {
@@ -57,29 +58,58 @@ export function DecisionReplayPanel({ detail }: { detail: ProjectDetail }) {
   const [filterMode, setFilterMode] = useState<'all' | 'turning' | 'pivots'>('all')
   const [copiedMode, setCopiedMode] = useState<'internal' | 'client' | null>(null)
 
-  const loadReplay = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(detail.id)}/decision-replay`)
-      const json = await res.json()
-      if (!res.ok || !json?.ok) {
-        setError(json?.error || '加载项目决策回放失败')
-        return
+  const loadReplay = useCallback(
+    async (signal?: AbortSignal) => {
+      const cacheKey = `replay:${detail.id}:${detail.updatedAt}`
+      const cached = getSubpanelCache<{
+        replay: ProjectDecisionReplay
+        internalMd: string
+        clientSafeMd: string
+      }>(cacheKey, 60_000)
+
+      if (cached) {
+        setReplay(cached.data.replay)
+        setInternalMd(cached.data.internalMd)
+        setClientSafeMd(cached.data.clientSafeMd)
+        setLoading(false)
+        setError(null)
+        if (cached.fresh) return
+      } else {
+        setLoading(true)
+        setError(null)
       }
-      setReplay(json.replay as ProjectDecisionReplay)
-      setInternalMd(typeof json.internalMarkdown === 'string' ? json.internalMarkdown : '')
-      setClientSafeMd(typeof json.clientSafeMarkdown === 'string' ? json.clientSafeMarkdown : '')
-    } catch {
-      setError('网络请求异常，请稍后重试')
-    } finally {
-      setLoading(false)
-    }
-  }, [detail.id])
+
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(detail.id)}/decision-replay`, { signal })
+        const json = await res.json()
+        if (signal?.aborted) return
+        if (!res.ok || !json?.ok) {
+          if (!cached) setError(json?.error || '加载项目决策回放失败')
+          return
+        }
+        const payload = {
+          replay: json.replay as ProjectDecisionReplay,
+          internalMd: typeof json.internalMarkdown === 'string' ? json.internalMarkdown : '',
+          clientSafeMd: typeof json.clientSafeMarkdown === 'string' ? json.clientSafeMarkdown : '',
+        }
+        setSubpanelCache(cacheKey, payload)
+        setReplay(payload.replay)
+        setInternalMd(payload.internalMd)
+        setClientSafeMd(payload.clientSafeMd)
+      } catch {
+        if (!signal?.aborted && !cached) setError('网络请求异常，请稍后重试')
+      } finally {
+        if (!signal?.aborted) setLoading(false)
+      }
+    },
+    [detail.id, detail.updatedAt],
+  )
 
   useEffect(() => {
-    void loadReplay()
-  }, [loadReplay, detail.updatedAt])
+    const ac = new AbortController()
+    void loadReplay(ac.signal)
+    return () => ac.abort()
+  }, [loadReplay])
 
   const visibleNodes = useMemo(() => {
     const nodes = replay?.nodes ?? []

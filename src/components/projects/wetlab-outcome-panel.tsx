@@ -13,14 +13,17 @@ import {
   LoaderCircle,
   Sparkles,
 } from 'lucide-react'
+import type { LimsOutcomeDraft, LimsOutcomeDraftPayload, OutcomeVerdict } from '@/lib/genius/outcome-draft'
 import type { ProjectDetail } from './types'
 import { buildProjectAuthHeaders } from '@/lib/projects/role'
 import {
   TARGET_OUTCOME_SCHEMA_VERSION,
   type TargetPriorSummary,
 } from '@/lib/projects/target-outcome-schema'
+import { WetlabLimsDrafts } from './wetlab-lims-drafts'
 import { WetlabOutcomeForm } from './wetlab-outcome-form'
 import { WetlabOutcomeList, type OutcomeListItem } from './wetlab-outcome-list'
+import { getSubpanelCache, invalidateSubpanelCachePrefix, setSubpanelCache } from './detail-subpanel-cache'
 
 interface WetlabOutcomePanelProps {
   detail: ProjectDetail
@@ -30,6 +33,10 @@ interface WetlabOutcomePanelProps {
 export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePanelProps) {
   const [priors, setPriors] = useState<Record<string, TargetPriorSummary>>({})
   const [outcomes, setOutcomes] = useState<OutcomeListItem[]>([])
+  const [limsDrafts, setLimsDrafts] = useState<LimsOutcomeDraft[]>([])
+  const [dismissedDraftIds, setDismissedDraftIds] = useState<Record<string, true>>({})
+  const [confirmingRunId, setConfirmingRunId] = useState<string | null>(null)
+  const [editingDraft, setEditingDraft] = useState<LimsOutcomeDraftPayload | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
   const [loadingPriors, setLoadingPriors] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
@@ -38,20 +45,50 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
   const [exportingContract, setExportingContract] = useState(false)
   const [copiedCurl, setCopiedCurl] = useState(false)
 
-  const loadPriors = useCallback(async () => {
-    setLoadingPriors(true)
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(detail.id)}/outcomes`).then(r => r.json())
-      if (res?.ok) {
-        setPriors(res.priors ?? {})
-        setOutcomes(Array.isArray(res.outcomes) ? (res.outcomes as OutcomeListItem[]) : [])
+  const loadPriors = useCallback(
+    async (opts?: { signal?: AbortSignal; forceFresh?: boolean }) => {
+      const cacheKey = `outcomes:${detail.id}:${detail.updatedAt}`
+      const cached = !opts?.forceFresh
+        ? getSubpanelCache<{
+            priors: Record<string, TargetPriorSummary>
+            outcomes: OutcomeListItem[]
+            limsDrafts: LimsOutcomeDraft[]
+          }>(cacheKey, 60_000)
+        : null
+      if (cached) {
+        setPriors(cached.data.priors)
+        setOutcomes(cached.data.outcomes)
+        setLimsDrafts(cached.data.limsDrafts ?? [])
+        setLoadingPriors(false)
+        if (cached.fresh) return
+      } else {
+        setLoadingPriors(true)
       }
-    } catch {
-      // 静默降级，不阻断工作台主视图
-    } finally {
-      setLoadingPriors(false)
-    }
-  }, [detail.id])
+
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(detail.id)}/outcomes`, {
+          signal: opts?.signal,
+        }).then(r => r.json())
+        if (opts?.signal?.aborted) return
+        if (res?.ok) {
+          const payload = {
+            priors: (res.priors ?? {}) as Record<string, TargetPriorSummary>,
+            outcomes: Array.isArray(res.outcomes) ? (res.outcomes as OutcomeListItem[]) : [],
+            limsDrafts: Array.isArray(res.limsDrafts) ? (res.limsDrafts as LimsOutcomeDraft[]) : [],
+          }
+          setSubpanelCache(cacheKey, payload)
+          setPriors(payload.priors)
+          setOutcomes(payload.outcomes)
+          setLimsDrafts(payload.limsDrafts)
+        }
+      } catch {
+        // 静默降级，不阻断工作台主视图
+      } finally {
+        if (!opts?.signal?.aborted) setLoadingPriors(false)
+      }
+    },
+    [detail.id, detail.updatedAt],
+  )
 
   async function handleRevokeOutcome(kbChunkId: string) {
     setRevokingId(kbChunkId)
@@ -68,9 +105,10 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
         setError(json.error || '撤销并重算权重失败')
         return
       }
+      invalidateSubpanelCachePrefix(`outcomes:${detail.id}:`)
       if (json.priors) setPriors(json.priors)
       setSuccessMsg('已撤销该条实测回流并从零态重算靶点经验权重')
-      await loadPriors()
+      await loadPriors({ forceFresh: true })
     } catch {
       setError('网络异常，撤销实测回流失败')
     } finally {
@@ -78,10 +116,48 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
     }
   }
 
+  async function handleConfirmLimsDraft(draft: LimsOutcomeDraft, verdictOverride: OutcomeVerdict) {
+    if (confirmingRunId) return
+    setConfirmingRunId(draft.externalRunId)
+    setError(null)
+    setSuccessMsg(null)
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(detail.id)}/outcomes`, {
+        method: 'POST',
+        headers: buildProjectAuthHeaders({ json: true }),
+        body: JSON.stringify({ ...draft.payload, verdict: verdictOverride }),
+      }).then(r => r.json())
+      if (!res?.ok) {
+        setError(res?.error || '确认 LIMS 草稿入库失败')
+        return
+      }
+      invalidateSubpanelCachePrefix(`outcomes:${detail.id}:`)
+      if (res.priors) setPriors(res.priors)
+      setLimsDrafts(prev => prev.filter(d => d.externalRunId !== draft.externalRunId))
+      setSuccessMsg(
+        res.updatedTargets?.length
+          ? `已确认 LIMS 报告「${draft.sourceTitle}」入库并校准 ${res.updatedTargets.join(', ')} 经验权重`
+          : `已确认 LIMS 报告「${draft.sourceTitle}」入库至项目里程碑与知识库`,
+      )
+      await loadPriors({ forceFresh: true })
+      if (res.project) {
+        onDetailUpdated(res.project, '已确认 Genius LIMS 实测草稿入库')
+      }
+    } catch {
+      setError('网络异常，确认 LIMS 草稿入库失败')
+    } finally {
+      setConfirmingRunId(null)
+    }
+  }
+
   useEffect(() => {
     setError(null)
     setSuccessMsg(null)
-    void loadPriors()
+    setEditingDraft(null)
+    setDismissedDraftIds({})
+    const ac = new AbortController()
+    void loadPriors({ signal: ac.signal })
+    return () => ac.abort()
   }, [detail.id, loadPriors])
 
   async function handleExportContract() {
@@ -146,6 +222,7 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
   }
 
   const activePriors = Object.entries(priors).filter(([, p]) => p.hasPrior)
+  const visibleLimsDrafts = limsDrafts.filter(d => !dismissedDraftIds[d.externalRunId])
 
   return (
     <section className="mb-4 rounded-xl border border-border/75 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.035)] dark:bg-[#151821]">
@@ -192,6 +269,7 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
           <button
             type="button"
             onClick={() => {
+              setEditingDraft(null)
               setFormOpen(v => !v)
               setError(null)
             }}
@@ -282,20 +360,38 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
         </div>
       )}
 
+      <WetlabLimsDrafts
+        drafts={visibleLimsDrafts}
+        confirmingRunId={confirmingRunId}
+        onConfirm={(draft, verdict) => void handleConfirmLimsDraft(draft, verdict)}
+        onEditInForm={(draft, verdict) => {
+          setEditingDraft({ ...draft.payload, verdict })
+          setFormOpen(true)
+          setError(null)
+        }}
+        onDismiss={runId => setDismissedDraftIds(prev => ({ ...prev, [runId]: true }))}
+      />
+
       {formOpen && (
         <WetlabOutcomeForm
           detail={detail}
-          onCancel={() => setFormOpen(false)}
+          initialDraft={editingDraft}
+          onCancel={() => {
+            setFormOpen(false)
+            setEditingDraft(null)
+          }}
           onError={setError}
           onSaved={res => {
+            invalidateSubpanelCachePrefix(`outcomes:${detail.id}:`)
             if (res.priors) setPriors(res.priors)
-            void loadPriors()
+            void loadPriors({ forceFresh: true })
             setSuccessMsg(
               res.updatedTargets?.length
                 ? `已回流并更新 ${res.updatedTargets.join(', ')} 的本中心经验权重`
                 : '已记录实测回流并写入项目里程碑与知识库',
             )
             setFormOpen(false)
+            setEditingDraft(null)
             if (res.project) {
               onDetailUpdated(res.project, '已回流湿实验/制样结果并同步校准知识库先验')
             }

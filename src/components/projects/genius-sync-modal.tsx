@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import dynamic from 'next/dynamic'
 import {
   CheckCircle2,
   ChevronLeft,
@@ -18,11 +19,13 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { type ProjectRole } from '@/lib/projects/role'
-import { GeniusFilePreviewModal, type PreviewFileTarget } from './genius-file-preview-modal'
+import type { PreviewFileTarget } from './genius-file-preview-modal'
 import { GeniusSyncConfigTab } from './genius-sync-config-tab'
 import { GeniusSyncExpProjectsTab } from './genius-sync-exp-projects-tab'
 import { GeniusSyncServicesTab } from './genius-sync-services-tab'
 import { GeniusSyncLeadsTab } from './genius-sync-leads-tab'
+
+const GeniusFilePreviewModal = dynamic(() => import('./genius-file-preview-modal').then(m => m.GeniusFilePreviewModal), { ssr: false })
 import type {
   GeniusConfigState,
   GeniusExperimentProjectItem,
@@ -108,7 +111,7 @@ export function GeniusSyncModal({
 
   const loadList = useCallback(async (
     targetTab: Exclude<SyncTab, 'config'>,
-    opts: { keyword?: string; status?: string; projectType?: string; page?: number } = {},
+    opts: { keyword?: string; status?: string; projectType?: string; page?: number; fresh?: boolean } = {},
   ) => {
     setLoadingList(true)
     setMsg(null)
@@ -121,6 +124,7 @@ export function GeniusSyncModal({
       if (opts.keyword?.trim()) qs.set('q', opts.keyword.trim())
       if (opts.status && opts.status !== 'all') qs.set('status', opts.status)
       if (opts.projectType && opts.projectType !== 'all') qs.set('projectType', opts.projectType)
+      if (opts.fresh) qs.set('fresh', '1')
 
       const res = await fetch(`/api/genius/sync?${qs.toString()}`).then(r => r.json())
       if (res?.needConfig) {
@@ -353,7 +357,7 @@ export function GeniusSyncModal({
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (tab === 'config') return
-    void loadList(tab, { keyword: q, status: statusFilter, projectType: projectTypeFilter, page: 1 })
+    void loadList(tab, { keyword: q, status: statusFilter, projectType: projectTypeFilter, page: 1, fresh: true })
   }
 
   return (
@@ -597,7 +601,9 @@ export function GeniusSyncModal({
         </div>
       </div>
 
-      <GeniusFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
+      {previewFile && (
+        <GeniusFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
+      )}
     </div>
   )
 }

@@ -103,10 +103,12 @@ function getMethodDotColor(methodGoal?: string | null): string {
 function ProjectKanbanCard({
   p,
   onSelect,
+  onPrefetch,
   onQuickEval,
 }: {
   p: ProjectSummary
   onSelect: (id: string) => void
+  onPrefetch?: (id: string) => void
   onQuickEval?: (p: ProjectSummary) => void
 }) {
   const due = computeDueAlert(p.dueDate, p.stage, { allDelivered: isProjectAllDelivered(p) })
@@ -136,6 +138,8 @@ function ProjectKanbanCard({
     <button
       type="button"
       onClick={() => onSelect(p.id)}
+      onMouseEnter={() => onPrefetch?.(p.id)}
+      onFocus={() => onPrefetch?.(p.id)}
       className={cn(
         'group relative flex h-full flex-col gap-2.5 overflow-hidden rounded-xl bg-white py-3 pr-3.5 pl-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04),0_2px_8px_-2px_rgba(15,23,42,0.04),0_0_0_1px_rgba(15,23,42,0.06)] transition-all duration-150 before:absolute before:inset-y-0 before:left-0 before:w-[3.5px] before:content-[""] hover:-translate-y-[1.5px] hover:shadow-[0_10px_24px_-6px_rgba(15,23,42,0.11),0_0_0_1px_rgba(59,91,219,0.28)] dark:bg-[#172136] dark:shadow-[0_3px_10px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.075),0_0_0_1px_rgba(148,163,184,0.16)] dark:hover:bg-[#1d2942] dark:hover:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.11),0_0_0_1px_rgba(99,102,241,0.45)]',
         leftAccentClass,
@@ -338,6 +342,7 @@ function ProjectKanbanCard({
 export function ProjectKanbanView({
   projects,
   onSelect,
+  onPrefetch,
   onQuickEval,
   onQuickCreate,
   swimlaneMode: controlledMode,
@@ -346,6 +351,7 @@ export function ProjectKanbanView({
 }: {
   projects: ProjectSummary[]
   onSelect: (id: string) => void
+  onPrefetch?: (id: string) => void
   onQuickEval?: (p: ProjectSummary) => void
   onQuickCreate?: () => void
   swimlaneMode?: KanbanSwimlaneMode
@@ -449,6 +455,7 @@ export function ProjectKanbanView({
                     key={p.id}
                     p={p}
                     onSelect={onSelect}
+                    onPrefetch={onPrefetch}
                     onQuickEval={onQuickEval}
                   />
                 ))}

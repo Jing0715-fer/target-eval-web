@@ -623,14 +623,26 @@ export async function getProjectRetrospectiveSnapshot(projectId: string, owner?:
 
   const targetIds = safeJson<string[]>(p.targetIdsJson, [])
   const jobIds = safeJson<string[]>(p.jobIdsJson, [])
+  const normalizedTargets = [...new Set(targetIds.map(t => t.trim().toUpperCase()).filter(Boolean))]
+
+  const [rawJobs, calibrationRows] = await Promise.all([
+    jobIds.length > 0
+      ? db.evaluationJob.findMany({
+          where: { id: { in: jobIds } },
+          select: { id: true, status: true, summary: true, ownerKey: true, ownerMask: true },
+          orderBy: { createdAt: 'desc' },
+        })
+      : Promise.resolve([]),
+    normalizedTargets.length > 0
+      ? db.$queryRawUnsafe<Array<{ id: string; experienceWeightsJson: string | null }>>(
+          `SELECT "id", "experienceWeightsJson" FROM "KbTarget" WHERE "id" IN (${normalizedTargets.map(() => '?').join(',')})`,
+          ...normalizedTargets,
+        )
+      : Promise.resolve([] as Array<{ id: string; experienceWeightsJson: string | null }>),
+  ])
 
   let predicted: RetrospectiveBuildInput['predicted'] = null
-  if (jobIds.length > 0) {
-    const rawJobs = await db.evaluationJob.findMany({
-      where: { id: { in: jobIds } },
-      select: { id: true, status: true, summary: true, ownerKey: true, ownerMask: true },
-      orderBy: { createdAt: 'desc' },
-    })
+  if (rawJobs.length > 0) {
     const jobs = owner ? rawJobs.filter(j => isOwnedBy(j, owner)) : rawJobs
     const doneJob = jobs.find(j => j.status === 'done' && j.summary) ?? jobs[0]
     if (doneJob?.summary) {
@@ -669,10 +681,16 @@ export async function getProjectRetrospectiveSnapshot(projectId: string, owner?:
     })),
   })
 
+  const calMap = new Map<string, KbTargetExperienceWeights | null>(
+    calibrationRows.map(r => [
+      r.id.toUpperCase(),
+      safeJson<KbTargetExperienceWeights | null>(r.experienceWeightsJson, null),
+    ]),
+  )
   const targetCalibrations: Array<{ targetId: string; weights: KbTargetExperienceWeights }> = []
-  for (const tid of targetIds) {
-    const w = await getTargetExperienceCalibration(tid)
-    if (w) targetCalibrations.push({ targetId: tid.toUpperCase(), weights: w })
+  for (const tid of normalizedTargets) {
+    const w = calMap.get(tid)
+    if (w) targetCalibrations.push({ targetId: tid, weights: w })
   }
 
   return { card, targetCalibrations }

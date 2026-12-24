@@ -192,29 +192,72 @@ export function extractStructuredParamsFromGeniusReport(body: unknown): ParsedGe
   }
 }
 
+const globalForReportCache = globalThis as unknown as {
+  __geniusReportRawCache?: Map<string, { value: unknown; expiresAt: number }>
+  __geniusReportRawInflight?: Map<string, Promise<unknown>>
+}
+
+const REPORT_CACHE_TTL_MS = 5 * 60_000
+
+/** 拉取单份 Genius 交付报告原始 JSON（带 5 分钟内存缓存 + 并发去重） */
+export async function fetchGeniusReportRaw(
+  config: GeniusConnConfig,
+  reportId: string,
+  forceFresh = false,
+): Promise<unknown | null> {
+  if (!reportId) return null
+  const origin = normalizeGeniusBaseUrl(config.baseUrl)
+  const key = `${origin}|${config.token?.slice(-8) ?? ''}|${reportId}`
+  globalForReportCache.__geniusReportRawCache ??= new Map()
+  globalForReportCache.__geniusReportRawInflight ??= new Map()
+  const cache = globalForReportCache.__geniusReportRawCache
+  const inflight = globalForReportCache.__geniusReportRawInflight
+
+  if (!forceFresh) {
+    const hit = cache.get(key)
+    if (hit && hit.expiresAt > Date.now()) return hit.value
+    const pending = inflight.get(key)
+    if (pending) return pending
+  }
+
+  const p = (async () => {
+    try {
+      const headers: Record<string, string> = { Accept: 'application/json' }
+      if (config.token) headers.Authorization = `Bearer ${config.token}`
+      if (config.cookie) headers.Cookie = config.cookie
+
+      const res = await fetch(`${origin}/api/delivery-reports/${encodeURIComponent(reportId)}`, {
+        method: 'GET',
+        headers,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (!res.ok) return null
+      const json = await res.json().catch(() => null)
+      if (!json) return null
+      if (cache.size > 150) {
+        const oldest = cache.keys().next().value
+        if (oldest) cache.delete(oldest)
+      }
+      cache.set(key, { value: json, expiresAt: Date.now() + REPORT_CACHE_TTL_MS })
+      return json
+    } catch {
+      return null
+    } finally {
+      inflight.delete(key)
+    }
+  })()
+
+  inflight.set(key, p)
+  return p
+}
+
 /** 拉取并深度解析单份 Genius 交付报告详情 */
 export async function fetchAndParseGeniusReport(
   config: GeniusConnConfig,
   reportId: string,
 ): Promise<ParsedGeniusReportDetails | null> {
-  if (!reportId) return null
-  try {
-    const origin = normalizeGeniusBaseUrl(config.baseUrl)
-    const headers: Record<string, string> = { Accept: 'application/json' }
-    if (config.token) headers.Authorization = `Bearer ${config.token}`
-    if (config.cookie) headers.Cookie = config.cookie
-
-    const res = await fetch(`${origin}/api/delivery-reports/${encodeURIComponent(reportId)}`, {
-      method: 'GET',
-      headers,
-      cache: 'no-store',
-      signal: AbortSignal.timeout(12_000),
-    })
-    if (!res.ok) return null
-    const json = await res.json().catch(() => null)
-    if (!json) return null
-    return extractStructuredParamsFromGeniusReport(json)
-  } catch {
-    return null
-  }
+  const json = await fetchGeniusReportRaw(config, reportId)
+  if (!json) return null
+  return extractStructuredParamsFromGeniusReport(json)
 }

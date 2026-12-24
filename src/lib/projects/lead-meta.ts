@@ -9,20 +9,24 @@ import { LEAD_SOURCES, type ProjectLeadMeta } from './constants'
 
 export { LEAD_SOURCES, type ProjectLeadMeta }
 
-let ensuredLeadCol = false
+const globalForLeadMeta = globalThis as unknown as {
+  __projectLeadMetaColEnsured?: Promise<void> | null
+}
 
-export async function ensureLeadMetaColumn(): Promise<void> {
-  if (ensuredLeadCol) return
-  try {
-    const cols = await db.$queryRawUnsafe<Array<{ name: string }>>('PRAGMA table_info("Project")')
-    if (!cols.some(c => c.name === 'leadMetaJson')) {
-      await db.$executeRawUnsafe('ALTER TABLE "Project" ADD COLUMN "leadMetaJson" TEXT')
-    }
-    ensuredLeadCol = true
-  } catch {
-    // 忽略重复列错误
-    ensuredLeadCol = true
+export function ensureLeadMetaColumn(): Promise<void> {
+  if (!globalForLeadMeta.__projectLeadMetaColEnsured) {
+    globalForLeadMeta.__projectLeadMetaColEnsured = (async () => {
+      try {
+        const cols = await db.$queryRawUnsafe<Array<{ name: string }>>('PRAGMA table_info("Project")')
+        if (!cols.some(c => c.name === 'leadMetaJson')) {
+          await db.$executeRawUnsafe('ALTER TABLE "Project" ADD COLUMN "leadMetaJson" TEXT')
+        }
+      } catch {
+        // 忽略重复列错误
+      }
+    })()
   }
+  return globalForLeadMeta.__projectLeadMetaColEnsured
 }
 
 export function normalizeLeadMeta(raw: Partial<ProjectLeadMeta> | null | undefined): ProjectLeadMeta | null {

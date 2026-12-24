@@ -22,14 +22,17 @@ const MSTATUS_LABEL: Record<string, string> = Object.fromEntries(MILESTONE_STATU
 /** 将项目的总览、构建体矩阵、实验进展（含踩坑复盘）与交付清单同步入库到 KbChunk */
 export async function syncProjectToKb(projectId: string): Promise<{ chunksUpserted: number }> {
   await ensureKbSchema()
-  const project = await db.project.findUnique({
-    where: { id: projectId },
-    include: {
-      constructs: { orderBy: { createdAt: 'desc' } },
-      milestones: { orderBy: { createdAt: 'desc' } },
-      deliverables: { orderBy: { createdAt: 'desc' } },
-    },
-  })
+  const [project, leadMeta] = await Promise.all([
+    db.project.findUnique({
+      where: { id: projectId },
+      include: {
+        constructs: { orderBy: { createdAt: 'desc' } },
+        milestones: { orderBy: { createdAt: 'desc' } },
+        deliverables: { orderBy: { createdAt: 'desc' } },
+      },
+    }),
+    readProjectLeadMeta(projectId),
+  ])
   if (!project) return { chunksUpserted: 0 }
 
   const targetIds = safeJson<string[]>(project.targetIdsJson, []).filter(Boolean)
@@ -45,7 +48,6 @@ export async function syncProjectToKb(projectId: string): Promise<{ chunksUpsert
 
   let chunksUpserted = 0
   const stageLabel = STAGE_MAP[project.stage]?.label ?? project.stage
-  const leadMeta = await readProjectLeadMeta(project.id)
 
   // 1) 项目总览 chunk
   const overviewLines = [

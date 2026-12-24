@@ -19,7 +19,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
     }
     if (project.unreadChanges > 0) {
-      await db.project.update({ where: { id }, data: { unreadChanges: 0 } }).catch(() => undefined)
+      // 异步清零未读计数，避免在详情 GET 热路径上同步等待 SQLite 写锁（~60ms）
+      void db.project.update({ where: { id }, data: { unreadChanges: 0 } }).catch(() => undefined)
       project.unreadChanges = 0
     }
     return NextResponse.json({ ok: true, project })

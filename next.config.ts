@@ -11,7 +11,7 @@ const nextConfig: NextConfig = {
     "**.space-z.ai",
     "**.aliyuncs.com",
   ],
-  serverExternalPackages: ["mammoth", "z-ai-web-dev-sdk", "@prisma/client", "sharp"],
+  serverExternalPackages: ["mammoth", "z-ai-web-dev-sdk", "@prisma/client", "sharp", "xlsx", "jszip"],
   // 排除运行期持久化数据目录（报告/缓存/SQLite 库），避免 standalone 产物被打包进 ~1GB 本地数据
   outputFileTracingExcludes: {
     "*": [

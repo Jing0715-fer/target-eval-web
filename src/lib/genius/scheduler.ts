@@ -12,6 +12,7 @@ import { ensureKbSchema } from '@/lib/kb/schema-init'
 import { createProject, type ProjectGeniusMeta } from '@/lib/projects/service'
 import { detectGeniusRiskAlerts, mergeGeniusRiskAlerts } from './risk-alerts'
 import {
+  mapWithConcurrency,
   searchGeniusExperimentProjects,
   searchGeniusServicesPaged,
   testGeniusConnection,
@@ -92,6 +93,7 @@ export async function discoverAndSyncProjectsForPeople(
 ): Promise<{
   discoveredCount: number
   syncedCount: number
+  syncedProjectIds: string[]
   milestonesAdded: number
   deliverablesAdded: number
   constructsAdded: number
@@ -105,13 +107,13 @@ export async function discoverAndSyncProjectsForPeople(
     }
   }
   if (effectiveFilters.length === 0) {
-    return { discoveredCount: 0, syncedCount: 0, milestonesAdded: 0, deliverablesAdded: 0, constructsAdded: 0, jobsLinked: 0 }
+    return { discoveredCount: 0, syncedCount: 0, syncedProjectIds: [], milestonesAdded: 0, deliverablesAdded: 0, constructsAdded: 0, jobsLinked: 0 }
   }
 
   // 并行扫描进行中研发项目（前 100 条）与进行中实验服务单（前 100 条）
   const [epRes, svcRes] = await Promise.all([
-    searchGeniusExperimentProjects(creds, { status: 'active', page: 1, size: 100 }).catch(() => ({ items: [] })),
-    searchGeniusServicesPaged(creds, { status: 'working', page: 1, size: 100, maxPages: 1 }).catch(() => ({ items: [] })),
+    searchGeniusExperimentProjects(creds, { status: 'active', page: 1, size: 100, forceFresh: true }).catch(() => ({ items: [] })),
+    searchGeniusServicesPaged(creds, { status: 'working', page: 1, size: 100, maxPages: 1, forceFresh: true }).catch(() => ({ items: [] })),
   ])
 
   const matchedEpIds = new Set<string>()
@@ -136,17 +138,19 @@ export async function discoverAndSyncProjectsForPeople(
 
   let discoveredCount = 0
   let syncedCount = 0
+  const syncedProjectIds = new Set<string>()
   let milestonesAdded = 0
   let deliverablesAdded = 0
   let constructsAdded = 0
   let jobsLinked = 0
 
-  for (const epId of [...matchedEpIds].slice(0, 15)) {
+  await mapWithConcurrency([...matchedEpIds].slice(0, 15), 3, async epId => {
     try {
       const existed = await db.project.findFirst({ where: { geniusServiceId: `ep:${epId}` }, select: { id: true } })
       const r = await importOrSyncGeniusExperimentProject(creds, epId)
       if (!existed) discoveredCount++
       syncedCount++
+      if (r.project?.id) syncedProjectIds.add(r.project.id)
       milestonesAdded += r.stats.milestonesAdded
       deliverablesAdded += r.stats.deliverablesAdded
       constructsAdded += r.stats.constructsAdded
@@ -154,9 +158,9 @@ export async function discoverAndSyncProjectsForPeople(
     } catch {
       /* 单条失败不阻塞 */
     }
-  }
+  })
 
-  for (const svc of standaloneServices.slice(0, 10)) {
+  await mapWithConcurrency(standaloneServices.slice(0, 10), 3, async svc => {
     try {
       let projectId = (await db.project.findFirst({ where: { geniusServiceId: svc.serviceId }, select: { id: true } }))?.id
       if (!projectId) {
@@ -172,7 +176,7 @@ export async function discoverAndSyncProjectsForPeople(
           geniusCode: svc.code,
           summary: `自动发现自 Genius 服务单 ${svc.code}${svc.contractNo ? `（合同 ${svc.contractNo}）` : ''}`,
         })
-        if (!created) continue
+        if (!created) return
         projectId = created.id
         discoveredCount++
       }
@@ -187,6 +191,7 @@ export async function discoverAndSyncProjectsForPeople(
         status: svc.status,
       })
       syncedCount++
+      syncedProjectIds.add(projectId)
       milestonesAdded += r.stats.milestonesAdded
       deliverablesAdded += r.stats.deliverablesAdded
       constructsAdded += r.stats.constructsAdded
@@ -194,9 +199,17 @@ export async function discoverAndSyncProjectsForPeople(
     } catch {
       /* 单条失败不阻塞 */
     }
-  }
+  })
 
-  return { discoveredCount, syncedCount, milestonesAdded, deliverablesAdded, constructsAdded, jobsLinked }
+  return {
+    discoveredCount,
+    syncedCount,
+    syncedProjectIds: [...syncedProjectIds],
+    milestonesAdded,
+    deliverablesAdded,
+    constructsAdded,
+    jobsLinked,
+  }
 }
 
 export async function runScheduledGeniusSync(): Promise<{
@@ -224,6 +237,7 @@ export async function runScheduledGeniusSync(): Promise<{
     let totalDeliverables = 0
     let totalConstructs = 0
     let totalJobsLinked = 0
+    const alreadySyncedIds = new Set<string>()
 
     // 1) 若启用按人员自动发现，先发现并同步相关新项目
     if (cfg.autoDiscover) {
@@ -233,17 +247,19 @@ export async function runScheduledGeniusSync(): Promise<{
       totalDeliverables += disc.deliverablesAdded
       totalConstructs += disc.constructsAdded
       totalJobsLinked += disc.jobsLinked
+      for (const sid of disc.syncedProjectIds) alreadySyncedIds.add(sid)
     }
 
-    // 2) 增量刷新所有已绑定且未暂停的项目
+    // 2) 增量刷新其余已绑定且未暂停的项目（跳过步骤 1 刚同步过的项目，并采用 3 路有界并发）
     const bound = await db.project.findMany({
       where: { geniusServiceId: { not: null }, stage: { notIn: ['paused'] } },
       select: { id: true, code: true },
       take: 40,
     })
-    let synced = 0
+    let synced = bound.filter(p => alreadySyncedIds.has(p.id)).length
     let totalChanges = 0
-    for (const p of bound) {
+    const remainingBound = bound.filter(p => !alreadySyncedIds.has(p.id))
+    await mapWithConcurrency(remainingBound, 3, async p => {
       try {
         const res = await syncBoundGeniusService(p.id, creds)
         synced++
@@ -255,7 +271,7 @@ export async function runScheduledGeniusSync(): Promise<{
       } catch {
         /* 单个失败不影响其他项目 */
       }
-    }
+    })
 
     // 3) Phase 9B：扫描已绑定在研项目的 LIMS 增量风险告警并持久化
     let newAlertsTotal = 0

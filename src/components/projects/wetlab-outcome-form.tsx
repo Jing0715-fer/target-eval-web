@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
+import type { LimsOutcomeDraftPayload } from '@/lib/genius/outcome-draft'
 import type { ProjectDetail } from './types'
 import {
   FAILURE_TAXONOMY_LABELS,
@@ -46,11 +47,13 @@ type FailureKey = (typeof FAILURE_TAXONOMY_VALUES)[number]
 
 export function WetlabOutcomeForm({
   detail,
+  initialDraft,
   onCancel,
   onError,
   onSaved,
 }: {
   detail: ProjectDetail
+  initialDraft?: LimsOutcomeDraftPayload | null
   onCancel: () => void
   onError: (msg: string | null) => void
   onSaved: (res: {
@@ -79,10 +82,27 @@ export function WetlabOutcomeForm({
   const [notes, setNotes] = useState('')
 
   useEffect(() => {
+    if (initialDraft) {
+      setStage(initialDraft.stage)
+      setVerdict(initialDraft.verdict)
+      setTargetId(initialDraft.targetId ?? detail.targetIds[0] ?? '')
+      setConstructName(initialDraft.constructName ?? detail.constructs[0]?.name ?? '')
+      setExpressionHost(initialDraft.expressionHost ?? detail.constructs[0]?.host ?? '')
+      setDetergent(initialDraft.detergent ?? '')
+      setBuffer(initialDraft.buffer ?? '')
+      setYieldMgPerL(typeof initialDraft.yieldMgPerL === 'number' ? String(initialDraft.yieldMgPerL) : '')
+      setPurityPct(typeof initialDraft.purityPct === 'number' ? String(initialDraft.purityPct) : '')
+      setGridType(initialDraft.gridType ?? '')
+      setGridScreeningVerdict(initialDraft.gridScreeningVerdict ?? '')
+      setFinalResolutionA(typeof initialDraft.finalResolutionA === 'number' ? String(initialDraft.finalResolutionA) : '')
+      setFailureTaxonomy(initialDraft.failureTaxonomy ?? [])
+      setNotes(initialDraft.notes ?? '')
+      return
+    }
     setTargetId(detail.targetIds[0] ?? '')
     setConstructName(detail.constructs[0]?.name ?? '')
     setExpressionHost(detail.constructs[0]?.host ?? '')
-  }, [detail.id, detail.targetIds, detail.constructs])
+  }, [detail.id, detail.targetIds, detail.constructs, initialDraft])
 
   function toggleFailure(key: FailureKey) {
     setFailureTaxonomy(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key].slice(0, 6)))
@@ -96,6 +116,7 @@ export function WetlabOutcomeForm({
 
     const payload: Record<string, unknown> = {
       schemaVersion: TARGET_OUTCOME_SCHEMA_VERSION,
+      ...(initialDraft?.externalRunId ? { externalRunId: initialDraft.externalRunId } : {}),
       stage,
       verdict,
       ...(targetId.trim() ? { targetId: targetId.trim() } : {}),

@@ -4,7 +4,6 @@
 import { createHash } from 'node:crypto'
 import { db } from '@/lib/db'
 import { ensureKbSchema } from './schema-init'
-import { computeEmbeddingsIfConfigured } from './ingest'
 
 export const KB_USER_AGENT = 'target-eval-web/1.0 (structural-biology-kb)'
 
@@ -87,10 +86,13 @@ export async function upsertSingleKbChunk(input: UpsertChunkInput): Promise<bool
 
   let embeddingJson: string | null = null
   let embeddingModel: string | null = null
-  const emb = await computeEmbeddingsIfConfigured([`${input.title}\n${content.slice(0, 2000)}`])
-  if (emb?.vectors[0]) {
-    embeddingJson = JSON.stringify(emb.vectors[0])
-    embeddingModel = emb.model
+  if (process.env.KB_EMBEDDING_BASE_URL?.trim() && process.env.KB_EMBEDDING_MODEL?.trim()) {
+    const { computeEmbeddingsIfConfigured } = await import('./ingest')
+    const emb = await computeEmbeddingsIfConfigured([`${input.title}\n${content.slice(0, 2000)}`])
+    if (emb?.vectors[0]) {
+      embeddingJson = JSON.stringify(emb.vectors[0])
+      embeddingModel = emb.model
+    }
   }
 
   await db.kbChunk.upsert({

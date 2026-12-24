@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileText, Image as ImageIcon, LoaderCircle, X, ZoomIn } from 'lucide-react'
 import type { NormalizedGeniusReport } from '@/lib/genius/report-normalize'
+import { getSubpanelCache, setSubpanelCache } from './detail-subpanel-cache'
 
 export function GeniusReportViewer({ reportId }: { reportId: string }) {
   const [loading, setLoading] = useState(true)
@@ -14,23 +15,37 @@ export function GeniusReportViewer({ reportId }: { reportId: string }) {
   } | null>(null)
 
   useEffect(() => {
-    let active = true
-    setLoading(true)
-    setError(null)
-    fetch(`/api/genius/report?id=${encodeURIComponent(reportId)}`)
+    const cacheKey = `genius-report:${reportId}`
+    const cached = getSubpanelCache<NormalizedGeniusReport>(cacheKey, 5 * 60_000)
+    if (cached) {
+      setReport(cached.data)
+      setLoading(false)
+      setError(null)
+      if (cached.fresh) return
+    } else {
+      setLoading(true)
+      setError(null)
+    }
+    const ac = new AbortController()
+    fetch(`/api/genius/report?id=${encodeURIComponent(reportId)}`, { signal: ac.signal })
       .then(r => r.json())
       .then(res => {
-        if (!active) return
-        if (res?.ok && res.report) setReport(res.report as NormalizedGeniusReport)
-        else setError(res?.error || '无法加载报告详情')
+        if (ac.signal.aborted) return
+        if (res?.ok && res.report) {
+          const rep = res.report as NormalizedGeniusReport
+          setSubpanelCache(cacheKey, rep)
+          setReport(rep)
+        } else if (!cached) {
+          setError(res?.error || '无法加载报告详情')
+        }
       })
       .catch(() => {
-        if (active) setError('请求报告详情异常')
+        if (!ac.signal.aborted && !cached) setError('请求报告详情异常')
       })
       .finally(() => {
-        if (active) setLoading(false)
+        if (!ac.signal.aborted) setLoading(false)
       })
-    return () => { active = false }
+    return () => ac.abort()
   }, [reportId])
 
   if (loading) {

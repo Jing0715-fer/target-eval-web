@@ -27,6 +27,7 @@ export function ProjectTableView({
   projects,
   staleDaysThreshold = 7,
   onSelect,
+  onPrefetch,
   batchMode = false,
   selectedIds,
   onToggleSelect,
@@ -35,6 +36,7 @@ export function ProjectTableView({
   projects: TableProjectItem[]
   staleDaysThreshold?: number
   onSelect: (id: string) => void
+  onPrefetch?: (id: string) => void
   batchMode?: boolean
   selectedIds?: Set<string>
   onToggleSelect?: (id: string) => void
@@ -81,6 +83,7 @@ export function ProjectTableView({
                 <tr
                   key={p.id}
                   onClick={() => (batchMode ? onToggleSelect?.(p.id) : onSelect(p.id))}
+                  onMouseEnter={() => { if (!batchMode) onPrefetch?.(p.id) }}
                   className={cn(
                     'group cursor-pointer transition-colors hover:bg-[#fafafa] dark:hover:bg-white/[0.03]',
                     checked && 'bg-[#eef2ff]/60 dark:bg-[#5c7cfa]/10',

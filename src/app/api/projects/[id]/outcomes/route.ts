@@ -18,6 +18,7 @@ import {
   parseTargetOutcome,
   type TargetPriorSummary,
 } from '@/lib/projects/target-outcome-contract'
+import { extractLimsOutcomeDraftsFromMilestones } from '@/lib/genius/outcome-draft'
 import { recordAuditEvent } from '@/lib/projects/audit-log'
 
 export const runtime = 'nodejs'
@@ -45,28 +46,44 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   try {
     await ensureKbSchema()
     const { id } = await ctx.params
-    const detail = await getProjectDetail(id)
+    const [detail, outcomeChunks] = await Promise.all([
+      getProjectDetail(id),
+      db.kbChunk.findMany({
+        where: {
+          entityId: id,
+          sourceType: 'project_outcome',
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 20,
+        select: {
+          id: true,
+          targetId: true,
+          title: true,
+          content: true,
+          metadataJson: true,
+          updatedAt: true,
+        },
+      }),
+    ])
     if (!detail) {
       return NextResponse.json({ ok: false, error: '项目不存在' }, { status: 404 })
     }
 
     const priors = await loadTargetPriors(detail.targetIds)
-    const outcomeChunks = await db.kbChunk.findMany({
-      where: {
-        entityId: detail.id,
-        sourceType: 'project_outcome',
-      },
-      orderBy: { updatedAt: 'desc' },
-      take: 20,
-      select: {
-        id: true,
-        targetId: true,
-        title: true,
-        content: true,
-        metadataJson: true,
-        updatedAt: true,
-      },
-    })
+    const outcomes = outcomeChunks.map(c => ({
+      kbChunkId: c.id,
+      targetId: c.targetId,
+      title: c.title,
+      markdown: c.content,
+      meta: safeJson<Record<string, unknown>>(c.metadataJson, {}),
+      updatedAt: c.updatedAt.toISOString(),
+    }))
+    const existingRunIds = new Set<string>()
+    for (const o of outcomes) {
+      const rid = typeof o.meta.externalRunId === 'string' ? o.meta.externalRunId.trim() : ''
+      if (rid) existingRunIds.add(rid)
+    }
+    const limsDrafts = extractLimsOutcomeDraftsFromMilestones(detail, existingRunIds)
 
     return NextResponse.json({
       ok: true,
@@ -75,14 +92,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       projectCode: detail.code,
       targetIds: detail.targetIds,
       priors,
-      outcomes: outcomeChunks.map(c => ({
-        kbChunkId: c.id,
-        targetId: c.targetId,
-        title: c.title,
-        markdown: c.content,
-        meta: safeJson<Record<string, unknown>>(c.metadataJson, {}),
-        updatedAt: c.updatedAt.toISOString(),
-      })),
+      outcomes,
+      limsDrafts,
     })
   } catch (e) {
     return NextResponse.json(

@@ -5,7 +5,7 @@
  */
 import { NextResponse } from 'next/server'
 import { clearGeniusCreds, maskSecret, readGeniusCreds, saveGeniusCreds } from '@/lib/genius/creds'
-import { normalizeGeniusBaseUrl, testGeniusConnection } from '@/lib/genius/client'
+import { clearGeniusApiCache, normalizeGeniusBaseUrl, testGeniusConnection } from '@/lib/genius/client'
 import { canManageGeniusCreds, parseRoleHeader } from '@/lib/projects/role'
 
 export const dynamic = 'force-dynamic'
@@ -48,13 +48,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: '请至少填写 Bearer Token 或 Cookie 之一' }, { status: 400 })
     }
 
-    const test = await testGeniusConnection({ baseUrl, token: token || undefined, cookie: cookie || undefined })
+    const test = await testGeniusConnection(
+      { baseUrl, token: token || undefined, cookie: cookie || undefined },
+      { forceFresh: true },
+    )
     if (!test.ok) {
       return NextResponse.json({ ok: false, error: test.error || '连接测试失败' }, { status: 400 })
     }
 
     if (!body.testOnly) {
       await saveGeniusCreds({ baseUrl, token: token || undefined, cookie: cookie || undefined })
+      clearGeniusApiCache()
     }
 
     return NextResponse.json({
@@ -85,5 +89,6 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ ok: false, error: '仅管理员角色可清除全局 Genius LIMS 凭据' }, { status: 403 })
   }
   await clearGeniusCreds()
+  clearGeniusApiCache()
   return NextResponse.json({ ok: true, configured: false })
 }

@@ -42,27 +42,28 @@ export async function GET(req: Request) {
     const projectType = searchParams.get('projectType')?.trim() || ''
     const page = Math.max(1, Number(searchParams.get('page') || 1) || 1)
     const size = Math.min(100, Math.max(10, Number(searchParams.get('size') || 50) || 50))
+    const forceFresh = searchParams.get('fresh') === '1'
 
-    // 查询本地已绑定的 geniusServiceId，前端可直接标出「已同步」状态
-    const boundRows = await db.project.findMany({
+    // 并行查询本地已绑定映射与远端 Genius 列表，减少串行等待
+    const boundQuery = db.project.findMany({
       where: { geniusServiceId: { not: null } },
       select: { id: true, geniusServiceId: true, geniusCode: true },
     })
+
+    const remoteQuery =
+      type === 'experiment_projects'
+        ? searchGeniusExperimentProjects(creds, { q, projectType, status, page, size, forceFresh })
+        : type === 'leads'
+          ? searchGeniusLeadsPaged(creds, { q, page, size, forceFresh })
+          : searchGeniusServicesPaged(creds, { q, status, page, size, maxPages: 1, forceFresh })
+
+    const [boundRows, res] = await Promise.all([boundQuery, remoteQuery])
     const boundMap: Record<string, string> = {}
     for (const r of boundRows) {
       if (r.geniusServiceId) boundMap[r.geniusServiceId] = r.id
     }
 
-    if (type === 'experiment_projects') {
-      const res = await searchGeniusExperimentProjects(creds, { q, projectType, status, page, size })
-      return NextResponse.json({ ok: true, type, ...res, boundMap })
-    }
-    if (type === 'leads') {
-      const res = await searchGeniusLeadsPaged(creds, { q, page, size })
-      return NextResponse.json({ ok: true, type, ...res, boundMap })
-    }
-    const res = await searchGeniusServicesPaged(creds, { q, status, page, size, maxPages: 1 })
-    return NextResponse.json({ ok: true, type: 'services', ...res, boundMap })
+    return NextResponse.json({ ok: true, type, ...res, boundMap })
   } catch (e) {
     return NextResponse.json(
       { ok: false, error: e instanceof Error ? e.message : '拉取 Genius 数据失败' },

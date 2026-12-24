@@ -303,6 +303,103 @@ export function normalizeGeniusBaseUrl(raw: string): string {
   return u.origin
 }
 
+/* ---------------- 进程级短期 TTL 缓存 + 并发去重 + 有界并发池 ---------------- */
+
+interface GeniusCacheEntry {
+  value: unknown
+  expiresAt: number
+}
+
+const globalForGeniusCache = globalThis as unknown as {
+  __geniusApiCache?: Map<string, GeniusCacheEntry>
+  __geniusApiInflight?: Map<string, Promise<unknown>>
+}
+
+function getGeniusApiCache() {
+  globalForGeniusCache.__geniusApiCache ??= new Map()
+  return globalForGeniusCache.__geniusApiCache
+}
+
+function getGeniusApiInflight() {
+  globalForGeniusCache.__geniusApiInflight ??= new Map()
+  return globalForGeniusCache.__geniusApiInflight
+}
+
+/** 清除 Genius 只读响应缓存（凭据更新/清除或强制刷新时调用） */
+export function clearGeniusApiCache(): void {
+  globalForGeniusCache.__geniusApiCache?.clear()
+  globalForGeniusCache.__geniusApiInflight?.clear()
+}
+
+function geniusCacheKey(config: GeniusConnConfig, scope: string): string {
+  const authSig = `${config.token?.slice(-8) ?? ''}:${config.cookie?.slice(-8) ?? ''}`
+  return `${normalizeGeniusBaseUrl(config.baseUrl)}|${authSig}|${scope}`
+}
+
+async function withGeniusCache<T>(
+  key: string,
+  ttlMs: number,
+  loader: () => Promise<T>,
+  forceFresh = false,
+): Promise<T> {
+  const cache = getGeniusApiCache()
+  const now = Date.now()
+  if (!forceFresh) {
+    const hit = cache.get(key)
+    if (hit && hit.expiresAt > now) {
+      return hit.value as T
+    }
+    const inflight = getGeniusApiInflight().get(key)
+    if (inflight) {
+      return inflight as Promise<T>
+    }
+  }
+
+  const p = loader()
+    .then(value => {
+      if (cache.size > 400) {
+        for (const [k, v] of cache) {
+          if (v.expiresAt <= Date.now()) cache.delete(k)
+        }
+        if (cache.size > 400) {
+          const oldest = cache.keys().next().value
+          if (oldest) cache.delete(oldest)
+        }
+      }
+      cache.set(key, { value, expiresAt: Date.now() + ttlMs })
+      return value
+    })
+    .finally(() => {
+      getGeniusApiInflight().delete(key)
+    })
+
+  getGeniusApiInflight().set(key, p)
+  return p
+}
+
+/** 有界并发映射：避免串行 await 循环拖慢批量拉取/同步，同时保护上游 Genius 与本地 SQLite */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const limit = Math.max(1, Math.min(concurrency, items.length))
+  const results = new Array<R>(items.length)
+  let nextIdx = 0
+
+  async function runWorker() {
+    while (true) {
+      const idx = nextIdx++
+      if (idx >= items.length) break
+      results[idx] = await worker(items[idx], idx)
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => runWorker()))
+  return results
+}
+
 async function geniusGet(
   config: GeniusConnConfig,
   apiPath: string,
@@ -559,7 +656,10 @@ function normalizeExperimentProject(raw: unknown): GeniusExperimentProjectSummar
 }
 
 /** 测试 Genius LIMS 连接与凭据有效性（拉取真实用户信息与四大模块数据总量） */
-export async function testGeniusConnection(config: GeniusConnConfig): Promise<{
+export async function testGeniusConnection(
+  config: GeniusConnConfig,
+  opts: { forceFresh?: boolean } = {},
+): Promise<{
   ok: boolean
   profileName?: string
   email?: string
@@ -571,45 +671,53 @@ export async function testGeniusConnection(config: GeniusConnConfig): Promise<{
   leadCount?: number
   error?: string
 }> {
-  const [meRes, epRes, svcRes, ordRes, leadRes] = await Promise.all([
-    geniusGet(config, '/api/users/me', 12_000),
-    geniusGet(config, '/api/experiment-projects?size=1&page=1', 12_000),
-    geniusGet(config, '/api/services?size=1&page=1', 12_000),
-    geniusGet(config, '/api/orders?size=1&page=1', 12_000),
-    geniusGet(config, '/api/crm/leads?size=1&page=1', 12_000),
-  ])
+  const key = geniusCacheKey(config, 'test-connection')
+  return withGeniusCache(
+    key,
+    60_000,
+    async () => {
+      const [meRes, epRes, svcRes, ordRes, leadRes] = await Promise.all([
+        geniusGet(config, '/api/users/me', 12_000),
+        geniusGet(config, '/api/experiment-projects?size=1&page=1', 12_000),
+        geniusGet(config, '/api/services?size=1&page=1', 12_000),
+        geniusGet(config, '/api/orders?size=1&page=1', 12_000),
+        geniusGet(config, '/api/crm/leads?size=1&page=1', 12_000),
+      ])
 
-  if (!meRes.ok && !svcRes.ok && !epRes.ok) {
-    return { ok: false, error: meRes.error || svcRes.error || epRes.error || '无法连接 Genius LIMS，请检查地址与凭据' }
-  }
+      if (!meRes.ok && !svcRes.ok && !epRes.ok) {
+        return { ok: false, error: meRes.error || svcRes.error || epRes.error || '无法连接 Genius LIMS，请检查地址与凭据' }
+      }
 
-  const me = meRes.ok ? unwrapDetail(meRes.body) : {}
-  const groups = Array.isArray(me.groups) ? (me.groups as unknown[]).map(asRecord) : []
-  const roleLabel = groups.map(g => str(g.name)).filter(Boolean).join(' / ')
+      const me = meRes.ok ? unwrapDetail(meRes.body) : {}
+      const groups = Array.isArray(me.groups) ? (me.groups as unknown[]).map(asRecord) : []
+      const roleLabel = groups.map(g => str(g.name)).filter(Boolean).join(' / ')
 
-  const countOf = (r: { ok: boolean; body: unknown }): number => {
-    if (!r.ok) return 0
-    const rec = asRecord(r.body)
-    return typeof rec.total === 'number' ? rec.total : extractList(r.body).length
-  }
+      const countOf = (r: { ok: boolean; body: unknown }): number => {
+        if (!r.ok) return 0
+        const rec = asRecord(r.body)
+        return typeof rec.total === 'number' ? rec.total : extractList(r.body).length
+      }
 
-  return {
-    ok: true,
-    profileName: str(pick(me, ['full_name', 'name', 'username', 'display_name'])) || 'Genius 用户',
-    email: str(me.email),
-    organization: str(pick(me, ['organization', 'org_name', 'department'])) || roleLabel || '',
-    roleLabel,
-    experimentProjectCount: countOf(epRes),
-    serviceCount: countOf(svcRes),
-    orderCount: countOf(ordRes),
-    leadCount: countOf(leadRes),
-  }
+      return {
+        ok: true,
+        profileName: str(pick(me, ['full_name', 'name', 'username', 'display_name'])) || 'Genius 用户',
+        email: str(me.email),
+        organization: str(pick(me, ['organization', 'org_name', 'department'])) || roleLabel || '',
+        roleLabel,
+        experimentProjectCount: countOf(epRes),
+        serviceCount: countOf(svcRes),
+        orderCount: countOf(ordRes),
+        leadCount: countOf(leadRes),
+      }
+    },
+    Boolean(opts.forceFresh),
+  )
 }
 
 /** 搜索 Genius 研发/实验项目（/api/experiment-projects，支持服务端 keyword + project_type + status + 分页） */
 export async function searchGeniusExperimentProjects(
   config: GeniusConnConfig,
-  opts: { q?: string; projectType?: string; status?: string; page?: number; size?: number } = {},
+  opts: { q?: string; projectType?: string; status?: string; page?: number; size?: number; forceFresh?: boolean } = {},
 ): Promise<{ items: GeniusExperimentProjectSummary[]; total: number; page: number; pages: number }> {
   const qs = new URLSearchParams()
   const page = Math.max(1, opts.page ?? 1)
@@ -620,23 +728,31 @@ export async function searchGeniusExperimentProjects(
   if (opts.projectType?.trim() && opts.projectType !== 'all') qs.set('project_type', opts.projectType.trim())
   if (opts.status?.trim() && opts.status !== 'all') qs.set('status', opts.status.trim())
 
-  const res = await geniusGet(config, `/api/experiment-projects?${qs.toString()}`, 18_000)
-  if (!res.ok) throw new Error(res.error || '拉取 Genius 研发项目失败')
+  const pathWithQs = `/api/experiment-projects?${qs.toString()}`
+  return withGeniusCache(
+    geniusCacheKey(config, pathWithQs),
+    30_000,
+    async () => {
+      const res = await geniusGet(config, pathWithQs, 18_000)
+      if (!res.ok) throw new Error(res.error || '拉取 Genius 研发项目失败')
 
-  const rec = asRecord(res.body)
-  const items = extractList(res.body)
-    .map(normalizeExperimentProject)
-    .filter((x): x is GeniusExperimentProjectSummary => x !== null)
-  const total = typeof rec.total === 'number' ? rec.total : items.length
-  const pages = typeof rec.pages === 'number' ? rec.pages : Math.max(1, Math.ceil(total / size))
-  return { items, total, page, pages }
+      const rec = asRecord(res.body)
+      const items = extractList(res.body)
+        .map(normalizeExperimentProject)
+        .filter((x): x is GeniusExperimentProjectSummary => x !== null)
+      const total = typeof rec.total === 'number' ? rec.total : items.length
+      const pages = typeof rec.pages === 'number' ? rec.pages : Math.max(1, Math.ceil(total / size))
+      return { items, total, page, pages }
+    },
+    Boolean(opts.forceFresh),
+  )
 }
 
 /** 搜索 Genius LIMS 服务/实验单（支持服务端 ?keyword=...&status=... 与分页，不再截断遗漏） */
 export async function searchGeniusServices(
   config: GeniusConnConfig,
   q = '',
-  opts: { status?: string; page?: number; size?: number; maxPages?: number } = {},
+  opts: { status?: string; page?: number; size?: number; maxPages?: number; forceFresh?: boolean } = {},
 ): Promise<GeniusServiceSummary[]> {
   const res = await searchGeniusServicesPaged(config, {
     q,
@@ -644,13 +760,14 @@ export async function searchGeniusServices(
     page: opts.page ?? 1,
     size: opts.size ?? 100,
     maxPages: opts.maxPages ?? (q.trim() ? 2 : 3),
+    forceFresh: opts.forceFresh,
   })
   return res.items
 }
 
 export async function searchGeniusServicesPaged(
   config: GeniusConnConfig,
-  opts: { q?: string; status?: string; page?: number; size?: number; maxPages?: number } = {},
+  opts: { q?: string; status?: string; page?: number; size?: number; maxPages?: number; forceFresh?: boolean } = {},
 ): Promise<{
   items: GeniusServiceSummary[]
   total: number
@@ -661,51 +778,69 @@ export async function searchGeniusServicesPaged(
   const page = Math.max(1, opts.page ?? 1)
   const size = Math.min(100, Math.max(1, opts.size ?? 60))
   const maxPages = Math.max(1, opts.maxPages ?? 1)
+  const cacheScope = `services:${page}:${size}:${maxPages}:${opts.q?.trim() ?? ''}:${opts.status?.trim() ?? ''}`
 
-  const rows: unknown[] = []
-  let total = 0
-  let pages = 1
-  let statusCounts: Record<string, number> = {}
+  return withGeniusCache(
+    geniusCacheKey(config, cacheScope),
+    30_000,
+    async () => {
+      const buildQs = (p: number) => {
+        const qs = new URLSearchParams({ size: String(size), page: String(p) })
+        if (opts.q?.trim()) qs.set('keyword', opts.q.trim())
+        if (opts.status?.trim() && opts.status !== 'all') qs.set('status', opts.status.trim())
+        return qs.toString()
+      }
 
-  for (let p = page; p < page + maxPages; p++) {
-    const qs = new URLSearchParams({ size: String(size), page: String(p) })
-    if (opts.q?.trim()) qs.set('keyword', opts.q.trim())
-    if (opts.status?.trim() && opts.status !== 'all') qs.set('status', opts.status.trim())
+      const firstRes = await geniusGet(config, `/api/services?${buildQs(page)}`, 18_000)
+      if (!firstRes.ok) {
+        throw new Error(firstRes.error || '拉取 Genius 服务列表失败')
+      }
+      const firstRec = asRecord(firstRes.body)
+      const firstItems = extractList(firstRes.body)
+      const rows: unknown[] = [...firstItems]
+      const total = typeof firstRec.total === 'number' ? firstRec.total : firstItems.length
+      const pages = typeof firstRec.pages === 'number' ? firstRec.pages : Math.max(1, Math.ceil(total / size))
+      const statusCounts =
+        firstRec.status_counts && typeof firstRec.status_counts === 'object'
+          ? (firstRec.status_counts as Record<string, number>)
+          : {}
 
-    const res = await geniusGet(config, `/api/services?${qs.toString()}`, 18_000)
-    if (!res.ok) {
-      if (p === page) throw new Error(res.error || '拉取 Genius 服务列表失败')
-      break
-    }
-    const rec = asRecord(res.body)
-    const items = extractList(res.body)
-    rows.push(...items)
-    if (typeof rec.total === 'number') total = rec.total
-    if (typeof rec.pages === 'number') pages = rec.pages
-    if (rec.status_counts && typeof rec.status_counts === 'object') {
-      statusCounts = rec.status_counts as Record<string, number>
-    }
-    if (items.length < size || rows.length >= total) break
-  }
+      // 多页扫描时并行拉取后续页（替代串行循环，3 页提速 ~2.5x）
+      if (maxPages > 1 && firstItems.length >= size && rows.length < total) {
+        const lastPage = Math.min(page + maxPages - 1, pages)
+        const extraPages: number[] = []
+        for (let p = page + 1; p <= lastPage; p++) extraPages.push(p)
+        if (extraPages.length > 0) {
+          const extraResults = await Promise.all(
+            extraPages.map(p => geniusGet(config, `/api/services?${buildQs(p)}`, 18_000)),
+          )
+          for (const er of extraResults) {
+            if (er.ok) rows.push(...extractList(er.body))
+          }
+        }
+      }
 
-  const normalized = rows
-    .map(normalizeServiceItem)
-    .filter((x): x is GeniusServiceSummary => x !== null)
+      const normalized = rows
+        .map(normalizeServiceItem)
+        .filter((x): x is GeniusServiceSummary => x !== null)
 
-  return {
-    items: normalized,
-    total: total || normalized.length,
-    page,
-    pages,
-    statusCounts,
-  }
+      return {
+        items: normalized,
+        total: total || normalized.length,
+        page,
+        pages,
+        statusCounts,
+      }
+    },
+    Boolean(opts.forceFresh),
+  )
 }
 
 /** 搜索 Genius CRM 客户线索（支持服务端 ?keyword=... 搜索全量 1600+ 线索） */
 export async function searchGeniusLeads(
   config: GeniusConnConfig,
   q = '',
-  opts: { page?: number; size?: number } = {},
+  opts: { page?: number; size?: number; forceFresh?: boolean } = {},
 ): Promise<GeniusLeadSummary[]> {
   const res = await searchGeniusLeadsPaged(config, { q, ...opts })
   return res.items
@@ -713,92 +848,100 @@ export async function searchGeniusLeads(
 
 export async function searchGeniusLeadsPaged(
   config: GeniusConnConfig,
-  opts: { q?: string; page?: number; size?: number } = {},
+  opts: { q?: string; page?: number; size?: number; forceFresh?: boolean } = {},
 ): Promise<{ items: GeniusLeadSummary[]; total: number; page: number; pages: number }> {
   const page = Math.max(1, opts.page ?? 1)
   const size = Math.min(100, Math.max(1, opts.size ?? 50))
   const qs = new URLSearchParams({ size: String(size), page: String(page) })
   if (opts.q?.trim()) qs.set('keyword', opts.q.trim())
 
-  const res = await geniusGet(config, `/api/crm/leads?${qs.toString()}`, 18_000)
-  if (!res.ok) {
-    throw new Error(res.error || '拉取 Genius CRM 线索失败（可能无 CRM 权限）')
-  }
-  const rec = asRecord(res.body)
-  const items = extractList(res.body).map(asRecord)
-  const out: GeniusLeadSummary[] = []
-  for (const lead of items) {
-    const leadId = str(lead.id)
-    if (!leadId) continue
-    const org = str(asRecord(lead.organization).name)
-    const contactName = str(lead.contact_name) || str(asRecord(lead.contact).name)
-    const statusRec = asRecord(lead.status)
-    const statusCode = str(statusRec.code)
-    const statusName = str(statusRec.name) || statusCode || '跟进中'
-    const isWon = statusRec.is_won === true
-    const services = (Array.isArray(lead.services) ? lead.services : [])
-      .map(s => str(asRecord(s).name))
-      .filter(Boolean)
-    const owners = (Array.isArray(lead.users) ? lead.users : [])
-      .map(u => str(asRecord(asRecord(u).user).full_name))
-      .filter(Boolean)
-    const feas = (Array.isArray(lead.feasibility_studies) ? lead.feasibility_studies : []).map(asRecord)
-    const allFeasText = feas.map(f => str(f.content)).filter(Boolean).join('\n')
-    const remark = str(lead.remark)
-    const uniprots = extractUniprotsFromText(`${allFeasText} ${remark}`)
+  const pathWithQs = `/api/crm/leads?${qs.toString()}`
+  return withGeniusCache(
+    geniusCacheKey(config, pathWithQs),
+    30_000,
+    async () => {
+      const res = await geniusGet(config, pathWithQs, 18_000)
+      if (!res.ok) {
+        throw new Error(res.error || '拉取 Genius CRM 线索失败（可能无 CRM 权限）')
+      }
+      const rec = asRecord(res.body)
+      const items = extractList(res.body).map(asRecord)
+      const out: GeniusLeadSummary[] = []
+      for (const lead of items) {
+        const leadId = str(lead.id)
+        if (!leadId) continue
+        const org = str(asRecord(lead.organization).name)
+        const contactName = str(lead.contact_name) || str(asRecord(lead.contact).name)
+        const statusRec = asRecord(lead.status)
+        const statusCode = str(statusRec.code)
+        const statusName = str(statusRec.name) || statusCode || '跟进中'
+        const isWon = statusRec.is_won === true
+        const services = (Array.isArray(lead.services) ? lead.services : [])
+          .map(s => str(asRecord(s).name))
+          .filter(Boolean)
+        const owners = (Array.isArray(lead.users) ? lead.users : [])
+          .map(u => str(asRecord(asRecord(u).user).full_name))
+          .filter(Boolean)
+        const feas = (Array.isArray(lead.feasibility_studies) ? lead.feasibility_studies : []).map(asRecord)
+        const allFeasText = feas.map(f => str(f.content)).filter(Boolean).join('\n')
+        const remark = str(lead.remark)
+        const uniprots = extractUniprotsFromText(`${allFeasText} ${remark}`)
 
-    // 提取线索本身与可行性评估里的附件（重点识别 .docx 评估表）
-    const attachments: GeniusLeadAttachment[] = []
-    const seenPaths = new Set<string>()
-    const pushAtt = (raw: unknown, source: 'lead' | 'feasibility') => {
-      const a = asRecord(raw)
-      const fileName = str(a.file_name)
-      const filePath = str(a.file_path)
-      if (!fileName || !filePath || seenPaths.has(filePath)) return
-      const ext = (str(a.file_extension) || fileName.split('.').pop() || '').toLowerCase()
-      if (!['docx', 'doc', 'xlsx', 'xls', 'pdf', 'csv', 'txt'].includes(ext)) return
-      seenPaths.add(filePath)
-      const isEvalForm = ext === 'docx' && (/评估表|靶点|结构|表征|需求|信息/i.test(fileName) || source === 'feasibility')
-      attachments.push({
-        id: str(a.id),
-        fileName,
-        filePath,
-        fileSize: Number(a.file_size) || 0,
-        fileExtension: ext,
-        source,
-        isEvalForm,
-        uploadedAt: str(a.uploaded_at).slice(0, 10),
-      })
-    }
-    for (const a of Array.isArray(lead.attachments) ? lead.attachments : []) pushAtt(a, 'lead')
-    for (const f of feas) {
-      for (const a of Array.isArray(f.attachments) ? f.attachments : []) pushAtt(a, 'feasibility')
-    }
-    // 评估表优先排在最前
-    attachments.sort((a, b) => Number(b.isEvalForm) - Number(a.isEvalForm))
+        // 提取线索本身与可行性评估里的附件（重点识别 .docx 评估表）
+        const attachments: GeniusLeadAttachment[] = []
+        const seenPaths = new Set<string>()
+        const pushAtt = (raw: unknown, source: 'lead' | 'feasibility') => {
+          const a = asRecord(raw)
+          const fileName = str(a.file_name)
+          const filePath = str(a.file_path)
+          if (!fileName || !filePath || seenPaths.has(filePath)) return
+          const ext = (str(a.file_extension) || fileName.split('.').pop() || '').toLowerCase()
+          if (!['docx', 'doc', 'xlsx', 'xls', 'pdf', 'csv', 'txt'].includes(ext)) return
+          seenPaths.add(filePath)
+          const isEvalForm = ext === 'docx' && (/评估表|靶点|结构|表征|需求|信息/i.test(fileName) || source === 'feasibility')
+          attachments.push({
+            id: str(a.id),
+            fileName,
+            filePath,
+            fileSize: Number(a.file_size) || 0,
+            fileExtension: ext,
+            source,
+            isEvalForm,
+            uploadedAt: str(a.uploaded_at).slice(0, 10),
+          })
+        }
+        for (const a of Array.isArray(lead.attachments) ? lead.attachments : []) pushAtt(a, 'lead')
+        for (const f of feas) {
+          for (const a of Array.isArray(f.attachments) ? f.attachments : []) pushAtt(a, 'feasibility')
+        }
+        // 评估表优先排在最前
+        attachments.sort((a, b) => Number(b.isEvalForm) - Number(a.isEvalForm))
 
-    out.push({
-      leadId,
-      organization: org,
-      contactName,
-      statusCode,
-      statusName,
-      isWon,
-      services: services.slice(0, 6),
-      owners: owners.slice(0, 4),
-      uniprots,
-      feasibilityCount: feas.length,
-      feasibilityExcerpt: allFeasText.slice(0, 600),
-      remark,
-      attachments: attachments.slice(0, 8),
-      hasEvalForm: attachments.some(a => a.fileExtension === 'docx'),
-      updatedAt: str(lead.updated_at) || str(lead.created_at),
-    })
-  }
+        out.push({
+          leadId,
+          organization: org,
+          contactName,
+          statusCode,
+          statusName,
+          isWon,
+          services: services.slice(0, 6),
+          owners: owners.slice(0, 4),
+          uniprots,
+          feasibilityCount: feas.length,
+          feasibilityExcerpt: allFeasText.slice(0, 600),
+          remark,
+          attachments: attachments.slice(0, 8),
+          hasEvalForm: attachments.some(a => a.fileExtension === 'docx'),
+          updatedAt: str(lead.updated_at) || str(lead.created_at),
+        })
+      }
 
-  const total = typeof rec.total === 'number' ? rec.total : out.length
-  const pages = typeof rec.pages === 'number' ? rec.pages : Math.max(1, Math.ceil(total / size))
-  return { items: out, total, page, pages }
+      const total = typeof rec.total === 'number' ? rec.total : out.length
+      const pages = typeof rec.pages === 'number' ? rec.pages : Math.max(1, Math.ceil(total / size))
+      return { items: out, total, page, pages }
+    },
+    Boolean(opts.forceFresh),
+  )
 }
 
 /** 拉取单个 Genius 研发项目（/api/experiment-projects/{id}）及其所有靶点与关联实验服务详情 */
@@ -920,42 +1063,48 @@ function parseAttachments(raw: unknown): GeniusDeliverableAttachment[] {
   }).filter(a => a.filePath)
 }
 
-/** 按合同编号拉取 Genius 合同完整信息（金额、签署日、服务条款、负责销售/运营、备注） */
+/** 按合同编号拉取 Genius 合同完整信息（带 5 分钟内存缓存 + 并发去重，多服务同合同零重复请求） */
 export async function fetchGeniusContractByNo(
   config: GeniusConnConfig,
   contractNo: string,
 ): Promise<GeniusContractSummary | null> {
   const no = contractNo.trim()
   if (!no) return null
-  try {
-    const listRes = await geniusGet(config, `/api/contracts?keyword=${encodeURIComponent(no)}&size=5&page=1`, 12_000)
-    if (!listRes.ok) return null
-    const items = extractList(listRes.body).map(asRecord)
-    const hit = items.find(i => str(i.contract_no).toLowerCase() === no.toLowerCase()) ?? items[0]
-    if (!hit) return null
-    const cid = str(hit.id)
-    const detailRes = cid ? await geniusGet(config, `/api/contracts/${encodeURIComponent(cid)}`, 12_000) : null
-    const rec = detailRes?.ok ? unwrapDetail(detailRes.body) : hit
-    const opNames = Array.isArray(hit.operator_names) ? hit.operator_names.map(str).filter(Boolean) : []
-    return {
-      id: cid,
-      contractNo: str(rec.contract_no) || no,
-      companyName: str(rec.company_name),
-      unitName: str(rec.unit_name),
-      customerName: str(rec.customer_name),
-      salesName: str(rec.contact_name),
-      operatorNames: opNames,
-      totalAmount: str(rec.total_amount) || str(rec.settlement_total_amount),
-      currency: str(rec.currency) || 'CNY',
-      signDateStart: str(rec.sign_date_start).slice(0, 10),
-      signDateEnd: str(rec.sign_date_end).slice(0, 10),
-      status: str(rec.status) || str(hit.display_main_status),
-      serviceTypes: str(rec.service_types),
-      notes: str(rec.notes),
-    }
-  } catch {
-    return null
-  }
+  return withGeniusCache(
+    geniusCacheKey(config, `contract:${no.toLowerCase()}`),
+    5 * 60_000,
+    async () => {
+      try {
+        const listRes = await geniusGet(config, `/api/contracts?keyword=${encodeURIComponent(no)}&size=5&page=1`, 12_000)
+        if (!listRes.ok) return null
+        const items = extractList(listRes.body).map(asRecord)
+        const hit = items.find(i => str(i.contract_no).toLowerCase() === no.toLowerCase()) ?? items[0]
+        if (!hit) return null
+        const cid = str(hit.id)
+        const detailRes = cid ? await geniusGet(config, `/api/contracts/${encodeURIComponent(cid)}`, 12_000) : null
+        const rec = detailRes?.ok ? unwrapDetail(detailRes.body) : hit
+        const opNames = Array.isArray(hit.operator_names) ? hit.operator_names.map(str).filter(Boolean) : []
+        return {
+          id: cid,
+          contractNo: str(rec.contract_no) || no,
+          companyName: str(rec.company_name),
+          unitName: str(rec.unit_name),
+          customerName: str(rec.customer_name),
+          salesName: str(rec.contact_name),
+          operatorNames: opNames,
+          totalAmount: str(rec.total_amount) || str(rec.settlement_total_amount),
+          currency: str(rec.currency) || 'CNY',
+          signDateStart: str(rec.sign_date_start).slice(0, 10),
+          signDateEnd: str(rec.sign_date_end).slice(0, 10),
+          status: str(rec.status) || str(hit.display_main_status),
+          serviceTypes: str(rec.service_types),
+          notes: str(rec.notes),
+        }
+      } catch {
+        return null
+      }
+    },
+  )
 }
 
 /** 拉取单个 Genius 服务的完整详情链（订单节点/交付物附件 + 合同信息 + 工作流/SEC + 样品制备 + 动态 feeds + 交付报告） */
@@ -966,28 +1115,41 @@ export async function fetchGeniusServiceBundle(
   fallbackMeta?: Partial<GeniusServiceSummary>,
 ): Promise<GeniusServiceBundle> {
   const sid = encodeURIComponent(serviceId)
+  const initialOrderId = orderId || fallbackMeta?.orderId || ''
+  const initialContractNo = fallbackMeta?.contractNo || ''
 
-  // 先并行拉取 workflow-summary / preparation / delivery-reports（preparation 响应里也会携带 order_id！）
-  const [wfRes, prepRes, reportsRes] = await Promise.all([
+  // 当 orderId / contractNo 已知时全部放进第一波 Promise.all 并行拉取，将 4 轮串行 RTT 压至 1 轮
+  const [wfRes, prepRes, reportsRes, initialOrderRes, initialFeedsRes, initialContract] = await Promise.all([
     geniusGet(config, `/api/sample-experiments/services/${sid}/workflow-summary`, 15_000),
     geniusGet(config, `/api/sample-experiments/services/${sid}/preparation`, 15_000),
     geniusGet(config, `/api/delivery-reports/?related_id=${sid}`, 15_000),
+    initialOrderId
+      ? geniusGet(config, `/api/orders/${encodeURIComponent(initialOrderId)}`, 15_000)
+      : Promise.resolve(null),
+    initialOrderId
+      ? geniusGet(config, `/api/orders/${encodeURIComponent(initialOrderId)}/services/${sid}/feeds`, 15_000)
+      : Promise.resolve(null),
+    initialContractNo
+      ? fetchGeniusContractByNo(config, initialContractNo)
+      : Promise.resolve(null),
   ])
 
   const wf = wfRes.ok ? unwrapDetail(wfRes.body) : {}
   const prep = prepRes.ok ? unwrapDetail(prepRes.body) : {}
   const prepExp = asRecord(prep.experiment)
-  const resolvedOrderId = orderId || str(prepExp.order_id) || fallbackMeta?.orderId || ''
+  const resolvedOrderId = initialOrderId || str(prepExp.order_id) || ''
 
-  // 有 orderId 时并行拉取订单详情（获取 nodes/deliverables/users/contract_no）和准确路径的 feeds
-  const [orderRes, feedsRes] = await Promise.all([
-    resolvedOrderId
-      ? geniusGet(config, `/api/orders/${encodeURIComponent(resolvedOrderId)}`, 15_000)
-      : Promise.resolve({ ok: false, status: 0, body: null }),
-    resolvedOrderId
-      ? geniusGet(config, `/api/orders/${encodeURIComponent(resolvedOrderId)}/services/${sid}/feeds`, 15_000)
-      : Promise.resolve({ ok: false, status: 0, body: null }),
-  ])
+  // 仅当首波未传 orderId 且从 preparation 反查出 order_id 时才补拉第二波
+  let orderRes = initialOrderRes ?? { ok: false, status: 0, body: null as unknown }
+  let feedsRes = initialFeedsRes ?? { ok: false, status: 0, body: null as unknown }
+  if (!initialOrderId && resolvedOrderId) {
+    const [oRes, fRes] = await Promise.all([
+      geniusGet(config, `/api/orders/${encodeURIComponent(resolvedOrderId)}`, 15_000),
+      geniusGet(config, `/api/orders/${encodeURIComponent(resolvedOrderId)}/services/${sid}/feeds`, 15_000),
+    ])
+    orderRes = oRes
+    feedsRes = fRes
+  }
 
   const orderRec = orderRes.ok ? unwrapDetail(orderRes.body) : {}
   const feedRows = feedsRes.ok ? extractList(feedsRes.body).map(asRecord) : []
@@ -1005,8 +1167,9 @@ export async function fetchGeniusServiceBundle(
     }
   }
 
-  const contractNo = fallbackMeta?.contractNo || str(prepExp.contract_no) || str(orderRec.contract_no)
-  const contract = contractNo ? await fetchGeniusContractByNo(config, contractNo) : null
+  const contractNo = initialContractNo || str(prepExp.contract_no) || str(orderRec.contract_no)
+  const contract = initialContract
+    ?? (contractNo && contractNo !== initialContractNo ? await fetchGeniusContractByNo(config, contractNo) : null)
 
   const baseAnchorDate =
     str(matchedOrderSvc.started_at).slice(0, 10)

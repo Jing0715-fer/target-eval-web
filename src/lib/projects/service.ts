@@ -10,9 +10,8 @@
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
 import { safeJson } from '@/lib/kb/chunk-utils'
-import { resolveJobKbContext, type JobKbContext } from '@/lib/kb/job-context'
+import type { JobKbContext } from '@/lib/kb/job-context'
 import { isOwnedBy, type RequestOwner } from '@/lib/eval/request-guard'
-import { runProjectRetrospective } from './retrospective'
 import {
   normalizeLeadMeta,
   readProjectLeadMeta,
@@ -101,6 +100,75 @@ async function generateProjectCode(): Promise<string> {
 
 
 
+/** 列表页轻量裁剪 geniusMeta：剔除仅详情页使用的样品明细、合同全文、SEC/制样大对象与附件列表，大幅降低 /api/projects 载荷 */
+function compactGeniusMetaForList(meta: ProjectGeniusMeta | null): ProjectGeniusMeta | null {
+  if (!meta) return null
+  if (!Array.isArray(meta.services) || meta.services.length === 0) return meta
+  return {
+    businessType: meta.businessType,
+    projectType: meta.projectType,
+    lastActivityAt: meta.lastActivityAt,
+    riskAlerts: meta.riskAlerts,
+    services: meta.services.map(svc => ({
+      serviceId: svc.serviceId,
+      orderId: svc.orderId,
+      code: svc.code,
+      contractNo: svc.contractNo,
+      name: svc.name,
+      category: svc.category,
+      status: svc.status,
+      sampleCount: svc.sampleCount,
+      sampleNames: svc.sampleNames,
+      nodeCount: svc.nodeCount,
+      reportCount: svc.reportCount,
+      updatedAt: svc.updatedAt,
+      nodes: Array.isArray(svc.nodes)
+        ? svc.nodes.map(n => ({
+            id: n.id,
+            name: n.name,
+            status: n.status,
+            cycleDescription: n.cycleDescription,
+            cycleDays: n.cycleDays,
+            cycleIsWorkdays: n.cycleIsWorkdays,
+            startedAt: n.startedAt,
+            endedAt: n.endedAt,
+            deadline: n.deadline,
+            plannedStartDate: n.plannedStartDate,
+            plannedDueDate: n.plannedDueDate,
+            actualStartDate: n.actualStartDate,
+            actualDeliveredDate: n.actualDeliveredDate,
+            varianceDays: n.varianceDays,
+            deliverables: Array.isArray(n.deliverables)
+              ? n.deliverables.map(d => ({
+                  id: d.id,
+                  name: d.name,
+                  status: d.status,
+                  category: d.category,
+                  description: d.description ? d.description.slice(0, 140) : '',
+                  submittedAt: d.submittedAt,
+                  attachmentCount: d.attachmentCount,
+                  updatedAt: d.updatedAt,
+                }))
+              : [],
+          }))
+        : undefined,
+      reports: Array.isArray(svc.reports)
+        ? svc.reports.map(r => ({
+            id: r.id,
+            title: r.title,
+            reportType: r.reportType,
+            status: r.status,
+            version: r.version,
+            deliveredAt: r.deliveredAt,
+            summary: r.summary ? r.summary.slice(0, 160) : '',
+            fileUrl: '',
+          }))
+        : undefined,
+      feeds: Array.isArray(svc.feeds) ? svc.feeds.slice(0, 3) : undefined,
+    })),
+  }
+}
+
 export async function listProjects(opts: { q?: string; stage?: string; priority?: string } = {}) {
   await ensureKbSchema()
   const q = opts.q?.trim() || ''
@@ -174,7 +242,7 @@ export async function listProjects(opts: { q?: string; stage?: string; priority?
       jobIds: safeJson<string[]>(p.jobIdsJson, []),
       sampleNames: [...sampleSet],
       latestActivitySummary,
-      geniusMeta,
+      geniusMeta: compactGeniusMetaForList(geniusMeta),
       leadMeta,
       hasBlockedMilestone,
       latestMilestoneFailed,
@@ -191,15 +259,18 @@ export type ProjectDetail = NonNullable<Awaited<ReturnType<typeof getProjectDeta
 
 export async function getProjectDetail(id: string, owner?: RequestOwner) {
   await ensureKbSchema()
-  const p = await db.project.findUnique({
-    where: { id },
-    include: {
-      constructs: { orderBy: { createdAt: 'desc' } },
-      milestones: { orderBy: { createdAt: 'desc' } },
-      deliverables: { orderBy: { createdAt: 'desc' } },
-      activities: { orderBy: { createdAt: 'desc' }, take: 50 },
-    },
-  })
+  const [p, leadMeta] = await Promise.all([
+    db.project.findUnique({
+      where: { id },
+      include: {
+        constructs: { orderBy: { createdAt: 'desc' } },
+        milestones: { orderBy: { createdAt: 'desc' } },
+        deliverables: { orderBy: { createdAt: 'desc' } },
+        activities: { orderBy: { createdAt: 'desc' }, take: 50 },
+      },
+    }),
+    readProjectLeadMeta(id),
+  ])
   if (!p) return null
 
   const jobIds = safeJson<string[]>(p.jobIdsJson, []).filter(Boolean)
@@ -213,7 +284,6 @@ export async function getProjectDetail(id: string, owner?: RequestOwner) {
   const linkedJobs = owner ? rawLinkedJobs.filter(j => isOwnedBy(j, owner)) : rawLinkedJobs
 
   const geniusMeta = safeJson<ProjectGeniusMeta | null>(p.geniusMetaJson, null)
-  const leadMeta = await readProjectLeadMeta(p.id)
 
   const { sharePasscode, ...pSafe } = p
   return {
@@ -546,6 +616,7 @@ export async function updateProject(
 
   await syncProjectToKb(id)
   if (nextStage === 'delivered' && prev.stage !== 'delivered') {
+    const { runProjectRetrospective } = await import('./retrospective')
     await runProjectRetrospective(id, 'delivered').catch(() => undefined)
   }
   return getProjectDetail(id)
@@ -562,10 +633,13 @@ export async function deleteProject(id: string): Promise<boolean> {
     `project:${id}:execution`,
     `project:${id}:delivery`,
   ]
-  await db.kbChunk.deleteMany({ where: { id: { in: chunkIds } } }).catch(() => undefined)
-  for (const cid of chunkIds) {
-    await db.$executeRawUnsafe(`DELETE FROM "KbChunkFts" WHERE "chunkId" = ?`, cid).catch(() => undefined)
-  }
+  await Promise.all([
+    db.kbChunk.deleteMany({ where: { id: { in: chunkIds } } }).catch(() => undefined),
+    db.$executeRawUnsafe(
+      `DELETE FROM "KbChunkFts" WHERE "chunkId" IN (?, ?, ?, ?)`,
+      ...chunkIds,
+    ).catch(() => undefined),
+  ])
   return true
 }
 
@@ -701,6 +775,7 @@ export async function updateProjectsBatch(
 
     await syncProjectToKb(id)
     if (nextStage === 'delivered' && prev.stage !== 'delivered') {
+      const { runProjectRetrospective } = await import('./retrospective')
       await runProjectRetrospective(id, 'delivered').catch(() => undefined)
     }
     updatedIds.push(id)
@@ -1242,6 +1317,7 @@ export async function resolveProjectKbContext(projectId: string) {
   const detail = await getProjectDetail(projectId)
   if (!detail) return null
 
+  const { resolveJobKbContext } = await import('@/lib/kb/job-context')
   const linkedJobs = (await Promise.all(
     detail.jobIds.slice(0, 6).map(jid => resolveJobKbContext(jid).catch(() => null)),
   )).filter((x): x is JobKbContext => x !== null)

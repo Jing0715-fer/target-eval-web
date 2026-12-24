@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, History, Sparkles } from 'lucide-react'
+import { getSubpanelCache, setSubpanelCache } from './detail-subpanel-cache'
 
 interface SimilarItem {
   id: string
@@ -27,20 +28,29 @@ export function SimilarProjectsCard({
   const [expanded, setExpanded] = useState(true)
 
   useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    fetch(`/api/projects/${encodeURIComponent(projectId)}/similar`)
+    const cacheKey = `similar:${projectId}`
+    const cached = getSubpanelCache<SimilarItem[]>(cacheKey, 90_000)
+    if (cached) {
+      setItems(cached.data)
+      setLoading(false)
+      if (cached.fresh) return
+    } else {
+      setLoading(true)
+    }
+    const ac = new AbortController()
+    fetch(`/api/projects/${encodeURIComponent(projectId)}/similar`, { signal: ac.signal })
       .then(r => r.json())
       .then(data => {
-        if (!cancelled && data?.ok && Array.isArray(data.items)) {
+        if (!ac.signal.aborted && data?.ok && Array.isArray(data.items)) {
+          setSubpanelCache(cacheKey, data.items)
           setItems(data.items)
         }
       })
       .catch(() => undefined)
       .finally(() => {
-        if (!cancelled) setLoading(false)
+        if (!ac.signal.aborted) setLoading(false)
       })
-    return () => { cancelled = true }
+    return () => ac.abort()
   }, [projectId])
 
   if (loading || items.length === 0) return null

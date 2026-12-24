@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import dynamic from 'next/dynamic'
 import {
   Activity,
   CheckCircle2,
@@ -20,9 +21,11 @@ import {
 import { cn } from '@/lib/utils'
 import type { ProjectGeniusMeta, ProjectGeniusServiceMeta } from '@/lib/projects/service'
 import { MultiServicePanel } from './multi-service-panel'
-import { GeniusReportViewer } from './genius-report-viewer'
 import { GeniusStepGantt } from './genius-step-gantt'
-import { GeniusFilePreviewModal, type PreviewFileTarget } from './genius-file-preview-modal'
+import type { PreviewFileTarget } from './genius-file-preview-modal'
+
+const GeniusReportViewer = dynamic(() => import('./genius-report-viewer').then(m => m.GeniusReportViewer), { ssr: false })
+const GeniusFilePreviewModal = dynamic(() => import('./genius-file-preview-modal').then(m => m.GeniusFilePreviewModal), { ssr: false })
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'])
 
@@ -31,6 +34,7 @@ export function GeniusLiveTab({
   geniusServiceId,
   selectedServiceCode,
   onSelectServiceCode,
+  onPreviewFile,
   onRefreshService,
   refreshingServiceId,
   onRefreshAll,
@@ -40,6 +44,7 @@ export function GeniusLiveTab({
   geniusServiceId: string | null | undefined
   selectedServiceCode: string | null
   onSelectServiceCode: (code: string | null) => void
+  onPreviewFile?: (target: PreviewFileTarget) => void
   onRefreshService?: (svc: ProjectGeniusServiceMeta) => void
   refreshingServiceId?: string | null
   onRefreshAll?: () => void
@@ -47,7 +52,11 @@ export function GeniusLiveTab({
 }) {
   const [expandedReportId, setExpandedReportId] = useState<string | null>(null)
   const [showFeeds, setShowFeeds] = useState(false)
-  const [previewFile, setPreviewFile] = useState<PreviewFileTarget | null>(null)
+  const [localPreviewFile, setLocalPreviewFile] = useState<PreviewFileTarget | null>(null)
+  const openPreview = (target: PreviewFileTarget) => {
+    if (onPreviewFile) onPreviewFile(target)
+    else setLocalPreviewFile(target)
+  }
 
   const services = geniusMeta?.services ?? []
   const visibleServices = selectedServiceCode
@@ -243,7 +252,7 @@ export function GeniusLiveTab({
                                   <button
                                     key={att.id || att.filePath}
                                     type="button"
-                                    onClick={() => setPreviewFile({
+                                    onClick={() => openPreview({
                                       fileName: att.fileName,
                                       filePath: att.filePath,
                                       fileExtension: att.fileExtension,
@@ -297,7 +306,7 @@ export function GeniusLiveTab({
                                 <button
                                   key={att.id || att.filePath}
                                   type="button"
-                                  onClick={() => setPreviewFile(att)}
+                                  onClick={() => openPreview(att)}
                                   className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-[#3b5bdb] ring-1 ring-[#3b5bdb]/20 transition hover:bg-[#eef2ff] dark:bg-white/[0.06] dark:text-[#91a7ff] dark:ring-[#5c7cfa]/25"
                                 >
                                   <Eye className="size-2.5" />
@@ -339,7 +348,7 @@ export function GeniusLiveTab({
                       <button
                         key={att.id || att.filePath}
                         type="button"
-                        onClick={() => setPreviewFile(att)}
+                        onClick={() => openPreview(att)}
                         className="inline-flex items-center gap-1 rounded-md bg-[#3b5bdb]/[0.09] px-2 py-0.5 text-[10.5px] font-medium text-[#3b5bdb] transition hover:bg-[#3b5bdb]/[0.15] dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:hover:bg-[#5c7cfa]/25"
                       >
                         <Eye className="size-3" />
@@ -477,8 +486,10 @@ export function GeniusLiveTab({
         </div>
       )}
 
-      {/* 通用文档 / 图片在线预览弹窗 */}
-      <GeniusFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
+      {/* 通用文档 / 图片在线预览弹窗（仅未由父级接管且实际打开时按需挂载） */}
+      {!onPreviewFile && localPreviewFile && (
+        <GeniusFilePreviewModal file={localPreviewFile} onClose={() => setLocalPreviewFile(null)} />
+      )}
     </div>
   )
 }

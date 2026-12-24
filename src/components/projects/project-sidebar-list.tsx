@@ -9,6 +9,7 @@ export function ProjectSidebarList({
   projects,
   selectedId,
   onSelect,
+  onPrefetch,
   batchMode = false,
   selectedIds,
   onToggleSelect,
@@ -16,6 +17,7 @@ export function ProjectSidebarList({
   projects: ProjectSummary[]
   selectedId: string | null
   onSelect: (id: string) => void
+  onPrefetch?: (id: string) => void
   batchMode?: boolean
   selectedIds?: Set<string>
   onToggleSelect?: (id: string) => void
@@ -34,6 +36,8 @@ export function ProjectSidebarList({
               key={p.id}
               type="button"
               onClick={() => (batchMode ? onToggleSelect?.(p.id) : onSelect(p.id))}
+              onMouseEnter={() => { if (!batchMode && !isActive) onPrefetch?.(p.id) }}
+              onFocus={() => { if (!batchMode && !isActive) onPrefetch?.(p.id) }}
               className={cn(
                 'relative flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-colors hover:bg-[#3b5bdb]/[0.04] dark:hover:bg-[#5c7cfa]/[0.06]',
                 isActive && 'bg-[#3b5bdb]/[0.06] dark:bg-[#5c7cfa]/[0.1]',

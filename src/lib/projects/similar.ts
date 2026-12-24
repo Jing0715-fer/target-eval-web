@@ -36,10 +36,21 @@ function extractTokens(text: string, targetIds: string[]): Set<string> {
 
 export async function findSimilarProjects(projectId: string): Promise<SimilarProjectInsight[]> {
   await ensureKbSchema()
-  const current = await db.project.findUnique({
-    where: { id: projectId },
-    include: { constructs: true, milestones: true },
-  })
+  const [current, others] = await Promise.all([
+    db.project.findUnique({
+      where: { id: projectId },
+      include: { constructs: true, milestones: true },
+    }),
+    db.project.findMany({
+      where: { id: { not: projectId } },
+      include: {
+        constructs: { orderBy: { createdAt: 'desc' }, take: 20 },
+        milestones: { orderBy: { createdAt: 'desc' }, take: 25 },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 60,
+    }),
+  ])
   if (!current) return []
 
   const curTargets = safeJson<string[]>(current.targetIdsJson, []).map(t => t.toUpperCase())
@@ -50,16 +61,6 @@ export async function findSimilarProjects(projectId: string): Promise<SimilarPro
     const p = safeJson<MilestoneParams>(m.paramsJson, {})
     if (p.host) curHosts.add(p.host.toLowerCase())
   }
-
-  const others = await db.project.findMany({
-    where: { id: { not: projectId } },
-    include: {
-      constructs: { orderBy: { createdAt: 'desc' }, take: 20 },
-      milestones: { orderBy: { createdAt: 'desc' }, take: 25 },
-    },
-    orderBy: { updatedAt: 'desc' },
-    take: 60,
-  })
 
   const scored: SimilarProjectInsight[] = []
 

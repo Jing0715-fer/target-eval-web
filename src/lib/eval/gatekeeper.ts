@@ -216,12 +216,14 @@ async function acquireParseSlot(waitLimit: number | null): Promise<() => void> {
 
 // ─── 归档标记自愈补列 ──────────────────────────────────────────────────────────
 
-let pinnedColumnsEnsured: Promise<void> | null = null
+const globalForPinned = globalThis as unknown as {
+  __pinnedColumnsEnsured?: Promise<void> | null
+}
 
 /** 自愈补列：本地 SQLite 尚未执行 db:push 时自动补齐 pinned 列，避免旧库升级报错 */
 export function ensurePinnedColumns(): Promise<void> {
-  if (!pinnedColumnsEnsured) {
-    pinnedColumnsEnsured = (async () => {
+  if (!globalForPinned.__pinnedColumnsEnsured) {
+    globalForPinned.__pinnedColumnsEnsured = (async () => {
       for (const table of ['EvaluationJob', 'BatchReport', 'HtDashboard'] as const) {
         const cols = await db.$queryRawUnsafe<Array<{ name: unknown }>>(`PRAGMA table_info("${table}")`)
         if (!cols.some(c => c.name === 'pinned')) {
@@ -229,9 +231,9 @@ export function ensurePinnedColumns(): Promise<void> {
         }
       }
     })().catch((err: unknown) => {
-      pinnedColumnsEnsured = null
+      globalForPinned.__pinnedColumnsEnsured = null
       throw err
     })
   }
-  return pinnedColumnsEnsured
+  return globalForPinned.__pinnedColumnsEnsured
 }
