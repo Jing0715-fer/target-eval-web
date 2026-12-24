@@ -1,11 +1,12 @@
 'use client'
 
+import { memo } from 'react'
 import { STAGE_MAP, computeDueAlert } from '@/lib/projects/constants'
 import { formatProjectDisplayMeta } from '@/lib/projects/display'
 import { cn } from '@/lib/utils'
 import { STAGE_BADGE, isProjectAllDelivered, type ProjectSummary } from './types'
 
-export function ProjectSidebarList({
+export const ProjectSidebarList = memo(function ProjectSidebarList({
   projects,
   selectedId,
   onSelect,
@@ -139,4 +140,4 @@ export function ProjectSidebarList({
       </div>
     </div>
   )
-}
+})

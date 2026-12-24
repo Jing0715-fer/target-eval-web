@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -19,22 +20,27 @@ import { StudioShell } from '@/components/layout/studio-shell'
 import { AppFooter } from '@/components/eval/app-footer'
 import { Stepper } from '@/components/eval/stepper'
 import { InputPanel } from '@/components/eval/input-panel'
-import { ProgressPanel } from '@/components/eval/progress-panel'
-import { ErrorPanel } from '@/components/eval/error-panel'
-import { ResultView } from '@/components/eval/result-view'
-import { MergedReportView } from '@/components/eval/merged-report-view'
-import { BatchBar } from '@/components/eval/batch-bar'
-import { HistoryDialog, RecentEvaluations } from '@/components/eval/history'
-import { LlmConfigPanel } from '@/components/eval/llm-config-panel'
-import { KbChatDrawer, type KbActiveJobScope } from '@/components/eval/kb-chat-drawer'
-import { EvalToProjectModal, type EvalToProjectTarget } from '@/components/eval/eval-to-project-modal'
+import { RecentEvaluations } from '@/components/eval/history'
+import type { KbActiveJobScope } from '@/components/eval/kb-chat-drawer'
+import type { EvalToProjectTarget } from '@/components/eval/eval-to-project-modal'
 import type { BatchReportListItem, JobListItem } from '@/components/eval/types'
 import { useEvaluationFlow } from '@/components/eval/use-evaluation-flow'
 import { useHighThroughputFlow } from '@/components/eval/use-high-throughput-flow'
-import { HighThroughputView } from '@/components/eval/high-throughput-progress'
 import { fetchLlmConfig, getLlmEngineOverride } from '@/components/eval/api'
 import { toast } from '@/hooks/use-toast'
 import { cn } from '@/lib/utils'
+
+// 按需代码分割：将结果报告（118KB）、高通量进度（75KB）、合并报告（64KB）、知识库问答抽屉（95KB）及弹窗延迟至实际需要时加载
+const ProgressPanel = dynamic(() => import('@/components/eval/progress-panel').then(m => m.ProgressPanel), { ssr: false })
+const ErrorPanel = dynamic(() => import('@/components/eval/error-panel').then(m => m.ErrorPanel), { ssr: false })
+const ResultView = dynamic(() => import('@/components/eval/result-view').then(m => m.ResultView), { ssr: false })
+const MergedReportView = dynamic(() => import('@/components/eval/merged-report-view').then(m => m.MergedReportView), { ssr: false })
+const BatchBar = dynamic(() => import('@/components/eval/batch-bar').then(m => m.BatchBar), { ssr: false })
+const HistoryDialog = dynamic(() => import('@/components/eval/history').then(m => m.HistoryDialog), { ssr: false })
+const LlmConfigPanel = dynamic(() => import('@/components/eval/llm-config-panel').then(m => m.LlmConfigPanel), { ssr: false })
+const KbChatDrawer = dynamic(() => import('@/components/eval/kb-chat-drawer').then(m => m.KbChatDrawer), { ssr: false })
+const EvalToProjectModal = dynamic(() => import('@/components/eval/eval-to-project-modal').then(m => m.EvalToProjectModal), { ssr: false })
+const HighThroughputView = dynamic(() => import('@/components/eval/high-throughput-progress').then(m => m.HighThroughputView), { ssr: false })
 
 const viewMotion = {
   initial: { opacity: 0, y: 12 },
@@ -598,79 +604,87 @@ export default function EvalStudioPage() {
           </div>
         </div>
 
-        <KbChatDrawer
-          open={kbOpen}
-          onOpenChange={setKbOpen}
-          layout="docked"
-          activeTargetId={activeTargetId}
-          activeJob={kbJobScope}
-          onClearActiveJob={() => {
-            setKbManualGlobal(true)
-            setKbJobScope(null)
-          }}
-        />
+        {kbOpen && (
+          <KbChatDrawer
+            open
+            onOpenChange={setKbOpen}
+            layout="docked"
+            activeTargetId={activeTargetId}
+            activeJob={kbJobScope}
+            onClearActiveJob={() => {
+              setKbManualGlobal(true)
+              setKbJobScope(null)
+            }}
+          />
+        )}
       </div>
 
-      <HistoryDialog
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        refreshKey={historyKey}
-        onOpenJob={(id) => {
-          setHistoryOpen(false)
-          openHistoryJob(id)
-        }}
-        onOpenBatchReport={(id) => {
-          setHistoryOpen(false)
-          openBatchReport(id)
-        }}
-        onAskKbJob={openKbForJobItem}
-        onAskKbBatch={openKbForBatchItem}
-        onCreateProjectFromJob={(job) => openProjectTransferModal({ fromJobId: job.id, sourceLabel: job.title || job.uniprotId || undefined })}
-        onCreateProjectFromBatch={(report) => openProjectTransferModal({ fromBatchReportId: report.id, sourceLabel: report.title })}
-        onLinkJobsToProject={(pickedJobs) =>
-          openProjectTransferModal({
-            fromJobIds: pickedJobs.map(j => j.id),
-            sourceLabel:
-              pickedJobs.length === 1
-                ? (pickedJobs[0].proteinName || pickedJobs[0].title || pickedJobs[0].uniprotId || undefined)
-                : `${pickedJobs.length} 个评估任务`,
-          })
-        }
-      />
+      {historyOpen && (
+        <HistoryDialog
+          open
+          onOpenChange={setHistoryOpen}
+          refreshKey={historyKey}
+          onOpenJob={(id) => {
+            setHistoryOpen(false)
+            openHistoryJob(id)
+          }}
+          onOpenBatchReport={(id) => {
+            setHistoryOpen(false)
+            openBatchReport(id)
+          }}
+          onAskKbJob={openKbForJobItem}
+          onAskKbBatch={openKbForBatchItem}
+          onCreateProjectFromJob={(job) => openProjectTransferModal({ fromJobId: job.id, sourceLabel: job.title || job.uniprotId || undefined })}
+          onCreateProjectFromBatch={(report) => openProjectTransferModal({ fromBatchReportId: report.id, sourceLabel: report.title })}
+          onLinkJobsToProject={(pickedJobs) =>
+            openProjectTransferModal({
+              fromJobIds: pickedJobs.map(j => j.id),
+              sourceLabel:
+                pickedJobs.length === 1
+                  ? (pickedJobs[0].proteinName || pickedJobs[0].title || pickedJobs[0].uniprotId || undefined)
+                  : `${pickedJobs.length} 个评估任务`,
+            })
+          }
+        />
+      )}
 
-      <EvalToProjectModal
-        target={projectTransferTarget}
-        defaultLinkedProjectId={linkedProjectInfo?.id ?? null}
-        onClose={() => setProjectTransferTarget(null)}
-        onSuccess={({ mode, project, count, skippedCount }) => {
-          setProjectTransferTarget(null)
-          setHistoryKey(k => k + 1)
-          const batchSummary =
-            typeof count === 'number'
-              ? `本次新关联 ${count} 个任务${skippedCount ? `（跳过已关联 ${skippedCount} 个）` : ''}`
-              : null
-          toast({
-            title: mode === 'link' ? `已关联至 ${project.code}` : `已转立项 ${project.code}`,
-            description: mode === 'link'
-              ? `${batchSummary ? `${batchSummary}，` : ''}评估报告已挂载到项目「${project.name}」，可点击列表中的项目徽标直接跳转。`
-              : `项目「${project.name}」已创建并同步知识库，可点击列表中的项目徽标直接跳转。`,
-            action: (
-              <a
-                href={`/?projectId=${encodeURIComponent(project.id)}`}
-                className="inline-flex h-7 shrink-0 items-center rounded-md bg-[#18181b] px-2.5 text-[11px] font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa]"
-              >
-                打开项目
-              </a>
-            ),
-          })
-        }}
-      />
+      {projectTransferTarget && (
+        <EvalToProjectModal
+          target={projectTransferTarget}
+          defaultLinkedProjectId={linkedProjectInfo?.id ?? null}
+          onClose={() => setProjectTransferTarget(null)}
+          onSuccess={({ mode, project, count, skippedCount }) => {
+            setProjectTransferTarget(null)
+            setHistoryKey(k => k + 1)
+            const batchSummary =
+              typeof count === 'number'
+                ? `本次新关联 ${count} 个任务${skippedCount ? `（跳过已关联 ${skippedCount} 个）` : ''}`
+                : null
+            toast({
+              title: mode === 'link' ? `已关联至 ${project.code}` : `已转立项 ${project.code}`,
+              description: mode === 'link'
+                ? `${batchSummary ? `${batchSummary}，` : ''}评估报告已挂载到项目「${project.name}」，可点击列表中的项目徽标直接跳转。`
+                : `项目「${project.name}」已创建并同步知识库，可点击列表中的项目徽标直接跳转。`,
+              action: (
+                <a
+                  href={`/?projectId=${encodeURIComponent(project.id)}`}
+                  className="inline-flex h-7 shrink-0 items-center rounded-md bg-[#18181b] px-2.5 text-[11px] font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:hover:bg-[#5c7cfa]"
+                >
+                  打开项目
+                </a>
+              ),
+            })
+          }}
+        />
+      )}
 
-      <LlmConfigPanel
-        open={llmConfigOpen}
-        onOpenChange={setLlmConfigOpen}
-        onEngineChange={handleEngineChange}
-      />
+      {llmConfigOpen && (
+        <LlmConfigPanel
+          open
+          onOpenChange={setLlmConfigOpen}
+          onEngineChange={handleEngineChange}
+        />
+      )}
     </StudioShell>
   )
 }

@@ -88,6 +88,11 @@ export function ProjectHubWorkspace() {
   const [chatScope, setChatScope] = useState<KbActiveJobScope | null>(null)
 
   const openCreateLead = useCallback(() => setFormModalMode('create_lead'), [])
+  const openCreateProject = useCallback(() => setFormModalMode('create'), [])
+  const handleQuickEval = useCallback(
+    (p: { id: string }) => router.push(`/eval?projectId=${encodeURIComponent(p.id)}`),
+    [router],
+  )
 
   const {
     projects,
@@ -436,8 +441,8 @@ export function ProjectHubWorkspace() {
                   projects={filteredProjects}
                   onSelect={handleSelectProject}
                   onPrefetch={prefetchProject}
-                  onQuickEval={p => router.push(`/eval?projectId=${encodeURIComponent(p.id)}`)}
-                  onQuickCreate={() => setFormModalMode('create')}
+                  onQuickEval={handleQuickEval}
+                  onQuickCreate={openCreateProject}
                   swimlaneMode={kanbanSwimlaneMode}
                   onSwimlaneModeChange={setKanbanSwimlaneMode}
                   showEmptyColumns={kanbanShowEmpty}

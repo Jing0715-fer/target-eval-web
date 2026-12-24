@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import {
   ArrowLeft,
@@ -25,11 +26,12 @@ import {
   Wrench,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { KbChatDrawer } from '@/components/eval/kb-chat-drawer'
 import { StudioShell } from '@/components/layout/studio-shell'
 import { AppFooter } from '@/components/eval/app-footer'
-import { GeniusCompareTab } from '@/components/kb/genius-compare-tab'
 import { useBgSync } from '@/components/providers/bg-sync-provider'
+
+const KbChatDrawer = dynamic(() => import('@/components/eval/kb-chat-drawer').then(m => m.KbChatDrawer), { ssr: false })
+const GeniusCompareTab = dynamic(() => import('@/components/kb/genius-compare-tab').then(m => m.GeniusCompareTab), { ssr: false })
 
 interface KbStatsResp {
   ok: boolean
@@ -260,7 +262,12 @@ export default function KnowledgeBasePage() {
     void loadCompleteness()
   }, [debouncedQuery, loadTargets, loadStats, loadCompleteness])
 
-  const loadStructures = useCallback(async () => {
+  const loadAggregate = useCallback(async (signal?: AbortSignal) => {
+    const aRes = await fetch('/api/kb/aggregate', { signal }).then(r => r.json()).catch(() => null)
+    if (!signal?.aborted && aRes?.ok) setAgg(aRes)
+  }, [])
+
+  const loadStructures = useCallback(async (signal?: AbortSignal) => {
     setStructuresLoading(true)
     try {
       const params = new URLSearchParams({ limit: '60' })
@@ -268,14 +275,12 @@ export default function KnowledgeBasePage() {
       if (structHost) params.set('host', structHost)
       if (structMaxRes) params.set('maxResolution', structMaxRes)
       if (structLigand) params.set('ligand', structLigand)
-      const [aRes, stRes] = await Promise.all([
-        fetch('/api/kb/aggregate').then(r => r.json()).catch(() => null),
-        fetch(`/api/kb/structures?${params.toString()}`).then(r => r.json()).catch(() => null),
-      ])
-      if (aRes?.ok) setAgg(aRes)
-      if (stRes?.ok) setStructures(stRes.items ?? [])
+      const stRes = await fetch(`/api/kb/structures?${params.toString()}`, { signal })
+        .then(r => r.json())
+        .catch(() => null)
+      if (!signal?.aborted && stRes?.ok) setStructures(stRes.items ?? [])
     } finally {
-      setStructuresLoading(false)
+      if (!signal?.aborted) setStructuresLoading(false)
     }
   }, [structMethod, structHost, structMaxRes, structLigand])
 
@@ -298,15 +303,35 @@ export default function KnowledgeBasePage() {
     void loadTargets(debouncedQuery, ac.signal)
     return () => ac.abort()
   }, [debouncedQuery, loadTargets])
-  useEffect(() => { if (tab === 'structures') void loadStructures() }, [tab, loadStructures])
+  useEffect(() => {
+    if (tab !== 'structures') return
+    if (agg) return
+    const ac = new AbortController()
+    void loadAggregate(ac.signal)
+    return () => ac.abort()
+  }, [tab, agg, loadAggregate])
+  useEffect(() => {
+    if (tab !== 'structures') return
+    const ac = new AbortController()
+    const timer = setTimeout(() => {
+      void loadStructures(ac.signal)
+    }, 180)
+    return () => {
+      clearTimeout(timer)
+      ac.abort()
+    }
+  }, [tab, loadStructures])
   useEffect(() => { if (tab === 'notes') void loadNotes() }, [tab, loadNotes])
   useEffect(() => { if (tab === 'backups') void loadBackups() }, [tab, loadBackups])
   useEffect(() => {
     if (kbRevision === 0) return
     void loadCore()
     if (tab === 'backups') void loadBackups()
-    if (tab === 'structures') void loadStructures()
-  }, [kbRevision, tab, loadCore, loadBackups, loadStructures])
+    if (tab === 'structures') {
+      void loadAggregate()
+      void loadStructures()
+    }
+  }, [kbRevision, tab, loadCore, loadBackups, loadAggregate, loadStructures])
 
   function runOp(
     key: string,
@@ -1156,12 +1181,14 @@ export default function KnowledgeBasePage() {
           </div>
         </div>
 
-        <KbChatDrawer
-          open={chatOpen}
-          onOpenChange={setChatOpen}
-          layout="docked"
-          activeTargetId={chatTarget}
-        />
+        {chatOpen && (
+          <KbChatDrawer
+            open
+            onOpenChange={setChatOpen}
+            layout="docked"
+            activeTargetId={chatTarget}
+          />
+        )}
       </div>
     </StudioShell>
   )

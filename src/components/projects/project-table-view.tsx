@@ -1,5 +1,6 @@
 'use client'
 
+import { memo } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { STAGE_MAP } from '@/lib/projects/constants'
@@ -23,7 +24,7 @@ export interface TableProjectItem extends RiskInputProject {
   updatedAt: string
 }
 
-export function ProjectTableView({
+export const ProjectTableView = memo(function ProjectTableView({
   projects,
   staleDaysThreshold = 7,
   onSelect,
@@ -231,4 +232,4 @@ export function ProjectTableView({
       </div>
     </div>
   )
-}
+})

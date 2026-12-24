@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Bell, Building2, CalendarClock, Clock, Microscope, Plus, UserRound } from 'lucide-react'
 import { STAGE_MAP, computeDueAlert } from '@/lib/projects/constants'
 import { formatProjectDisplayMeta } from '@/lib/projects/display'
@@ -100,7 +100,7 @@ function getMethodDotColor(methodGoal?: string | null): string {
   return 'bg-indigo-500 dark:bg-indigo-400'
 }
 
-function ProjectKanbanCard({
+const ProjectKanbanCard = memo(function ProjectKanbanCard({
   p,
   onSelect,
   onPrefetch,
@@ -337,9 +337,9 @@ function ProjectKanbanCard({
       </div>
     </button>
   )
-}
+})
 
-export function ProjectKanbanView({
+export const ProjectKanbanView = memo(function ProjectKanbanView({
   projects,
   onSelect,
   onPrefetch,
@@ -363,34 +363,39 @@ export function ProjectKanbanView({
   const showEmptyColumns = controlledShowEmpty ?? true
   const setSwimlaneMode = onSwimlaneModeChange ?? setInternalMode
 
-  const hasNonExecutionProjects = projects.some(p => !EXECUTION_STAGE_SET.has(p.stage))
+  const { visibleGroups, ungroupedInExecution } = useMemo(() => {
+    const hasNonExecutionProjects = projects.some(p => !EXECUTION_STAGE_SET.has(p.stage))
 
-  // 若筛选结果全部为非执行阶段（如点击了「意向线索」或「已交付」），自动切换全周期泳道
-  const effectiveMode: KanbanSwimlaneMode =
-    hasNonExecutionProjects && swimlaneMode === 'execution' && projects.every(p => !EXECUTION_STAGE_SET.has(p.stage))
-      ? 'lifecycle'
-      : swimlaneMode
+    // 若筛选结果全部为非执行阶段（如点击了「意向线索」或「已交付」），自动切换全周期泳道
+    const effectiveMode: KanbanSwimlaneMode =
+      hasNonExecutionProjects && swimlaneMode === 'execution' && projects.every(p => !EXECUTION_STAGE_SET.has(p.stage))
+        ? 'lifecycle'
+        : swimlaneMode
 
-  const rawGroups = effectiveMode === 'execution'
-    ? EXECUTION_KANBAN_GROUPS.map(grp => ({
-        key: grp.key,
-        label: grp.label,
-        dot: grp.dot,
-        items: projects.filter(p => (grp.stages as readonly string[]).includes(p.stage)),
-      }))
-    : KANBAN_GROUPS.map(grp => ({
-        key: grp.key,
-        label: grp.label,
-        dot: LIFECYCLE_DOT_COLOR[grp.key] ?? 'bg-slate-400',
-        items: projects.filter(p => (grp.stages as readonly string[]).includes(p.stage)),
-      }))
+    const rawGroups = effectiveMode === 'execution'
+      ? EXECUTION_KANBAN_GROUPS.map(grp => ({
+          key: grp.key,
+          label: grp.label,
+          dot: grp.dot,
+          items: projects.filter(p => (grp.stages as readonly string[]).includes(p.stage)),
+        }))
+      : KANBAN_GROUPS.map(grp => ({
+          key: grp.key,
+          label: grp.label,
+          dot: LIFECYCLE_DOT_COLOR[grp.key] ?? 'bg-slate-400',
+          items: projects.filter(p => (grp.stages as readonly string[]).includes(p.stage)),
+        }))
 
-  const ungroupedInExecution = effectiveMode === 'execution'
-    ? projects.filter(p => !EXECUTION_STAGE_SET.has(p.stage))
-    : []
+    const ungrouped = effectiveMode === 'execution'
+      ? projects.filter(p => !EXECUTION_STAGE_SET.has(p.stage))
+      : []
 
-  const activeGroups = rawGroups.filter(g => g.items.length > 0)
-  const visibleGroups = showEmptyColumns || activeGroups.length === 0 ? rawGroups : activeGroups
+    const activeGroups = rawGroups.filter(g => g.items.length > 0)
+    return {
+      visibleGroups: showEmptyColumns || activeGroups.length === 0 ? rawGroups : activeGroups,
+      ungroupedInExecution: ungrouped,
+    }
+  }, [projects, swimlaneMode, showEmptyColumns])
 
   const outerGridClass =
     visibleGroups.length === 1
@@ -478,4 +483,4 @@ export function ProjectKanbanView({
       </div>
     </div>
   )
-}
+})
