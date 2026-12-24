@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CloudDownload,
   Download,
+  FileText,
   FlaskConical,
   Layers,
   ShieldAlert,
@@ -19,6 +20,9 @@ import {
   type ProjectRiskKind,
   type RiskInputProject,
 } from '@/lib/projects/risk'
+import { CapacityGanttPanel } from './capacity-gantt-panel'
+import { CenterReportModal } from './center-report-modal'
+import { LimsRiskAlertBar } from './lims-risk-alert-bar'
 import { cn } from '@/lib/utils'
 
 export interface AnalyticsProjectItem extends RiskInputProject {
@@ -69,6 +73,7 @@ export function AnalyticsView({
   onFilterStage?: (stage: string) => void
 }) {
   const [riskFilter, setRiskFilter] = useState<'all' | ProjectRiskKind>('all')
+  const [centerReportOpen, setCenterReportOpen] = useState(false)
 
   const stats = useMemo(() => {
     const now = Date.now()
@@ -196,15 +201,32 @@ export function AnalyticsView({
             </p>
           </div>
         </div>
-        <a
-          href="/api/projects/export"
-          download
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#18181b] px-3 text-[12px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_3px_rgba(0,0,0,0.5)] dark:hover:bg-[#3b5bdb]"
-        >
-          <Download className="size-3.5" />
-          导出 Excel 台账 (.xlsx)
-        </a>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCenterReportOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3b5bdb]/30 bg-[#3b5bdb]/[0.07] px-3 text-[12px] font-medium text-[#3b5bdb] transition hover:bg-[#3b5bdb]/[0.13] dark:border-[#5c7cfa]/35 dark:bg-[#5c7cfa]/15 dark:text-[#91a7ff] dark:hover:bg-[#5c7cfa]/25"
+          >
+            <FileText className="size-3.5" />
+            季度 / 年度交付统计
+          </button>
+          <a
+            href="/api/projects/export"
+            download
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#18181b] px-3 text-[12px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#27272a] dark:bg-[#4c6ef5] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_3px_rgba(0,0,0,0.5)] dark:hover:bg-[#3b5bdb]"
+          >
+            <Download className="size-3.5" />
+            导出 Excel 台账 (.xlsx)
+          </a>
+        </div>
       </div>
+
+      {/* Phase 9C：Genius LIMS 巡检状态条与未读增量风险横幅 */}
+      <LimsRiskAlertBar
+        projects={projects}
+        staleDaysThreshold={staleDaysThreshold}
+        onSelectProject={onSelectProject}
+      />
 
       {/* KPI 4格精密分段摘要条（Linear × Benchling） */}
       <div className="te-card grid grid-cols-2 divide-y divide-black/[0.055] overflow-hidden sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:divide-white/[0.06]">
@@ -272,6 +294,13 @@ export function AnalyticsView({
           </div>
         </div>
       </div>
+
+      {/* Phase 9A：产能排期甘特图 & 周度资源负荷热力带 */}
+      <CapacityGanttPanel
+        projects={projects}
+        staleDaysThreshold={staleDaysThreshold}
+        onSelectProject={onSelectProject}
+      />
 
       {/* 风险拆解 & 技术路线分析 */}
       <div className="grid gap-3.5 lg:grid-cols-2">
@@ -552,6 +581,11 @@ export function AnalyticsView({
           </div>
         </div>
       </div>
+
+      <CenterReportModal
+        open={centerReportOpen}
+        onClose={() => setCenterReportOpen(false)}
+      />
     </div>
   )
 }
