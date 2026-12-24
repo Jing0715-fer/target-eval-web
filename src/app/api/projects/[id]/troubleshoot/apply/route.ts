@@ -26,6 +26,7 @@ import {
   mergeGeniusRiskAlerts,
 } from '@/lib/genius/risk-alerts'
 import { buildRescueMilestonePayload } from '@/lib/projects/rescue-playbook'
+import { recordAuditEvent } from '@/lib/projects/audit-log'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -173,6 +174,21 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
           actor: detail.owner || '救场诊断闭环',
         },
       }).catch(() => undefined)
+      await recordAuditEvent({
+        action: 'rescue_playbook.apply',
+        resourceType: 'project',
+        resourceId: id,
+        actor: detail.owner || '救场诊断闭环',
+        actorType: 'ui',
+        summary: `项目 ${detail.geniusCode || detail.code} 一键落地救场方案：${summaryParts.join('、')}`,
+        diff: {
+          projectCode: detail.geniusCode || detail.code,
+          symptom,
+          milestoneCreated,
+          constructsAdded,
+          alertsAcknowledged,
+        },
+      })
     }
 
     const updatedProject = await getProjectDetail(id)

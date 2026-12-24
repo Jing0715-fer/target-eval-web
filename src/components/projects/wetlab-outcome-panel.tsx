@@ -74,6 +74,8 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
   const [outcomes, setOutcomes] = useState<OutcomeListItem[]>([])
   const [historyOpen, setHistoryOpen] = useState(false)
   const [expandedChunkId, setExpandedChunkId] = useState<string | null>(null)
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null)
+  const [revokingId, setRevokingId] = useState<string | null>(null)
   const [loadingPriors, setLoadingPriors] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -115,6 +117,32 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
       setLoadingPriors(false)
     }
   }, [detail.id])
+
+  async function handleRevokeOutcome(kbChunkId: string) {
+    setRevokingId(kbChunkId)
+    setError(null)
+    setSuccessMsg(null)
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(detail.id)}/outcomes/revoke`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kbChunkId }),
+      })
+      const json = (await res.json()) as { ok?: boolean; error?: string; priors?: Record<string, TargetPriorSummary> }
+      if (!res.ok || !json.ok) {
+        setError(json.error || '撤销并重算权重失败')
+        return
+      }
+      if (json.priors) setPriors(json.priors)
+      setConfirmRevokeId(null)
+      setSuccessMsg('已撤销该条实测回流并从零态重算靶点经验权重')
+      await loadPriors()
+    } catch {
+      setError('网络异常，撤销实测回流失败')
+    } finally {
+      setRevokingId(null)
+    }
+  }
 
   useEffect(() => {
     setTargetId(detail.targetIds[0] ?? '')
@@ -676,11 +704,14 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
                         ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
                         : 'bg-[#f2f3f6] text-muted-foreground dark:bg-[#0d0f15]'
                 const shortDate = item.updatedAt ? item.updatedAt.slice(0, 10) : ''
+                const isRevoked = item.meta?.revoked === true
+                const isConfirming = confirmRevokeId === item.kbChunkId
+                const isRevoking = revokingId === item.kbChunkId
 
                 return (
                   <div
                     key={item.kbChunkId}
-                    className="rounded-lg border border-border/65 bg-[#fafafb] dark:bg-[#0d0f15]"
+                    className={`rounded-lg border border-border/65 bg-[#fafafb] dark:bg-[#0d0f15] ${isRevoked ? 'opacity-60' : ''}`}
                   >
                     <button
                       type="button"
@@ -698,7 +729,12 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
                             {sourceSystem}
                           </span>
                         )}
-                        <span className="truncate text-[11.5px] font-medium text-foreground">
+                        {isRevoked && (
+                          <span className="rounded bg-slate-500/15 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300">
+                            已撤销
+                          </span>
+                        )}
+                        <span className={`truncate text-[11.5px] font-medium text-foreground ${isRevoked ? 'line-through' : ''}`}>
                           {item.title}
                         </span>
                       </div>
@@ -728,6 +764,41 @@ export function WetlabOutcomePanel({ detail, onDetailUpdated }: WetlabOutcomePan
                         <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-foreground/85">
                           {item.markdown}
                         </pre>
+                        {!isRevoked && (
+                          <div className="mt-2.5 flex items-center justify-end gap-2 border-t border-border/50 pt-2">
+                            {isConfirming ? (
+                              <>
+                                <span className="text-[10.5px] text-rose-600 dark:text-rose-400">
+                                  撤销后将从零态重算靶点经验权重，确认？
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isRevoking}
+                                  onClick={() => setConfirmRevokeId(null)}
+                                  className="rounded px-2 py-0.5 text-[10.5px] text-muted-foreground hover:bg-muted/60"
+                                >
+                                  取消
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isRevoking}
+                                  onClick={() => void handleRevokeOutcome(item.kbChunkId)}
+                                  className="rounded bg-rose-600 px-2.5 py-0.5 text-[10.5px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                                >
+                                  {isRevoking ? '重算中...' : '确认撤销并重算'}
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRevokeId(item.kbChunkId)}
+                                className="rounded border border-rose-500/25 px-2 py-0.5 text-[10.5px] font-medium text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-400"
+                              >
+                                撤销并重算权重
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

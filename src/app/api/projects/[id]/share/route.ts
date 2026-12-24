@@ -7,6 +7,7 @@ import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { ensureKbSchema } from '@/lib/kb/schema-init'
 import { canManageShareLinks, parseActorHeader, parseRoleHeader } from '@/lib/projects/role'
+import { recordAuditEvent } from '@/lib/projects/audit-log'
 
 export const dynamic = 'force-dynamic'
 
@@ -66,6 +67,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       },
     })
 
+    await recordAuditEvent({
+      action: 'project.share_update',
+      resourceType: 'project',
+      resourceId: id,
+      actor,
+      actorType: 'ui',
+      summary: `配置客户只读分享链接（${passcode ? '含访问码' : '无访问码'}${expiresAt ? `，有效期至 ${expiresAt.toISOString().slice(0, 10)}` : ''}）`,
+      diff: {
+        hasPasscode: Boolean(passcode),
+        regenerated: Boolean(body.regenerate || !existing.shareToken),
+        shareExpiresAt: expiresAt ? expiresAt.toISOString() : null,
+      },
+    })
+
     return NextResponse.json({
       ok: true,
       shareToken: token,
@@ -105,6 +120,15 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
         detail: '已撤销客户只读分享链接',
         actor,
       },
+    })
+    await recordAuditEvent({
+      action: 'project.share_revoke',
+      resourceType: 'project',
+      resourceId: id,
+      actor,
+      actorType: 'ui',
+      summary: '撤销客户只读分享链接',
+      diff: { revoked: true },
     })
     return NextResponse.json({ ok: true })
   } catch (e) {

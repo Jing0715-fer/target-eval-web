@@ -18,6 +18,7 @@ import {
   parseTargetOutcome,
   type TargetPriorSummary,
 } from '@/lib/projects/target-outcome-contract'
+import { recordAuditEvent } from '@/lib/projects/audit-log'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -165,6 +166,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         verdict: outcome.verdict,
         finalResolutionA: outcome.finalResolutionA ?? null,
         gridScreeningVerdict: outcome.gridScreeningVerdict ?? null,
+        revoked: false,
+        outcomeSnapshot: outcome,
       },
     })
 
@@ -180,6 +183,24 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       })
       updatedTargets.push(t.id)
     }
+
+    await recordAuditEvent({
+      action: 'outcome.ingest',
+      resourceType: 'project',
+      resourceId: detail.id,
+      actor: outcome.operator || detail.owner || '工作台用户',
+      actorType: 'ui',
+      summary: `项目 ${detail.geniusCode || detail.code} 录入实测回流（${outcome.stage} · ${outcome.verdict}）`,
+      diff: {
+        projectCode: detail.geniusCode || detail.code,
+        kbChunkId,
+        stage: outcome.stage,
+        verdict: outcome.verdict,
+        finalResolutionA: outcome.finalResolutionA ?? null,
+        updatedTargets,
+        idempotentUpdate: Boolean(existingChunk),
+      },
+    })
 
     const [priors, updatedProject] = await Promise.all([
       loadTargetPriors(targetPool),

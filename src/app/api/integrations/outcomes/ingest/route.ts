@@ -25,6 +25,7 @@ import {
   parseIngestOutcomeRequest,
   verifyIntegrationBearerToken,
 } from '@/lib/projects/outcome-integration'
+import { recordAuditEvent } from '@/lib/projects/audit-log'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -150,6 +151,8 @@ export async function POST(req: Request) {
         verdict: outcome.verdict,
         finalResolutionA: outcome.finalResolutionA ?? null,
         gridScreeningVerdict: outcome.gridScreeningVerdict ?? null,
+        revoked: false,
+        outcomeSnapshot: outcome,
       },
     })
 
@@ -165,6 +168,26 @@ export async function POST(req: Request) {
       })
       updatedTargets.push(t.id)
     }
+
+    await recordAuditEvent({
+      action: 'outcome.ingest',
+      resourceType: 'project',
+      resourceId: detail.id,
+      actor: `集成:${ingestReq.sourceSystem}`,
+      actorType: 'integration',
+      summary: `外部工具链 ${ingestReq.sourceSystem} 回推项目 ${detail.geniusCode || detail.code} 实测结果（run=${ingestReq.externalRunId}）`,
+      diff: {
+        sourceSystem: ingestReq.sourceSystem,
+        projectCode: detail.geniusCode || detail.code,
+        externalRunId: ingestReq.externalRunId,
+        kbChunkId,
+        stage: outcome.stage,
+        verdict: outcome.verdict,
+        finalResolutionA: outcome.finalResolutionA ?? null,
+        updatedTargets,
+        idempotentUpdate: Boolean(existingChunk),
+      },
+    })
 
     const priors = await loadTargetPriors(targetPool)
     return NextResponse.json({
