@@ -42,6 +42,7 @@ import {
 import { fetchDocxInsights, isStatelessEnv, uploadEvaluateDocx, type UploadProgress } from './api'
 import { DocxUploadPanel, validateDocxFile } from './docx-upload-panel'
 import { HighThroughputPanel } from './high-throughput-panel'
+import { PreEvalSimilarityGate } from './pre-eval-similarity-gate'
 import type { EvaluateOptions, EvaluateRequest, FormInsights, HTRunState, HtImportedKeyEntry, HtSeqTarget, HTStartPayload, InputMode, UploadResponse } from './types'
 import { MAX_PDB_UNLIMITED } from './types'
 import type { StartResult } from './use-evaluation-flow'
@@ -1007,6 +1008,25 @@ export function InputPanel({ submitting, submitError, onStart, onClearSubmitErro
                 )}
               </TabsContent>
             </StepSection>
+
+            {/* Phase 16：评估前相似靶点踩坑拦截条（命中本中心实测先验/踩坑记录时自动呈现） */}
+            <PreEvalSimilarityGate
+              targetIds={mode === 'uniprot' ? uniprotParsed.valid : []}
+              queryText={
+                mode === 'sequence'
+                  ? (sequenceText.split('\n').find(l => l.trim().startsWith('>'))?.replace(/^>+/, '').trim() ?? '')
+                  : ''
+              }
+              onApplyConstraint={(text) => {
+                setGoal(prev => {
+                  const trimmed = prev.trim()
+                  if (!trimmed) return text
+                  if (trimmed.includes(text)) return trimmed
+                  return `${trimmed}\n${text}`
+                })
+                setGoalAutoFilled(false)
+              }}
+            />
 
             {/* ── 02 配体输入（v2.0）─────────────────────────────────── */}
             <StepSection

@@ -24,7 +24,7 @@ import {
   OUTCOME_VERDICTS,
   TARGET_OUTCOME_SCHEMA_VERSION,
   type TargetPriorSummary,
-} from '@/lib/projects/target-outcome-contract'
+} from '@/lib/projects/target-outcome-schema'
 
 const STAGE_LABELS: Record<(typeof OUTCOME_STAGES)[number], string> = {
   expression: '表达测试',
