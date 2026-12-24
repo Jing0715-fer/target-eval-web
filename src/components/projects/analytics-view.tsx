@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BarChart3,
+  Calculator,
   CheckCircle2,
   CloudDownload,
   Download,
@@ -37,6 +38,7 @@ import { CenterReportModal } from './center-report-modal'
 import { GovernanceCenterDrawer } from './governance-center-drawer'
 import { LimsRiskAlertBar } from './lims-risk-alert-bar'
 import { MicroscopeRoiPanel } from './microscope-roi-panel'
+import { ProposalBudgetDrawer } from './proposal-budget-drawer'
 import { cn } from '@/lib/utils'
 
 export interface AnalyticsProjectItem extends RiskInputProject {
@@ -92,6 +94,7 @@ export function AnalyticsView({
   const [centerReportOpen, setCenterReportOpen] = useState(false)
   const [auditOpen, setAuditOpen] = useState(false)
   const [governanceOpen, setGovernanceOpen] = useState(false)
+  const [budgetOpen, setBudgetOpen] = useState(false)
 
   const scopeCounts = useMemo(() => {
     let commercial = 0
@@ -240,6 +243,14 @@ export function AnalyticsView({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBudgetOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.09] bg-white px-2.5 text-[12px] font-medium text-[#374151] transition hover:bg-[#f4f5f8] dark:border-white/[0.1] dark:bg-white/[0.04] dark:text-[#d1d5db] dark:hover:bg-white/[0.08]"
+          >
+            <Calculator className="size-3.5" />
+            报价测算
+          </button>
           <button
             type="button"
             onClick={() => setGovernanceOpen(true)}
@@ -726,6 +737,10 @@ export function AnalyticsView({
         open={governanceOpen}
         onClose={() => setGovernanceOpen(false)}
         onSelectProject={onSelectProject}
+      />
+      <ProposalBudgetDrawer
+        open={budgetOpen}
+        onClose={() => setBudgetOpen(false)}
       />
     </div>
   )
