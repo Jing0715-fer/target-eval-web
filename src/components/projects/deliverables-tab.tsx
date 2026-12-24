@@ -512,9 +512,18 @@ export function DeliverablesTab({
                   <MolvisionPreviewCard
                     title={d.title}
                     link={mv}
+                    projectId={detail.id}
+                    deliverableId={d.id}
+                    deliverableVersion={d.version}
+                    targetId={detail.targetIds[0]}
+                    constructName={detail.constructs[0]?.name}
                     onSyncStatus={(nextStatus, reason) => {
                       void handleDeliverableStatus(d.id, nextStatus)
                       onNotice(reason)
+                    }}
+                    onOutcomeIngested={(res, summary) => {
+                      if (res.project) onDetailUpdated(res.project)
+                      onNotice(summary)
                     }}
                   />
                 )
