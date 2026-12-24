@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Bell, Building2, CalendarClock, Clock, Columns3, LayoutGrid, Microscope, UserRound } from 'lucide-react'
+import { Bell, Building2, CalendarClock, Clock, Microscope, Plus, UserRound } from 'lucide-react'
 import { STAGE_MAP, computeDueAlert } from '@/lib/projects/constants'
 import { formatProjectDisplayMeta } from '@/lib/projects/display'
 import { cn } from '@/lib/utils'
@@ -11,27 +11,93 @@ import {
   type ProjectSummary,
 } from './types'
 
-const GROUP_DOT_COLOR: Record<string, string> = {
-  lead: 'bg-amber-400',
-  eval: 'bg-indigo-500',
-  active: 'bg-teal-500',
-  done: 'bg-emerald-500',
+export type KanbanSwimlaneMode = 'execution' | 'lifecycle'
+
+const EXECUTION_KANBAN_GROUPS = [
+  {
+    key: 'construct',
+    label: '构建设计',
+    stages: ['contracted', 'construct_design'],
+    dot: 'bg-sky-500 dark:bg-sky-400',
+  },
+  {
+    key: 'expression',
+    label: '表达纯化',
+    stages: ['expression', 'purification'],
+    dot: 'bg-violet-500 dark:bg-violet-400',
+  },
+  {
+    key: 'grid',
+    label: '负染制样',
+    stages: ['cryoem_grid'],
+    dot: 'bg-teal-500 dark:bg-teal-400',
+  },
+  {
+    key: 'analysis',
+    label: '电镜解析',
+    stages: ['data_collection', 'structure_solved'],
+    dot: 'bg-indigo-500 dark:bg-indigo-400',
+  },
+] as const
+
+const EXECUTION_STAGE_SET = new Set<string>(EXECUTION_KANBAN_GROUPS.flatMap(g => [...g.stages]))
+
+const LIFECYCLE_DOT_COLOR: Record<string, string> = {
+  '意向线索': 'bg-amber-400',
+  '评估立项': 'bg-indigo-500',
+  '实验执行': 'bg-teal-500',
+  '结果交付': 'bg-emerald-500',
 }
 
-function getStageDotColor(stage: string): string {
-  if (stage === 'lead') return 'bg-amber-400'
-  if (stage === 'evaluating' || stage === 'proposal') return 'bg-[#3b5bdb]'
-  if (stage === 'delivered' || stage === 'archived') return 'bg-emerald-500'
-  if (stage === 'expressing' || stage === 'purifying') return 'bg-sky-500'
-  return 'bg-teal-500'
+function getStageBadgeStyle(stage: string): { pill: string; accentBar: string } {
+  if (stage === 'lead') {
+    return {
+      pill: 'bg-amber-500/12 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
+      accentBar: 'before:bg-amber-400',
+    }
+  }
+  if (stage === 'evaluating' || stage === 'contracted' || stage === 'construct_design') {
+    return {
+      pill: 'bg-sky-500/12 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300',
+      accentBar: 'before:bg-sky-500 dark:before:bg-sky-400',
+    }
+  }
+  if (stage === 'expression' || stage === 'purification') {
+    return {
+      pill: 'bg-violet-500/12 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300',
+      accentBar: 'before:bg-violet-500 dark:before:bg-violet-400',
+    }
+  }
+  if (stage === 'cryoem_grid') {
+    return {
+      pill: 'bg-teal-500/12 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300',
+      accentBar: 'before:bg-teal-500 dark:before:bg-teal-400',
+    }
+  }
+  if (stage === 'data_collection' || stage === 'structure_solved') {
+    return {
+      pill: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-500/22 dark:text-indigo-300',
+      accentBar: 'before:bg-indigo-500 dark:before:bg-indigo-400',
+    }
+  }
+  if (stage === 'delivered') {
+    return {
+      pill: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+      accentBar: 'before:bg-emerald-500 dark:before:bg-emerald-400',
+    }
+  }
+  return {
+    pill: 'bg-rose-500/12 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+    accentBar: 'before:bg-rose-500 dark:before:bg-rose-400',
+  }
 }
 
 function getMethodDotColor(methodGoal?: string | null): string {
   const m = (methodGoal ?? '').toLowerCase()
-  if (m.includes('cryo') || m.includes('电镜')) return 'bg-[#0f766e]'
-  if (m.includes('x-ray') || m.includes('晶体')) return 'bg-[#6d28d9]'
-  if (m.includes('nmr')) return 'bg-[#b45309]'
-  return 'bg-[#3b5bdb]'
+  if (m.includes('cryo') || m.includes('电镜')) return 'bg-teal-500 dark:bg-teal-400'
+  if (m.includes('x-ray') || m.includes('晶体')) return 'bg-violet-500 dark:bg-violet-400'
+  if (m.includes('nmr')) return 'bg-amber-500 dark:bg-amber-400'
+  return 'bg-indigo-500 dark:bg-indigo-400'
 }
 
 function ProjectKanbanCard({
@@ -46,16 +112,23 @@ function ProjectKanbanCard({
   const due = computeDueAlert(p.dueDate, p.stage, { allDelivered: isProjectAllDelivered(p) })
   const pct = STAGE_MAP[p.stage]?.progress ?? 0
   const meta = formatProjectDisplayMeta(p, 3)
+  const stageStyle = getStageBadgeStyle(p.stage)
+  const hasAlert = due.level === 'overdue' || (p.unreadChanges ?? 0) > 0 || Boolean(p.hasBlockedMilestone)
+
+  // 平直贴边的 3.5px 语义左色条 + 告警卡极淡左侧微光渲染
+  const leftAccentClass = hasAlert
+    ? 'before:bg-rose-500 dark:before:bg-rose-400 dark:bg-[linear-gradient(90deg,rgba(244,63,94,0.075)_0%,rgba(20,28,43,0)_26%)]'
+    : stageStyle.accentBar
 
   const progressBarClass =
     due.level === 'overdue'
-      ? 'bg-rose-500 dark:bg-rose-500 dark:shadow-[0_0_8px_rgba(244,63,94,0.35)]'
+      ? 'bg-gradient-to-r from-rose-500 to-pink-500 dark:from-rose-500 dark:to-rose-400 dark:shadow-[0_0_8px_rgba(244,63,94,0.45)]'
       : pct >= 100
-        ? 'bg-emerald-500 dark:bg-emerald-400 dark:shadow-[0_0_8px_rgba(52,211,153,0.35)]'
-        : 'bg-gradient-to-r from-[#3b5bdb] to-[#5c7cfa] dark:from-[#5c7cfa] dark:to-[#748ffc] dark:shadow-[0_0_8px_rgba(92,124,250,0.32)]'
+        ? 'bg-gradient-to-r from-emerald-500 to-teal-400 dark:shadow-[0_0_8px_rgba(52,211,153,0.4)]'
+        : 'bg-gradient-to-r from-[#3b5bdb] via-[#2563eb] to-[#06b6d4] dark:from-[#6366f1] dark:via-[#38bdf8] dark:to-[#2dd4bf] dark:shadow-[0_0_8px_rgba(56,189,248,0.35)]'
 
   const pillsTotalLen = meta.pills.reduce((sum, t) => sum + t.length, 0)
-  const compactPills = meta.pills.length > 2 && pillsTotalLen > 26
+  const compactPills = meta.pills.length > 2 && pillsTotalLen > 24
   const visiblePills = compactPills ? meta.pills.slice(0, 2) : meta.pills
   const hiddenPillCount = meta.pills.length - visiblePills.length
 
@@ -63,25 +136,28 @@ function ProjectKanbanCard({
     <button
       type="button"
       onClick={() => onSelect(p.id)}
-      className="group relative flex h-full flex-col gap-3 rounded-xl bg-white p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.04),0_2px_6px_-1px_rgba(16,24,40,0.03),0_0_0_1px_rgba(16,24,40,0.065)] transition-all duration-150 hover:-translate-y-[1.5px] hover:shadow-[0_12px_28px_-8px_rgba(16,24,40,0.12),0_0_0_1px_rgba(59,91,219,0.24)] dark:bg-[#161922] dark:shadow-[0_1px_3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.065),0_0_0_1px_rgba(255,255,255,0.08)] dark:hover:bg-[#1a1e2a] dark:hover:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.1),0_0_0_1px_rgba(92,124,250,0.38)]"
+      className={cn(
+        'group relative flex h-full flex-col gap-2.5 overflow-hidden rounded-xl bg-white py-3 pr-3.5 pl-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04),0_2px_8px_-2px_rgba(15,23,42,0.04),0_0_0_1px_rgba(15,23,42,0.06)] transition-all duration-150 before:absolute before:inset-y-0 before:left-0 before:w-[3.5px] before:content-[""] hover:-translate-y-[1.5px] hover:shadow-[0_10px_24px_-6px_rgba(15,23,42,0.11),0_0_0_1px_rgba(59,91,219,0.28)] dark:bg-[#172136] dark:shadow-[0_3px_10px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.075),0_0_0_1px_rgba(148,163,184,0.16)] dark:hover:bg-[#1d2942] dark:hover:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.11),0_0_0_1px_rgba(99,102,241,0.45)]',
+        leftAccentClass,
+      )}
     >
-      {/* 顶部编号与状态行 */}
-      <div className="flex items-center justify-between gap-2">
+      {/* 顶部编号、同步态、告警与阶段胶囊 */}
+      <div className="flex items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
           <span
-            className="truncate font-mono text-[11px] font-medium tracking-[-0.01em] text-[#71717a] transition-colors group-hover:text-[#09090b] dark:text-zinc-400 dark:group-hover:text-zinc-200"
+            className="truncate font-mono text-[10.5px] font-medium tracking-[-0.01em] text-slate-500 transition-colors group-hover:text-slate-900 dark:text-slate-400 dark:group-hover:text-slate-200"
             title={meta.displayCode}
           >
             {meta.displayCode}
           </span>
           {p.priority === 'high' && (
-            <span className="shrink-0 whitespace-nowrap rounded-md bg-rose-50 px-1.5 py-0.5 text-[9.5px] font-medium text-rose-600 ring-1 ring-inset ring-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-400/25">
+            <span className="shrink-0 whitespace-nowrap rounded bg-rose-500/12 px-1 py-0.5 text-[9.5px] font-semibold text-rose-600 dark:bg-rose-500/20 dark:text-rose-300">
               高优
             </span>
           )}
           {p.geniusServiceId && (
             <span
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-emerald-50/70 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/15 dark:bg-emerald-500/12 dark:text-emerald-300 dark:ring-emerald-400/20"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300"
               title={`已对接 Genius: ${p.geniusCode || p.geniusServiceId}`}
             >
               <span className="size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
@@ -90,89 +166,80 @@ function ProjectKanbanCard({
           )}
           {(p.unreadChanges ?? 0) > 0 && (
             <span
-              className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full bg-rose-50 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-rose-600 ring-1 ring-inset ring-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-400/25"
+              className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full bg-rose-500/12 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-rose-600 dark:bg-rose-500/22 dark:text-rose-300"
               title="Genius 自动同步发现新动态或报告"
             >
               <Bell className="size-2.5" />+{p.unreadChanges}
             </span>
           )}
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-[#f4f5f7] px-2 py-0.5 text-[10.5px] font-medium text-[#3f3f46] ring-1 ring-inset ring-black/[0.045] dark:bg-white/[0.06] dark:text-zinc-200 dark:ring-white/[0.09]">
-          <span className={cn('size-1.5 rounded-full', getStageDotColor(p.stage))} />
+        <span
+          className={cn(
+            'inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[10px] font-semibold',
+            stageStyle.pill,
+          )}
+        >
           {STAGE_MAP[p.stage]?.short ?? STAGE_MAP[p.stage]?.label ?? p.stage}
         </span>
       </div>
 
-      {/* 标题与客户/负责人紧密编组（Gestalt 亲近律） */}
-      <div className="space-y-1.5">
+      {/* 标题与客户单位紧凑编组 */}
+      <div className="space-y-1">
         <div
-          className="line-clamp-2 text-[14.5px] font-semibold leading-[1.35] tracking-[-0.02em] text-[#09090b] transition-colors group-hover:text-[#3b5bdb] dark:text-zinc-50 dark:group-hover:text-[#91a7ff]"
+          className="line-clamp-1 text-[14px] font-semibold leading-[1.35] tracking-[-0.015em] text-slate-900 transition-colors group-hover:text-[#3b5bdb] dark:text-slate-100 dark:group-hover:text-[#93c5fd]"
           title={meta.displayName}
         >
           {meta.displayName}
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#71717a] dark:text-zinc-400">
-          <div
-            className="flex min-w-0 flex-1 items-center gap-1.5"
-            title={`${meta.orgLabel}${meta.contactLabel ? ` · ${meta.contactLabel}` : ''}`}
-          >
-            <Building2 className="size-3.5 shrink-0 text-[#a1a1aa] dark:text-zinc-500" />
-            <span className={cn('truncate', meta.hasOrg ? 'text-[#52525b] dark:text-zinc-300' : 'text-[#a1a1aa] dark:text-zinc-500')}>
-              {meta.orgLabel}
-              {meta.contactLabel ? ` · ${meta.contactLabel}` : ''}
-            </span>
-          </div>
-          <div
-            className="inline-flex shrink-0 items-center gap-1.5 text-[11px]"
-            title={`负责人：${meta.ownerLabel}`}
-          >
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#18181b]/[0.055] text-[9.5px] font-semibold text-[#27272a] ring-1 ring-black/[0.06] dark:bg-white/[0.08] dark:text-zinc-200 dark:ring-white/[0.12]">
-              {meta.hasOwner ? meta.ownerLabel.trim().slice(0, 1) : <UserRound className="size-2.5" />}
-            </span>
-            <span className={cn('max-w-[72px] truncate', meta.hasOwner ? 'font-medium text-[#3f3f46] dark:text-zinc-300' : 'text-[#a1a1aa] dark:text-zinc-500')}>
-              {meta.ownerLabel}
-            </span>
-          </div>
+        <div
+          className="flex min-w-0 items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400"
+          title={`${meta.orgLabel}${meta.contactLabel ? ` · ${meta.contactLabel}` : ''}`}
+        >
+          <Building2 className="size-3 shrink-0 text-slate-400 dark:text-slate-500" />
+          <span className={cn('truncate', meta.hasOrg ? 'text-slate-600 dark:text-slate-300' : 'text-slate-400 dark:text-slate-500')}>
+            {meta.orgLabel}
+            {meta.contactLabel ? ` · ${meta.contactLabel}` : ''}
+          </span>
         </div>
       </div>
 
-      {/* 样品 / UniProt 靶点：单行齐平，避免同行卡片高度参差 */}
+      {/* 样品 / UniProt 靶点标签 */}
       {meta.pills.length > 0 && (
         <div
-          className="flex items-center gap-1.5 overflow-hidden text-[10.5px]"
+          className="flex items-center gap-1.5 overflow-hidden text-[10px]"
           title={meta.pills.join(' · ')}
         >
           {visiblePills.map(tag => (
             <span
               key={tag}
-              className="max-w-[140px] truncate rounded-md bg-[#f4f5f7] px-1.5 py-0.5 font-mono text-[#27272a] ring-1 ring-inset ring-black/[0.05] dark:bg-white/[0.055] dark:text-zinc-200 dark:ring-white/[0.09]"
+              className="max-w-[136px] truncate rounded bg-slate-100/90 px-1.5 py-0.5 font-mono text-slate-700 ring-1 ring-inset ring-slate-900/[0.05] dark:bg-white/[0.06] dark:text-slate-200 dark:ring-white/[0.08]"
             >
               {tag}
             </span>
           ))}
           {hiddenPillCount > 0 && (
-            <span className="shrink-0 rounded-md bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#52525b] ring-1 ring-inset ring-black/[0.05] dark:bg-white/[0.08] dark:text-zinc-300 dark:ring-white/[0.1]">
+            <span className="shrink-0 rounded bg-slate-900/[0.05] px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-slate-600 dark:bg-white/[0.09] dark:text-slate-300">
               +{hiddenPillCount}
             </span>
           )}
         </div>
       )}
 
-      {/* 最新动态：内嵌微质感状态条 */}
+      {/* 最新动态摘要条：柔化内嵌对比，降低视觉噪音 */}
       {p.latestActivitySummary && (
         <div
-          className="flex items-center gap-1.5 rounded-lg bg-[#f8f9fb] px-2.5 py-1.5 text-[11px] text-[#52525b] ring-1 ring-inset ring-black/[0.035] dark:bg-[#0d0f15]/90 dark:text-zinc-300/90 dark:ring-white/[0.06]"
+          className="flex items-center gap-1.5 rounded-md bg-slate-50/85 px-2 py-1 text-[10.5px] text-slate-600 ring-1 ring-inset ring-slate-900/[0.035] dark:bg-slate-950/45 dark:text-slate-300/85 dark:ring-white/[0.05]"
           title={p.latestActivitySummary}
         >
-          <Clock className="size-3 shrink-0 text-[#9ca3af] dark:text-zinc-500" />
+          <Clock className="size-3 shrink-0 text-slate-400 dark:text-slate-500" />
           <span className="truncate">{p.latestActivitySummary}</span>
         </div>
       )}
 
       {/* 意向线索商机信息 */}
       {(p.stage === 'lead' || p.leadMeta) && (
-        <div className="rounded-lg border border-amber-200/80 bg-amber-50/40 px-2.5 py-2 text-[10px] dark:border-amber-500/20 dark:bg-amber-500/[0.06]">
+        <div className="rounded-md border border-amber-200/80 bg-amber-50/50 px-2 py-1.5 text-[10px] dark:border-amber-500/25 dark:bg-amber-500/[0.08]">
           <div className="flex flex-wrap items-center justify-between gap-1 text-amber-800 dark:text-amber-300">
             <span className="truncate font-medium">
               {[p.leadMeta?.bdOwner ? `BD: ${p.leadMeta.bdOwner}` : null, p.leadMeta?.estimatedBudget].filter(Boolean).join(' · ') || '意向线索跟进中'}
@@ -186,7 +253,7 @@ function ProjectKanbanCard({
               <div className="h-full rounded-full bg-amber-500" style={{ width: `${p.leadMeta.winProbability}%` }} />
             </div>
           )}
-          <div className="mt-1.5 flex items-center justify-between gap-1 text-[9.5px] text-muted-foreground">
+          <div className="mt-1 flex items-center justify-between gap-1 text-[9.5px] text-muted-foreground">
             {p.leadMeta?.nextFollowUpAt ? (
               <span className="inline-flex items-center gap-0.5 font-mono">
                 <CalendarClock className="size-2.5" />
@@ -199,7 +266,7 @@ function ProjectKanbanCard({
                 tabIndex={0}
                 onClick={e => { e.stopPropagation(); onQuickEval(p) }}
                 onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); onQuickEval(p) } }}
-                className="inline-flex items-center gap-0.5 rounded bg-[#eef2ff] px-1.5 py-0.5 font-medium text-[#3b5bdb] transition hover:bg-[#e0e7ff] dark:bg-indigo-500/15 dark:text-indigo-300"
+                className="inline-flex items-center gap-0.5 rounded bg-[#eef2ff] px-1.5 py-0.5 font-medium text-[#3b5bdb] transition hover:bg-[#e0e7ff] dark:bg-indigo-500/20 dark:text-indigo-300"
               >
                 <Microscope className="size-2.5" />
                 发起评估
@@ -209,43 +276,58 @@ function ProjectKanbanCard({
         </div>
       )}
 
-      {/* 底部进度条与统计：统一底线对齐 */}
-      <div className="mt-auto space-y-2 border-t border-black/[0.045] pt-2.5 dark:border-white/[0.065]">
+      {/* 底部靛青渐变进度条 + 紧凑数据与负责人底栏 */}
+      <div className="mt-auto space-y-1.5 border-t border-slate-900/[0.045] pt-2 dark:border-slate-400/[0.1]">
         <div className="flex items-center gap-2.5">
-          <div className="h-1 flex-1 overflow-hidden rounded-full bg-[#eceef2] dark:bg-white/[0.08]">
+          <div className="h-[5px] flex-1 overflow-hidden rounded-full bg-slate-200/75 dark:bg-slate-800">
             <div
               className={cn('h-full rounded-full transition-all duration-300', progressBarClass)}
               style={{ width: `${pct}%` }}
             />
           </div>
-          <span className="shrink-0 font-mono text-[10.5px] font-medium tabular-nums text-[#71717a] dark:text-zinc-400">
+          <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-slate-700 dark:text-slate-200">
             {pct}%
           </span>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-[#71717a] dark:text-zinc-400">
+
+        <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
           {(due.level === 'overdue' || due.level === 'soon') ? (
             <span className={cn(
-              'rounded-md px-1.5 py-0.5 font-medium',
+              'shrink-0 rounded px-1.5 py-0.5 font-semibold',
               due.level === 'overdue'
-                ? 'bg-rose-50 text-rose-600 ring-1 ring-inset ring-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300'
-                : 'bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-500/15 dark:bg-amber-500/15 dark:text-amber-300',
+                ? 'bg-rose-500/12 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300'
+                : 'bg-amber-500/12 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
             )}>
               {due.label}
             </span>
           ) : p.methodGoal ? (
-            <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[10.5px] text-[#52525b] dark:text-zinc-300">
+            <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[10px] font-medium text-slate-600 dark:text-slate-300">
               <span className={cn('size-1.5 shrink-0 rounded-full', getMethodDotColor(p.methodGoal))} />
               <span className="truncate">{p.methodGoal}</span>
             </span>
           ) : (
             <span />
           )}
-          <div className="ml-auto flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-[#8e8e93] dark:text-zinc-500">
-            <span>{p._count.constructs ?? 0} 构建</span>
-            <span className="opacity-40">·</span>
-            <span>{p._count.milestones} 动态</span>
-            <span className="opacity-40">·</span>
-            <span>{p._count.deliverables} 交付</span>
+
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <div className="hidden items-center gap-1 font-mono text-[9.5px] tabular-nums text-slate-400 sm:flex dark:text-slate-500">
+              <span>{p._count.constructs ?? 0} 构建</span>
+              <span className="opacity-40">·</span>
+              <span>{p._count.milestones} 动态</span>
+              <span className="opacity-40">·</span>
+              <span>{p._count.deliverables} 交付</span>
+            </div>
+            <span
+              className="inline-flex items-center gap-1 text-[10px]"
+              title={`负责人：${meta.ownerLabel}`}
+            >
+              <span className="flex size-4.5 shrink-0 items-center justify-center rounded-full bg-indigo-500/12 text-[8.5px] font-semibold text-indigo-700 ring-1 ring-indigo-500/20 dark:bg-indigo-400/20 dark:text-indigo-200 dark:ring-indigo-400/30">
+                {meta.hasOwner ? meta.ownerLabel.trim().slice(0, 1) : <UserRound className="size-2.5" />}
+              </span>
+              <span className={cn('max-w-[48px] truncate font-medium', meta.hasOwner ? 'text-slate-700 dark:text-slate-300' : 'text-slate-400 dark:text-slate-500')}>
+                {meta.ownerLabel}
+              </span>
+            </span>
           </div>
         </div>
       </div>
@@ -257,26 +339,53 @@ export function ProjectKanbanView({
   projects,
   onSelect,
   onQuickEval,
+  onQuickCreate,
+  swimlaneMode: controlledMode,
+  onSwimlaneModeChange,
+  showEmptyColumns: controlledShowEmpty,
 }: {
   projects: ProjectSummary[]
   onSelect: (id: string) => void
   onQuickEval?: (p: ProjectSummary) => void
+  onQuickCreate?: () => void
+  swimlaneMode?: KanbanSwimlaneMode
+  onSwimlaneModeChange?: (mode: KanbanSwimlaneMode) => void
+  showEmptyColumns?: boolean
 }) {
-  const [showEmptyColumns, setShowEmptyColumns] = useState(false)
+  const [internalMode, setInternalMode] = useState<KanbanSwimlaneMode>('execution')
+  const swimlaneMode = controlledMode ?? internalMode
+  const showEmptyColumns = controlledShowEmpty ?? true
+  const setSwimlaneMode = onSwimlaneModeChange ?? setInternalMode
 
-  const grouped = KANBAN_GROUPS.map(grp => ({
-    ...grp,
-    items: projects.filter(p => (grp.stages as readonly string[]).includes(p.stage)),
-  }))
+  const hasNonExecutionProjects = projects.some(p => !EXECUTION_STAGE_SET.has(p.stage))
 
-  const activeGroups = grouped.filter(g => g.items.length > 0)
-  const emptyGroups = grouped.filter(g => g.items.length === 0)
-  const visibleGroups = showEmptyColumns || activeGroups.length === 0 ? grouped : activeGroups
+  // 若筛选结果全部为非执行阶段（如点击了「意向线索」或「已交付」），自动切换全周期泳道
+  const effectiveMode: KanbanSwimlaneMode =
+    hasNonExecutionProjects && swimlaneMode === 'execution' && projects.every(p => !EXECUTION_STAGE_SET.has(p.stage))
+      ? 'lifecycle'
+      : swimlaneMode
 
-  // 根据活跃泳道数量自适应列宽：
-  // - 仅 1 个活跃泳道：宽屏每行 4 卡平铺，兼顾信息密度与横向视野
-  // - 2 个活跃泳道：双列并排，内部卡片在大屏采用 2 列网格
-  // - 3~4 个泳道：经典多列看板
+  const rawGroups = effectiveMode === 'execution'
+    ? EXECUTION_KANBAN_GROUPS.map(grp => ({
+        key: grp.key,
+        label: grp.label,
+        dot: grp.dot,
+        items: projects.filter(p => (grp.stages as readonly string[]).includes(p.stage)),
+      }))
+    : KANBAN_GROUPS.map(grp => ({
+        key: grp.key,
+        label: grp.label,
+        dot: LIFECYCLE_DOT_COLOR[grp.key] ?? 'bg-slate-400',
+        items: projects.filter(p => (grp.stages as readonly string[]).includes(p.stage)),
+      }))
+
+  const ungroupedInExecution = effectiveMode === 'execution'
+    ? projects.filter(p => !EXECUTION_STAGE_SET.has(p.stage))
+    : []
+
+  const activeGroups = rawGroups.filter(g => g.items.length > 0)
+  const visibleGroups = showEmptyColumns || activeGroups.length === 0 ? rawGroups : activeGroups
+
   const outerGridClass =
     visibleGroups.length === 1
       ? 'grid grid-cols-1 gap-4'
@@ -288,69 +397,49 @@ export function ProjectKanbanView({
 
   const innerCardsClass =
     visibleGroups.length === 1
-      ? 'grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+      ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
       : visibleGroups.length === 2
-        ? 'grid grid-cols-1 gap-3.5 2xl:grid-cols-2'
+        ? 'grid grid-cols-1 gap-3 2xl:grid-cols-2'
         : 'flex flex-col gap-3'
 
-  const inlineCollapseControl = emptyGroups.length > 0 && activeGroups.length > 0 && visibleGroups.length === 1
-
   return (
-    <div className="space-y-3.5">
-      {emptyGroups.length > 0 && activeGroups.length > 0 && !inlineCollapseControl && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#f2f3f5]/80 px-3.5 py-2 text-[11px] text-[#71717a] ring-1 ring-inset ring-black/[0.04] dark:bg-[#101218] dark:text-zinc-400 dark:ring-white/[0.06]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span>{showEmptyColumns ? '全部阶段泳道已展开：' : '已折叠空阶段：'}</span>
-            {emptyGroups.map(g => (
-              <span
-                key={g.key}
-                className="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-0.5 text-[10.5px] shadow-[0_1px_1px_rgba(0,0,0,0.03),0_0_0_1px_rgba(0,0,0,0.05)] dark:bg-[#161922] dark:shadow-none dark:ring-1 dark:ring-white/[0.07]"
-              >
-                <span className={cn('size-1.5 rounded-full', GROUP_DOT_COLOR[g.key] ?? 'bg-muted-foreground')} />
-                <span>{g.label}</span>
-                <span className="font-mono text-[10px] opacity-70">0</span>
-              </span>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowEmptyColumns(v => !v)}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3f46] shadow-[0_1px_2px_rgba(16,24,40,0.04),0_0_0_1px_rgba(16,24,40,0.08)] transition-colors hover:bg-[#fafafa] dark:bg-[#161922] dark:text-zinc-200 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:ring-1 dark:ring-white/[0.09] dark:hover:bg-[#1c202c]"
-          >
-            {showEmptyColumns ? <LayoutGrid className="size-3 text-[#71717a]" /> : <Columns3 className="size-3 text-[#71717a]" />}
-            {showEmptyColumns ? '折叠空列' : '展开全部 4 列'}
-          </button>
-        </div>
-      )}
-
+    <div className="space-y-2.5">
+      {/* 通透无外框 4 列泳道布局：卡片直接悬浮于冷灰蓝 / 深空黑曜画布，对齐参考图视觉比例 */}
       <div className={outerGridClass}>
-        {visibleGroups.map(grp => (
-          <div
-            key={grp.key}
-            className="flex flex-col gap-3.5 rounded-2xl bg-[#f2f3f6]/75 p-4 shadow-[inset_0_1px_2px_rgba(16,24,40,0.025)] ring-1 ring-inset ring-black/[0.055] dark:bg-[#101218] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] dark:ring-white/[0.065]"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.05] px-0.5 pb-3 dark:border-white/[0.065]">
+        {visibleGroups.map((grp, idx) => (
+          <div key={grp.key} className="flex min-w-0 flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2 px-1 py-0.5">
               <div className="flex items-center gap-2">
-                <span className={cn('size-2 rounded-full', GROUP_DOT_COLOR[grp.key] ?? 'bg-slate-400')} />
-                <span className="text-[13px] font-semibold tracking-[-0.015em] text-[#09090b] dark:text-zinc-100">{grp.label}</span>
-                <span className="rounded-full bg-black/[0.05] px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums text-[#52525b] dark:bg-white/[0.08] dark:text-zinc-300">
+                <span className={cn('size-2 rounded-full', grp.dot)} />
+                <span className="text-[12.5px] font-semibold tracking-[-0.015em] text-slate-800 dark:text-slate-100">
+                  {grp.label}
+                </span>
+                <span className="rounded-full bg-slate-900/[0.06] px-2 py-0.5 font-mono text-[10.5px] font-semibold leading-none tabular-nums text-slate-600 dark:bg-white/[0.08] dark:text-slate-300">
                   {grp.items.length}
                 </span>
               </div>
-
-              {inlineCollapseControl && (
-                <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-[#71717a] dark:text-zinc-400">
-                  <span className="hidden sm:inline">已折叠 {emptyGroups.length} 个空阶段</span>
+              <div className="flex items-center gap-1">
+                {idx === visibleGroups.length - 1 && ungroupedInExecution.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setShowEmptyColumns(true)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3f46] shadow-[0_1px_2px_rgba(16,24,40,0.05),0_0_0_1px_rgba(16,24,40,0.08)] transition-colors hover:bg-[#fafafa] dark:bg-[#161922] dark:text-zinc-200 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_0_0_1px_rgba(255,255,255,0.09)] dark:hover:bg-[#1c202c]"
+                    onClick={() => setSwimlaneMode('lifecycle')}
+                    title="切换至全周期 4 列查看线索或已交付项目"
+                    className="inline-flex h-5.5 items-center gap-1 rounded-full bg-amber-500/12 px-2 text-[10px] font-medium text-amber-700 ring-1 ring-inset ring-amber-500/20 transition hover:bg-amber-500/18 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25"
                   >
-                    <Columns3 className="size-3 text-[#71717a] dark:text-zinc-400" />
-                    展开全部 4 列
+                    <span>+{ungroupedInExecution.length} 线索/交付</span>
                   </button>
-                </div>
-              )}
+                )}
+                {onQuickCreate && (
+                  <button
+                    type="button"
+                    onClick={onQuickCreate}
+                    title={`在「${grp.label}」新建项目`}
+                    className="inline-flex size-6 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-900/[0.06] hover:text-slate-700 dark:text-slate-500 dark:hover:bg-white/[0.08] dark:hover:text-slate-200"
+                  >
+                    <Plus className="size-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
             {grp.items.length > 0 ? (
@@ -365,9 +454,17 @@ export function ProjectKanbanView({
                 ))}
               </div>
             ) : (
-              <div className="rounded-xl border border-dashed border-black/[0.1] bg-white/60 py-8 text-center text-[11px] text-[#a1a1aa] dark:border-white/[0.08] dark:bg-white/[0.02]">
-                暂无项目
-              </div>
+              <button
+                type="button"
+                onClick={onQuickCreate}
+                disabled={!onQuickCreate}
+                className="group flex min-h-[124px] w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300/75 bg-white/40 text-[11px] text-slate-400 transition-all hover:border-indigo-400/50 hover:bg-white/70 hover:text-slate-600 disabled:cursor-default dark:border-slate-600/45 dark:bg-[#0b111e]/55 dark:text-slate-500 dark:hover:border-indigo-400/45 dark:hover:bg-[#152036]/70 dark:hover:text-slate-300"
+              >
+                <span className="flex size-6 items-center justify-center rounded-full bg-slate-900/[0.04] text-slate-400 transition-colors group-hover:bg-indigo-500/12 group-hover:text-indigo-500 dark:bg-white/[0.05] dark:group-hover:text-indigo-300">
+                  <Plus className="size-3.5" />
+                </span>
+                <span>暂无项目</span>
+              </button>
             )}
           </div>
         ))}

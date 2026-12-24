@@ -68,97 +68,97 @@
 :root {
   color-scheme: light;
   --radius: 0.5rem;
-  /* Linear Precision × Benchling Scientific（浅色默认） */
-  --background: #fafafb;
-  --foreground: #111318;
+  /* Linear Precision × Benchling Scientific（浅色冷灰蓝画布 + 深靛导航条） */
+  --background: #f4f6fa;
+  --foreground: #0f172a;
   --card: #ffffff;
-  --card-foreground: #111318;
+  --card-foreground: #0f172a;
   --popover: #ffffff;
-  --popover-foreground: #111318;
+  --popover-foreground: #0f172a;
   --primary: #3b5bdb; /* Precision Cobalt-Indigo */
   --primary-foreground: #ffffff;
-  --secondary: #f4f5f7;
-  --secondary-foreground: #374151;
-  --muted: #f4f5f7;
-  --muted-foreground: #6b7280;
-  --accent: #f4f5f7;
-  --accent-foreground: #111318;
+  --secondary: #eef2f7;
+  --secondary-foreground: #334155;
+  --muted: #eef2f7;
+  --muted-foreground: #64748b;
+  --accent: #eef2f7;
+  --accent-foreground: #0f172a;
   --destructive: #dc2626;
-  --border: #e6e8ec;
-  --input: #d8dce3;
+  --border: #e2e8f0;
+  --input: #cbd5e1;
   --ring: #3b5bdb;
   --chart-1: #3b5bdb;
-  --chart-2: #0f766e;
-  --chart-3: #6d28d9;
-  --chart-4: #b45309;
-  --chart-5: #6b7280;
-  --sidebar: #f7f7f8;
-  --sidebar-foreground: #111318;
-  --sidebar-primary: #3b5bdb;
+  --chart-2: #0d9488;
+  --chart-3: #7c3aed;
+  --chart-4: #d97706;
+  --chart-5: #64748b;
+  --sidebar: #0c1222;
+  --sidebar-foreground: #e2e8f0;
+  --sidebar-primary: #4f46e5;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #eceef2;
-  --sidebar-accent-foreground: #111318;
-  --sidebar-border: #e6e8ec;
-  --sidebar-ring: #3b5bdb;
-  /* 语义色配对 — 低饱和科研专业色 */
-  --cryoem: #0f766e;
+  --sidebar-accent: #182238;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-border: #1e293b;
+  --sidebar-ring: #6366f1;
+  /* 语义色配对 — 高辨识科研专业色 */
+  --cryoem: #0d9488;
   --cryoem-bg: #f0fdfa;
-  --xray: #5b21b6;
+  --xray: #6d28d9;
   --xray-bg: #f5f3ff;
   --nmr: #b45309;
   --nmr-bg: #fffbeb;
   --accent-light: #eef2ff;
-  --elev-1: 0 1px 2px rgb(16 24 40 / 0.05), 0 0 0 1px rgb(16 24 40 / 0.06);
-  --elev-2: 0 4px 12px -2px rgb(16 24 40 / 0.08), 0 0 0 1px rgb(16 24 40 / 0.08);
-  --elev-3: 0 12px 28px -6px rgb(16 24 40 / 0.12), 0 0 0 1px rgb(16 24 40 / 0.08);
-  --glow-primary: 0 0 0 1px rgb(59 91 219 / 0.18), 0 1px 2px rgb(16 24 40 / 0.06);
+  --elev-1: 0 1px 2px rgb(15 23 42 / 0.05), 0 0 0 1px rgb(15 23 42 / 0.06);
+  --elev-2: 0 6px 16px -4px rgb(15 23 42 / 0.09), 0 0 0 1px rgb(15 23 42 / 0.08);
+  --elev-3: 0 14px 32px -6px rgb(15 23 42 / 0.14), 0 0 0 1px rgb(15 23 42 / 0.08);
+  --glow-primary: 0 0 0 1px rgb(59 91 219 / 0.22), 0 2px 6px rgb(59 91 219 / 0.12);
 }
 
 .dark {
   color-scheme: dark;
-  /* Linear Precision × Benchling Scientific（暗色模式）— 深邃黑曜灰阶 + 顶边微高光 */
-  --background: #0a0b0e;
-  --foreground: #f4f5f7;
-  --card: #151821;
-  --card-foreground: #f4f5f7;
-  --popover: #181c26;
-  --popover-foreground: #f4f5f7;
+  /* 实验室大屏暗色模式 — 三阶明确明度阶梯：#05080f 极深侧栏 → #0f1626 午夜蓝画布 → #172136 浮雕卡片 */
+  --background: #0f1626;
+  --foreground: #f1f5f9;
+  --card: #172136;
+  --card-foreground: #f1f5f9;
+  --popover: #1a253c;
+  --popover-foreground: #f1f5f9;
   --primary: #5c7cfa;
   --primary-foreground: #ffffff;
-  --secondary: #1a1e28;
-  --secondary-foreground: #d4d7df;
-  --muted: #1a1e28;
-  --muted-foreground: #8e96a8;
-  --accent: #1f2431;
-  --accent-foreground: #f4f5f7;
-  --destructive: #ef4444;
-  --border: #222634;
-  --input: #2b3040;
-  --ring: #5c7cfa;
-  --chart-1: #5c7cfa;
-  --chart-2: #14b8a6;
+  --secondary: #1b263d;
+  --secondary-foreground: #cbd5e1;
+  --muted: #1b263d;
+  --muted-foreground: #94a3b8;
+  --accent: #22304c;
+  --accent-foreground: #f8fafc;
+  --destructive: #f43f5e;
+  --border: #233049;
+  --input: #2d3c59;
+  --ring: #6366f1;
+  --chart-1: #6366f1;
+  --chart-2: #2dd4bf;
   --chart-3: #a78bfa;
-  --chart-4: #f59e0b;
-  --chart-5: #9ca3af;
-  --sidebar: #0e1015;
-  --sidebar-foreground: #f4f5f7;
-  --sidebar-primary: #5c7cfa;
+  --chart-4: #fbbf24;
+  --chart-5: #94a3b8;
+  --sidebar: #05080f;
+  --sidebar-foreground: #e2e8f0;
+  --sidebar-primary: #6366f1;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1b1f2a;
-  --sidebar-accent-foreground: #f4f5f7;
-  --sidebar-border: #1e222e;
-  --sidebar-ring: #5c7cfa;
-  --cryoem: #14b8a6;
-  --cryoem-bg: #112a29;
+  --sidebar-accent: #131c30;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-border: #1b263e;
+  --sidebar-ring: #6366f1;
+  --cryoem: #2dd4bf;
+  --cryoem-bg: #0f292a;
   --xray: #a78bfa;
-  --xray-bg: #231b36;
-  --nmr: #f59e0b;
-  --nmr-bg: #2e2412;
-  --accent-light: #1a2038;
-  --elev-1: 0 1px 2px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.05);
-  --elev-2: 0 6px 16px -4px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.06);
-  --elev-3: 0 14px 36px -8px rgb(0 0 0 / 0.7), inset 0 1px 0 rgb(255 255 255 / 0.08);
-  --glow-primary: 0 0 0 1px rgb(92 124 250 / 0.32), 0 2px 8px rgb(0 0 0 / 0.45);
+  --xray-bg: #22193a;
+  --nmr: #fbbf24;
+  --nmr-bg: #2d2211;
+  --accent-light: #1a2442;
+  --elev-1: 0 1px 3px rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --elev-2: 0 8px 20px -4px rgb(0 0 0 / 0.6), inset 0 1px 0 rgb(255 255 255 / 0.07);
+  --elev-3: 0 16px 38px -8px rgb(0 0 0 / 0.72), inset 0 1px 0 rgb(255 255 255 / 0.09);
+  --glow-primary: 0 0 0 1px rgb(99 102 241 / 0.36), 0 4px 12px rgb(0 0 0 / 0.5);
 }
 
 @layer base {
@@ -418,17 +418,17 @@ footer.header-gradient-border::after {
   border-color: color-mix(in srgb, var(--primary) 28%, var(--border));
 }
 
-/* ── 环境背景（首屏画布）：极淡钴蓝光晕 + 精密点阵网格 ────────── */
+/* ── 环境背景（首屏画布）：顶部柔和靛青氛围光晕 ────────── */
 .studio-ambient {
   position: relative;
   background-image:
-    radial-gradient(ellipse 42% 34% at 18% -6%, rgb(59 91 219 / 0.05), transparent 68%),
-    radial-gradient(ellipse 38% 30% at 88% 4%, rgb(15 118 110 / 0.04), transparent 70%);
+    radial-gradient(ellipse 48% 32% at 20% -8%, rgb(79 70 229 / 0.07), transparent 68%),
+    radial-gradient(ellipse 42% 28% at 85% -4%, rgb(13 148 136 / 0.06), transparent 70%);
 }
 .dark .studio-ambient {
   background-image:
-    radial-gradient(ellipse 42% 34% at 18% -6%, rgb(92 124 250 / 0.08), transparent 68%),
-    radial-gradient(ellipse 38% 30% at 88% 4%, rgb(20 184 166 / 0.04), transparent 70%);
+    radial-gradient(ellipse 52% 36% at 18% -6%, rgb(99 102 241 / 0.16), transparent 68%),
+    radial-gradient(ellipse 46% 32% at 86% -2%, rgb(45 212 191 / 0.09), transparent 70%);
 }
 .studio-grid {
   background-image: radial-gradient(circle at 1px 1px, rgb(16 24 40 / 0.055) 1px, transparent 0);
@@ -633,14 +633,14 @@ footer.header-gradient-border::after {
     box-shadow:
       0 1px 2px rgba(16, 24, 40, 0.04),
       0 2px 6px -1px rgba(16, 24, 40, 0.03),
-      0 0 0 1px rgba(16, 24, 40, 0.065);
+      0 0 0 1px rgba(15, 23, 42, 0.065);
   }
   .dark .te-card {
-    background-color: #151821;
+    background-color: #172136;
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.065),
-      0 1px 3px rgba(0, 0, 0, 0.55),
-      0 0 0 1px rgba(255, 255, 255, 0.075);
+      inset 0 1px 0 rgba(255, 255, 255, 0.075),
+      0 2px 8px rgba(0, 0, 0, 0.45),
+      0 0 0 1px rgba(148, 163, 184, 0.16);
   }
 
   .te-card-interactive {
@@ -648,69 +648,69 @@ footer.header-gradient-border::after {
     border-width: 0;
     background-color: #ffffff;
     box-shadow:
-      0 1px 2px rgba(16, 24, 40, 0.04),
-      0 2px 6px -1px rgba(16, 24, 40, 0.03),
-      0 0 0 1px rgba(16, 24, 40, 0.065);
+      0 1px 2px rgba(15, 23, 42, 0.04),
+      0 2px 6px -1px rgba(15, 23, 42, 0.03),
+      0 0 0 1px rgba(15, 23, 42, 0.065);
     transition: box-shadow 0.18s ease, transform 0.18s ease, background-color 0.18s ease;
   }
   .te-card-interactive:hover {
     box-shadow:
-      0 4px 12px -2px rgba(16, 24, 40, 0.08),
-      0 0 0 1px rgba(59, 91, 219, 0.24);
+      0 6px 16px -4px rgba(15, 23, 42, 0.09),
+      0 0 0 1px rgba(59, 91, 219, 0.28);
   }
   .dark .te-card-interactive {
-    background-color: #151821;
+    background-color: #172136;
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.065),
-      0 1px 3px rgba(0, 0, 0, 0.55),
-      0 0 0 1px rgba(255, 255, 255, 0.075);
+      inset 0 1px 0 rgba(255, 255, 255, 0.075),
+      0 2px 8px rgba(0, 0, 0, 0.45),
+      0 0 0 1px rgba(148, 163, 184, 0.16);
   }
   .dark .te-card-interactive:hover {
-    background-color: #181c26;
+    background-color: #1d2942;
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.09),
-      0 6px 16px -4px rgba(0, 0, 0, 0.65),
-      0 0 0 1px rgba(116, 143, 252, 0.28);
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      0 8px 20px -4px rgba(0, 0, 0, 0.6),
+      0 0 0 1px rgba(99, 102, 241, 0.4);
   }
 
   .te-tray {
-    background-color: #f8f9fb;
-    border-color: rgba(0, 0, 0, 0.06);
+    background-color: #eef2f7;
+    border-color: rgba(15, 23, 42, 0.06);
   }
   .dark .te-tray {
-    background-color: #0d0f15;
-    border-color: rgba(255, 255, 255, 0.06);
+    background-color: #0e1422;
+    border-color: rgba(148, 163, 184, 0.12);
   }
 
   .te-table-head {
     position: sticky;
     top: 0;
     z-index: 10;
-    background-color: rgba(248, 249, 251, 0.95);
+    background-color: rgba(244, 246, 250, 0.94);
     -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
   }
   .dark .te-table-head {
-    background-color: rgba(13, 15, 21, 0.95);
+    background-color: rgba(11, 16, 27, 0.94);
   }
 
   .te-btn-primary {
     border-width: 0;
-    background-color: #18181b;
+    background: linear-gradient(180deg, #4f46e5 0%, #3b5bdb 100%);
     color: #ffffff;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+    box-shadow: 0 1px 3px rgba(59, 91, 219, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    transition: filter 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
   }
   .te-btn-primary:hover:not(:disabled) {
-    background-color: #27272a;
+    filter: brightness(1.07);
   }
   .dark .te-btn-primary {
-    background-color: #4c6ef5;
+    background: linear-gradient(180deg, #6366f1 0%, #4f46e5 100%);
     color: #ffffff;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   }
   .dark .te-btn-primary:hover:not(:disabled) {
-    background-color: #5c7cfa;
+    filter: brightness(1.08);
   }
 
   .te-btn-secondary {
